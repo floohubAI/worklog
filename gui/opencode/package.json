@@ -1,0 +1,27 @@
+{
+  "name": "worklog-opencode-gui",
+  "version": "1.1.1",
+  "description": "workLog Dashboard and project tasks for OpenCode Desktop",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/floohubAI/worklog.git",
+    "directory": "gui/opencode"
+  },
+  "keywords": [
+    "opencode-plugin",
+    "opencode-desktop",
+    "worklog"
+  ],
+  "exports": {
+    ".": "./server.mjs",
+    "./gui-experimental": "./gui-experimental.cjs"
+  },
+  "files": [
+    "gui-experimental.cjs",
+    "server.mjs",
+    "README.md"
+  ],
+  "scripts": {
+    "test": "node --test test_gui.cjs"
+  }
+}
