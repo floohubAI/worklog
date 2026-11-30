@@ -19,7 +19,7 @@
 2. 通过 OpenCode V2 的插件命令安装 workLog 仓库的 `gui/opencode` 子目录。固定版本使用发布说明里的 Git 标签。 [OpenCode 2.4.2 插件规范](https://github.com/anomalyco/opencode/blob/v2.4.2/services/site/src/docs/content/plugins.mdx#L95-L131)
 
    ```sh
-   opencode plugin add "github:floohubAI/worklog#${WORKLOG_OPENCODE_TAG:?设置为发布说明中的 Git 标签}::path:gui/opencode"
+   opencode plugin add 'github:floohubAI/worklog#gui-opencode-v0.2.0::path:gui/opencode'
    opencode plugin list
    ```
 
@@ -46,7 +46,7 @@ OpenCode 会在启动后检查 Git 分支的更新。刚启动的服务可能尚
 
 ## 构建候选包
 
-在代码仓根目录运行 `npm pack --ignore-scripts ./gui/opencode`。生成的 `worklog-opencode-gui-0.1.0.tgz` 可离线解包。
+在代码仓根目录运行 `npm pack --ignore-scripts ./gui/opencode`。生成的 `worklog-opencode-gui-0.2.0.tgz` 可离线解包。
 
 ## 隔离桌面验收
 
@@ -63,8 +63,8 @@ OpenCode 会在启动后检查 Git 分支的更新。刚启动的服务可能尚
 
 ```sh
 python3 -B gui/opencode/test_desktop.py \
-  --skill /absolute/path/worklog-skill-v0.6.0.zip \
-  --plugin /absolute/path/worklog-opencode-gui-0.1.0.tgz \
+  --skill /absolute/path/worklog-skill-v0.7.0.zip \
+  --plugin /absolute/path/worklog-opencode-gui-0.2.0.tgz \
   --evidence /absolute/path/opencode-desktop-evidence.json
 ```
 

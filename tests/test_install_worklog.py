@@ -59,6 +59,34 @@ class UnifiedInstallerTests(unittest.TestCase):
         self.assertNotIn("schedule", result)
         register.assert_not_called()
 
+    def test_dsh_migrates_to_explicit_tarball_and_reuses_same_version(self):
+        with TemporaryDirectory() as location:
+            home = Path(location)
+            profile = home / ".dsh/profiles/desktop/package.json"
+            manifest = profile.parent / "node_modules/worklog-dsh/package.json"
+            manifest.parent.mkdir(parents=True)
+            profile.write_text('{"dependencies": {"worklog-dsh": "0.1.0"}}', encoding="utf-8")
+            manifest.write_text('{"version": "0.1.0"}', encoding="utf-8")
+            url = "https://github.com/floohubAI/worklog/releases/download/dsh-v0.2.0/worklog-dsh-0.2.0.tgz"
+            options = Namespace(dsh_spec=url, dsh_registry=None, migrate=False)
+
+            def add_tarball(args):
+                self.assertEqual(args, ["/dsh", "plugin", "--profile", "desktop", "add", url, "--ignore-scripts"])
+                profile.write_text(json.dumps({"dependencies": {"worklog-dsh": url}}), encoding="utf-8")
+                manifest.write_text('{"version": "0.2.0"}', encoding="utf-8")
+
+            with patch.dict(installer.os.environ, {"DSH_HOME": str(home / ".dsh")}), patch.object(
+                installer, "load_panel_assets",
+            ), patch.object(installer, "dsh_desktop_running", return_value=False), patch.object(
+                installer, "command", side_effect=add_tarball,
+            ) as host:
+                self.assertEqual(installer.dsh_install("/dsh", options, home)["state"], "waiting")
+                host.assert_not_called()
+                options.migrate = True
+                self.assertEqual(installer.dsh_install("/dsh", options, home)["version"], "0.2.0")
+                self.assertEqual(installer.dsh_install("/dsh", options, home)["state"], "reused")
+                host.assert_called_once()
+
     def test_opencode_version_uses_only_cache_entries_for_the_registered_source(self):
         with TemporaryDirectory() as location:
             home = Path(location)

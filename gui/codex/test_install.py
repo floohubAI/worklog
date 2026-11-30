@@ -401,15 +401,14 @@ with Path(os.environ["WORKLOG_TEST_DOWNLOADS"]).open("a", encoding="utf-8") as l
             encoding="utf-8",
         )
         curl.chmod(0o755)
-        readme = (REPO / "README.md").read_text(encoding="utf-8")
+        readme = Path(__file__).with_name("README.md").read_text(encoding="utf-8")
         launcher_pattern = re.compile(
             r"https://github\.com/floohubAI/worklog/releases/download/"
             rf"{re.escape(self.gui_tag)}/install-codex\.sh"
         )
-        launcher_url = next(
-            line for line in map(str.strip, readme.splitlines())
-            if launcher_pattern.fullmatch(line)
-        )
+        launcher = launcher_pattern.search(readme)
+        self.assertIsNotNone(launcher, "The Codex README must link to this release's installer.")
+        launcher_url = launcher[0]
         download_log = self.fixture / "download-paths.txt"
         download_log.write_text("", encoding="utf-8")
         env = {

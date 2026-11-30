@@ -1,10 +1,10 @@
 # 安装 workLog Codex GUI
 
-`gui-codex-v0.3.0` 完整包随附 workLog CLI／Skill `v0.6.0`。在 macOS 上需要 Python 3.9 或以上以及支持插件安装的 Codex 桌面端。
+`gui-codex-v0.4.0` 完整包随附 workLog CLI／Skill `v0.7.0`。在 macOS 上需要 Python 3.9 或以上以及支持插件安装的 Codex 桌面端。 [仓库 Marketplace 安装及迁移](https://github.com/floohubAI/worklog/blob/gui-codex-v0.4.0/gui/codex/README.md#仓库-marketplace)
 
 ## 本地安装
 
-解压完整包后，在终端进入 `worklog-codex-gui-v0.3.0` 目录运行以下命令。
+解压完整包后，在终端进入 `worklog-codex-gui-v0.4.0` 目录运行以下命令。
 
 ```sh
 python3 -B install.py
@@ -26,7 +26,7 @@ GUI 的本地插件文件保存在 Codex 配置目录的 `worklog/codex/`，默�
 
 1. 从 workLog 项目根目录或其中的子目录新建本地 Codex 聊天。如果界面还处于草稿状态，先发一条消息建立聊天。
 2. 在聊天里让 workLog Skill 读取任务，或者保存一条进展。可以先选中 `worklog` Skill，再说「查看 T001 的进展」或「记录 T001 的进展，并保存下一步」。
-3. 在右侧选择「＋ → 更多工具 → 插件和 MCP → workLog 项目侧栏」，打开项目侧栏。此前安装的开发验证插件仍显示「workLog 任务列表」。
+3. 在右侧显示标签页，从「更多工具和快捷方式」打开 **workLog Project Sidebar**。部分宿主版本在「＋ → 更多工具 → 插件和 MCP」下显示 **workLog 项目侧栏**。
 4. 展开任务查看上次交接、待办和全部历史。点击「刷新」读取聊天所对应项目的最新记录。侧栏支持 schema 4。
 
 侧栏可手动检查两个组件的更新。点击「检查更新」，分别查看 Codex GUI 和当前聊天所用 CLI／Skill 的状态。如果当前聊天没有可确认的已加载版本，侧栏会显示「当前使用版本无法确认」。可以在聊天中先请求「查看当前使用的 workLog 版本」，然后在侧栏重新检查。要安装新版本，请打开对应 GitHub Release，手动下载并运行安装包。

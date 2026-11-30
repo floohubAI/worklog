@@ -2,27 +2,29 @@
 
 workLog DSH 插件面向 DeepSeek Harness 桌面 `0.2.2-rc.5`。包内附 workLog CLI／Skill 及共用任务面板。运行需要 Python 3.9 或更新版本，并能通过 `python3` 调用。
 
-## 从 npm 安装或升级
+## 安装和升级
 
-启动一次桌面应用完成初始化并完全退出。使用桌面安装包随附的 `dsh`。可在桌面应用的「管理 dsh 命令」启用该命令。以下版本号使用 workLog 发布说明列出的 npm 版本。
+启动一次桌面应用完成初始化并完全退出。使用桌面安装包随附的 `dsh`。可在桌面应用的「管理 dsh 命令」启用该命令。从发布页下载 TGZ 和 `SHA256SUMS`，在下载目录运行校验和安装命令。 [DSH 0.2.0 发布页](https://github.com/floohubAI/worklog/releases/tag/dsh-v0.2.0)
 
 ```sh
 dsh --version
-dsh plugin --profile desktop add "worklog-dsh@${WORKLOG_DSH_VERSION:?设置为发布说明中的 npm 版本}" --ignore-scripts
+shasum -a 256 -c SHA256SUMS
+dsh plugin --profile desktop add "$PWD/worklog-dsh-0.2.0.tgz" --ignore-scripts
 dsh plugin --profile desktop list
 ```
 
-已通过 TGZ 或 npm 安装时，使用同一包名原地升级。
+已有 TGZ 或 npm 安装时，使用同一包名原地更新。
 
 ```sh
-dsh plugin --profile desktop update "worklog-dsh@${WORKLOG_DSH_VERSION:?设置为发布说明中的新版 npm 版本}" --ignore-scripts
+dsh plugin --profile desktop add "$PWD/worklog-dsh-0.2.0.tgz" --ignore-scripts
+dsh plugin --profile desktop list
 ```
 
 重新打开 DeepSeek Harness，在左侧全局入口进入「workLog Dashboard」。在本地会话的右侧栏，从添加面板的选项中打开「workLog 项目侧栏」。核对原有项目、任务和记录。
 
-## 从 Discover 安装
+## npm 和 Discover
 
-在支持的桌面端开启实验功能中的自定义插件索引，配置发布说明列出的社区索引。从原生 Discover 找到 workLog，核对来源及 npm 版本，安装后选择「立即启用」。首次成功打开 Dashboard 时，workLog 会注册或复用当前用户的周报后台任务。 [DSH 插件市场说明](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.2-rc.5/docs/user/guide/plugin-market.md)
+本包支持 npm 分发。本版已用隔离 registry 和自定义 Discover 索引验收安装、启用和升级。公共 npm 包和社区 Discover 索引待发布。首次成功打开 Dashboard 时，workLog 会注册或复用当前用户的周报后台任务。 [DSH 插件市场说明](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.2-rc.5/docs/user/guide/plugin-market.md)
 
 ## 核对实际使用的 Skill
 
@@ -32,7 +34,7 @@ dsh plugin --profile desktop update "worklog-dsh@${WORKLOG_DSH_VERSION:?设置�
 
 ## 构建候选包
 
-在完整代码仓里使用 Python 和 npm 构建自包含的 `worklog-dsh-0.1.0.tgz`。
+在完整代码仓里使用 Python 和 npm 构建自包含的 `worklog-dsh-0.2.0.tgz`。
 
 ```sh
 python3 -B plugins/dsh/build.py --output-dir dist

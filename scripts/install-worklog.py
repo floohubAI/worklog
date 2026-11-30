@@ -12,6 +12,7 @@ import subprocess
 import sys
 from time import sleep
 from tempfile import TemporaryDirectory, mkdtemp
+from urllib.parse import urlsplit, unquote
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "gui/shared"), str(ROOT / "gui/codex")]
@@ -182,12 +183,23 @@ def dsh_install(executable, options, home):
         return {"state": "waiting", "message": "请先启动一次 DSH Desktop 完成初始化，然后退出再重试。"}
     dependency = metadata.get("dependencies", {}).get("worklog-dsh")
     package = profile.parent / "node_modules/worklog-dsh"
+    spec_path = urlsplit(options.dsh_spec).path if "://" in options.dsh_spec else options.dsh_spec
+    tarball = spec_path.endswith(".tgz")
+    if tarball:
+        filename = Path(unquote(spec_path)).name
+        match = re.fullmatch(r"worklog-dsh-(.+)\.tgz", filename)
+        desired_version = match[1] if match else ""
+    else:
+        desired_version = options.dsh_spec.partition("@")[2]
     try:
         current = json.loads((package / "package.json").read_text(encoding="utf-8"))
         current_version = current.get("version")
         load_panel_assets(package / "skills/worklog", "dashboard")
-        desired_version = options.dsh_spec.partition("@")[2]
-        if current_version and dependency and (not desired_version or current_version == desired_version):
+        if desired_version:
+            matches = current_version == desired_version
+        else:
+            matches = not tarball or dependency == options.dsh_spec
+        if current_version and dependency and matches:
             return {"state": "reused", "version": current_version, "profile": profile, "source": dependency}
     except (OSError, ValueError, SharedResourceError):
         pass
@@ -196,7 +208,7 @@ def dsh_install(executable, options, home):
     if dsh_desktop_running(profile.parents[2]):
         return {"state": "waiting", "message": "DSH Desktop 正在运行。请完全退出后重试安装。"}
     try:
-        action = "update" if dependency else "add"
+        action = "update" if dependency and not tarball else "add"
         args = [executable, "plugin", "--profile", "desktop", action, options.dsh_spec, "--ignore-scripts"]
         if options.dsh_registry:
             args.extend(["--registry", options.dsh_registry])
@@ -206,6 +218,8 @@ def dsh_install(executable, options, home):
     if not installed("dsh", profile):
         raise InstallError("DSH 未留下 workLog 安装登记。")
     data = json.loads((package / "package.json").read_text(encoding="utf-8"))
+    if tarball and desired_version and data.get("version") != desired_version:
+        raise InstallError(f"DSH 安装登记仍未更新为 {desired_version}。")
     load_panel_assets(package / "skills/worklog", "dashboard")
     return {"state": "installed", "version": data["version"], "profile": profile, "source": options.dsh_spec,
             "next": "请重新打开 DSH Desktop。"}

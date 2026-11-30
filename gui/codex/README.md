@@ -14,7 +14,7 @@ python3 -B gui/codex/build_local.py --marketplace \
   --candidate-version 0.3.90 --candidate-cli-version v0.6.1
 ```
 
-分发分支准备好后，用桌面随附的 Codex CLI 添加目录并安装插件。需要 Python 3.9 或更新版本。
+用桌面随附的 Codex CLI 添加仓库目录并安装插件。需要 Python 3.9 或更新版本。
 
 ```sh
 codex plugin marketplace add https://github.com/floohubAI/worklog.git --ref codex-marketplace
@@ -28,7 +28,7 @@ codex plugin marketplace upgrade worklog-codex
 
 从包含本版安装辅助程序的 workLog 源码目录运行以下命令，确认迁移旧插件。程序先读取和验证新插件的 MCP 资源，再移除旧 ZIP 插件登记。检测到 Codex 旧路径中的 Skill 时，会将其移到 `worklog-skill-backups/`，并在 JSON 回执中显示备份路径。兼容的公共 Skill、用户数据目录以及各项目的 SQLite 数据继续使用。
 
-如果旧 ZIP 已在公共目录安装不兼容的 Skill，请先备份并升级到与目标 Marketplace 插件配套的 CLI／Skill，再迁移插件登记。也可以用统一安装入口的 `--migrate` 一次处理公共 Skill 与宿主插件。 [手动升级 Skill](../../docs/skill.md) · [统一安装入口](../../docs/user-guide.md#第-06-号需求候选的统一安装和周报)
+如果旧 ZIP 已在公共目录安装不兼容的 Skill，请先备份并升级到与目标 Marketplace 插件配套的 CLI／Skill，再迁移插件登记。也可以用统一安装入口的 `--migrate` 一次处理公共 Skill 与宿主插件。 [手动升级 Skill](../../docs/skill.md) · [用户指南](../../docs/user-guide.md)
 
 ```sh
 python3 -B gui/codex/marketplace.py install --migrate
@@ -38,21 +38,23 @@ python3 -B gui/codex/marketplace.py install --migrate
 
 ## 构建完整包
 
+ZIP 安装方式继续提供。[下载 Codex ZIP 安装脚本](https://github.com/floohubAI/worklog/releases/download/gui-codex-v0.4.0/install-codex.sh) · [核对 SHA256SUMS](https://github.com/floohubAI/worklog/releases/download/gui-codex-v0.4.0/SHA256SUMS)
+
 在 workLog 仓库根目录运行以下命令。
 
 ```sh
 python3 -B gui/codex/build_local.py
 ```
 
-脚本在 `dist/` 输出 `worklog-codex-gui-v0.3.0-full.zip`，也可用 `--output-dir` 选择目录。完整包包含独立安装器、侧栏、CLI、Skill 及使用说明。安装步骤见 [INSTALL.md](INSTALL.md)。
+脚本在 `dist/` 输出 `worklog-codex-gui-v0.4.0-full.zip`，也可用 `--output-dir` 选择目录。完整包包含独立安装器、侧栏、CLI、Skill 及使用说明。安装步骤见 [INSTALL.md](INSTALL.md)。
 
 准备 GitHub Release 附件时，运行以下命令。
 
 ```sh
-python3 -B gui/codex/build_local.py --release-assets --output-dir dist/gui-codex-v0.3.0
+python3 -B gui/codex/build_local.py --release-assets --output-dir dist/gui-codex-v0.4.0
 ```
 
-该目录包含 `worklog-codex-gui-v0.3.0-full.zip`、`install-codex.sh` 和 `SHA256SUMS`。发布时把三份文件附到同一个 `gui-codex-v0.3.0` Release。下载脚本固定使用该版本和本次生成的 ZIP 校验值。
+该目录包含 `worklog-codex-gui-v0.4.0-full.zip`、`install-codex.sh` 和 `SHA256SUMS`。发布时把三份文件附到同一个 `gui-codex-v0.4.0` Release。下载脚本固定使用该版本和本次生成的 ZIP 校验值。
 
 ## 验证
 

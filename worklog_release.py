@@ -8,7 +8,7 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 
-REPOSITORY = "LaudasMe/worklog"
+REPOSITORY = "floohubAI/worklog"
 RELEASES_API = f"https://api.github.com/repos/{REPOSITORY}/releases"
 RELEASES_PAGE = f"https://github.com/{REPOSITORY}/releases"
 VERSION_MANIFEST = "release-version.json"
