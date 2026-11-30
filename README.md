@@ -13,10 +13,10 @@ workLog 把和 Agent 聊天时确认的工作整理成任务、待办和进展�
 
 ## 本版功能
 
-- 在 Codex Dashboard 和项目侧栏查看、修改和清空任务优先级，并按状态和优先级组合筛选。
-- 两个面板支持简体中文和英文。原有任务、记录与 SQLite 数据可继续使用。
-- 共享页面随 workLog Skill 安装。DeepSeek Harness Desktop 0.2.2-rc.5 可以安装包含 CLI／Skill、Dashboard 和项目侧栏的独立插件。
-- OpenCode GUI 0.1.0 已在 OpenCode Desktop 2.4.2 验证。没有聊天时也可从主页打开 Dashboard。
+- **Dashboard 新增工作台和周报**。从工作台查看各项目的待完成、受阻和已完成任务，点计数即可筛选对应任务。「需关注」汇总受阻任务和高优先级待完成任务。
+- **三端共用每周快照**。同一个 macOS 用户只登记一个后台任务。周报读取已保存的快照，可以按项目查看。 [查看周报和配置快照](docs/user-guide.md#查看周报和配置快照)
+- **通过宿主安装桌面插件**。Codex 支持仓库 Marketplace，DeepSeek Harness 支持 GitHub 发布的 TGZ，OpenCode 支持从 Git 仓库子目录安装。macOS 上也可用统一入口扫描并安装已支持的宿主。
+- **继续使用已有项目**。Dashboard 和项目侧栏共用页面资源，支持简体中文和英文。已有 schema 4 项目可继续打开。公开只读协议为 2.0。
 
 ## 上一版的主要功能
 
@@ -27,14 +27,14 @@ workLog 把和 Agent 聊天时确认的工作整理成任务、待办和进展�
 
 ## 安装
 
-按你使用的客户端选择安装方式。 [完整安装与升级指南](docs/user-guide.md#1-安装)
+按你使用的客户端选择安装方式。macOS 上可以先通过统一入口查看检测结果，再安装共享 Skill 和已支持的桌面插件。 [统一安装](docs/user-guide.md#统一安装桌面插件) · [完整安装与升级指南](docs/user-guide.md#1-安装)
 
 | 组件 | 正式版 | 接下来怎么装 |
 | --- | --- | --- |
-| 通用 CLI／Skill | [v0.6.0](https://github.com/floohubAI/worklog/releases/tag/v0.6.0) | [运行通用安装脚本](#cli-版通用-skill)，适用于 macOS 和 Linux |
-| Codex GUI | [0.3.0](https://github.com/floohubAI/worklog/releases/tag/gui-codex-v0.3.0) | [运行完整包安装脚本](#gui-版codex-桌面端)，包含 CLI／Skill |
-| DSH 插件 | [0.1.0](https://github.com/floohubAI/worklog/releases/tag/dsh-v0.1.0) | [下载并用 `dsh` 安装 TGZ](plugins/dsh/README.md#安装)，包含 CLI／Skill |
-| OpenCode GUI | [0.1.0](https://github.com/floohubAI/worklog/releases/tag/gui-opencode-v0.1.0) | 先安装通用 CLI／Skill，再[解包并登记 GUI](gui/opencode/README.md#安装) |
+| 通用 CLI／Skill | [v0.7.0](https://github.com/floohubAI/worklog/releases/tag/v0.7.0) | [运行通用安装脚本](#cli-版通用-skill)，适用于 macOS 和 Linux |
+| Codex GUI | [0.4.0](https://github.com/floohubAI/worklog/releases/tag/gui-codex-v0.4.0) | [从仓库 Marketplace 安装](#gui-版codex-桌面端)，也可使用完整包 |
+| DSH 插件 | [0.2.0](https://github.com/floohubAI/worklog/releases/tag/dsh-v0.2.0) | [下载并用 `dsh` 安装 TGZ](#deepseek-harness-桌面插件)，包含 CLI／Skill |
+| OpenCode GUI | [0.2.0](https://github.com/floohubAI/worklog/releases/tag/gui-opencode-v0.2.0) | 先安装通用 CLI／Skill，再[从 Git 子目录安装](#opencode-桌面插件) |
 
 ### CLI 版（通用 Skill）
 
@@ -49,24 +49,22 @@ https://raw.githubusercontent.com/floohubAI/worklog/main/scripts/install-cli.sh
 
 ### GUI 版（Codex 桌面端）
 
-适用于装有支持本地插件的 Codex 桌面端和 Python 3.9 或更新版本的 Mac。GUI 版随包提供 CLI 和 Skill，并在 Codex 中提供 workLog Dashboard 和项目侧栏。
-把下列完整内容复制给你的Codex。
+在装有支持本地插件的 Codex 桌面端及 Python 3.9 或更新版本的 Mac 上，用桌面随附的 `codex` 命令安装。
 
-
-```text
-请在这台 Mac 上安装 workLog 的 Codex GUI 版。请下载下面的官方安装脚本，用 Bash 运行，并告诉我安装结果。
-https://github.com/floohubAI/worklog/releases/download/gui-codex-v0.3.0/install-codex.sh
+```sh
+codex plugin marketplace add https://github.com/floohubAI/worklog.git --ref codex-marketplace
+codex plugin add worklog-codex@worklog-codex --json
 ```
 
-需要替换或迁移旧 Skill 时，请在交互式终端运行安装脚本并按提示确认。安装完成后重启 Codex。从主侧栏应用列表打开 **workLog Dashboard**，或在项目的本地聊天右侧打开「workLog 项目侧栏」。 [Codex GUI 0.3.0 发布页](https://github.com/floohubAI/worklog/releases/tag/gui-codex-v0.3.0) · [安装与迁移](docs/user-guide.md#在-macos-上安装-codex-gui)
+安装后重启 Codex，从主侧栏应用列表打开 **workLog Dashboard**，或在项目的本地聊天右侧打开 workLog 项目侧栏。旧 ZIP 安装的迁移步骤和完整包安装入口见用户指南。 [安装与迁移](docs/user-guide.md#在-macos-上安装-codex-gui) · [Codex GUI 0.4.0 完整包](https://github.com/floohubAI/worklog/releases/tag/gui-codex-v0.4.0)
 
 ### DeepSeek Harness 桌面插件
 
-已验证 DeepSeek Harness Desktop 0.2.2-rc.5。下载并校验 TGZ，通过随附的 `dsh` 安装后重启。 [安装步骤](docs/user-guide.md#在-deepseek-harness-桌面安装插件)
+已验证 macOS arm64 的 DeepSeek Harness Desktop 0.2.2-rc.5。启动一次完成桌面初始化，下载并校验 TGZ，退出应用后通过随附的 `dsh` 安装。 [安装步骤](docs/user-guide.md#在-deepseek-harness-桌面安装插件)
 
 ### OpenCode 桌面插件
 
-已验证 macOS arm64 的 OpenCode Desktop 2.4.2。先将 CLI／Skill v0.6.0 安装到 `~/.agents/skills/worklog/`，再解包并登记独立 GUI。 [安装步骤](docs/user-guide.md#在-opencode-桌面安装-gui)
+已验证 macOS arm64 的 OpenCode Desktop 2.4.2。先将 CLI／Skill v0.7.0 安装到 `~/.agents/skills/worklog/`，再从 `gui-opencode-v0.2.0` 标签下的 `gui/opencode` 子目录安装。 [安装步骤](docs/user-guide.md#在-opencode-桌面安装-gui)
 
 ## 三个使用场景
 
@@ -86,7 +84,7 @@ https://github.com/floohubAI/worklog/releases/download/gui-codex-v0.3.0/install-
 ### 3. 查看任务
 
 - **CLI 版**。在聊天中说「用 workLog 查看 T001 的进展、未完成的待办和下一步。」还不知道任务编号时，可以先问「当前项目有哪些任务还没结束？」
-- **Codex GUI**。先打开本地聊天的右边栏，然后选择「＋ → 更多工具 → 插件和 MCP → workLog 项目侧栏」。可以按状态筛选任务，点开任务查看待办和历史记录。 [打开侧栏](docs/user-guide.md#3-在-codex-侧栏查看任务)
+- **Codex GUI**。在本地聊天中点击「显示标签页」，从右侧打开 **workLog Project Sidebar**。可以按状态筛选任务，点开任务查看待办和历史记录。 [添加和打开侧栏](docs/user-guide.md#3-在-codex-侧栏查看任务)
 
 ## 界面预览
 

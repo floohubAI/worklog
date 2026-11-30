@@ -13,10 +13,10 @@ workLog turns information scattered across your chats with an agent into tasks, 
 
 ## What's new
 
-- View, set, and clear task priorities in the Codex Dashboard and Project Sidebar. Combine priority and status filters.
-- Both panels support Simplified Chinese and English. Existing tasks, records, and SQLite databases continue to work.
-- The shared panel installs with the workLog Skill. DeepSeek Harness Desktop 0.2.2-rc.5 can install a standalone plugin with the CLI, Skill, Dashboard, and Project Sidebar.
-- OpenCode GUI 0.1.0 was verified on OpenCode Desktop 2.4.2. Its Dashboard is available from the home screen with no chat open.
+- **Overview and weekly report.** The Dashboard shows open, blocked, and completed task counts for each project. Click a count to open its task list. The Needs attention section gathers blocked tasks and high-priority open tasks.
+- **Weekly snapshots across clients.** Codex, DeepSeek Harness, and OpenCode share one background job per macOS user. The report reads saved snapshots and can show a single project. [Weekly reports and snapshot settings (Chinese)](docs/user-guide.md#查看周报和配置快照)
+- **Desktop installation from each host.** Codex uses the repository Marketplace, DeepSeek Harness accepts the TGZ from GitHub Releases, and OpenCode installs from a Git subdirectory. The unified macOS installer can scan for compatible desktop apps and install their plugins.
+- **Existing projects continue to work.** The Dashboard and Project Sidebar share panel resources and support Simplified Chinese and English. Both can open existing schema 4 projects. The public read-only protocol is 2.0.
 
 ## Highlights from the previous release
 
@@ -27,14 +27,14 @@ workLog turns information scattered across your chats with an agent into tasks, 
 
 ## Installation
 
-Choose the installation for your client. [Full installation and upgrade guide (Chinese)](docs/user-guide.md#1-安装)
+Choose the installation for your client. On macOS, you can use the unified installer to check which desktop apps it detects, then install the shared Skill and supported plugins. [Unified installer (Chinese)](docs/user-guide.md#统一安装桌面插件) · [Full installation and upgrade guide (Chinese)](docs/user-guide.md#1-安装)
 
 | Component | Release | Installation |
 | --- | --- | --- |
-| General-purpose CLI and Skill | [v0.6.0](https://github.com/floohubAI/worklog/releases/tag/v0.6.0) | [Run the installer](#cli-edition-general-purpose-skill) on macOS or Linux |
-| Codex GUI | [0.3.0](https://github.com/floohubAI/worklog/releases/tag/gui-codex-v0.3.0) | [Run the full installer](#gui-edition-codex-desktop), which includes the CLI and Skill |
-| DSH plugin | [0.1.0](https://github.com/floohubAI/worklog/releases/tag/dsh-v0.1.0) | [Install the TGZ via `dsh`](#deepseek-harness-desktop-plugin), which includes the CLI and Skill |
-| OpenCode GUI | [0.1.0](https://github.com/floohubAI/worklog/releases/tag/gui-opencode-v0.1.0) | Install the general-purpose Skill first, then [register the GUI](#opencode-desktop-plugin) |
+| General-purpose CLI and Skill | [v0.7.0](https://github.com/floohubAI/worklog/releases/tag/v0.7.0) | [Run the installer](#cli-edition-general-purpose-skill) on macOS or Linux |
+| Codex GUI | [0.4.0](https://github.com/floohubAI/worklog/releases/tag/gui-codex-v0.4.0) | [Install from the repository Marketplace](#gui-edition-codex-desktop) or use the full installer |
+| DSH plugin | [0.2.0](https://github.com/floohubAI/worklog/releases/tag/dsh-v0.2.0) | [Install the TGZ with `dsh`](#deepseek-harness-desktop-plugin), which includes the CLI and Skill |
+| OpenCode GUI | [0.2.0](https://github.com/floohubAI/worklog/releases/tag/gui-opencode-v0.2.0) | Install the shared CLI and Skill, then [install from the Git subdirectory](#opencode-desktop-plugin) |
 
 ### CLI edition (general-purpose Skill)
 
@@ -49,24 +49,22 @@ The installer verifies the release package and installs the CLI and Skill to `~/
 
 ### GUI edition (Codex desktop)
 
-Requires a Mac with a version of Codex desktop that supports local plugins and Python 3.9 or later. The GUI edition bundles the CLI and Skill and provides the workLog Dashboard and a project task sidebar in Codex.
+Requires a Mac with a Codex Desktop version that supports local plugins and Python 3.9 or later. Install using the `codex` command shipped with the desktop app.
 
-Copy the entire block below into your Codex chat.
-
-```text
-Please install the workLog Codex GUI on this Mac. Download the official installer below, run it with Bash, and tell me whether the installation succeeded.
-https://github.com/floohubAI/worklog/releases/download/gui-codex-v0.3.0/install-codex.sh
+```sh
+codex plugin marketplace add https://github.com/floohubAI/worklog.git --ref codex-marketplace
+codex plugin add worklog-codex@worklog-codex --json
 ```
 
-If the installer needs to replace or migrate an existing Skill, run it in an interactive terminal and answer its prompts. Restart Codex when installation finishes. Open **workLog Dashboard** from the app list in the main sidebar, or open the workLog project sidebar on the right of a local project chat. [Codex GUI 0.3.0 release](https://github.com/floohubAI/worklog/releases/tag/gui-codex-v0.3.0) · [Installation and migration (Chinese)](docs/user-guide.md#在-macos-上安装-codex-gui)
+Restart Codex when installation finishes. Open **workLog Dashboard** from the app list in the main sidebar, or open the workLog Project Sidebar on the right of a local project chat. The user guide covers migration from the previous ZIP installation and installation from the full package. [Installation and migration (Chinese)](docs/user-guide.md#在-macos-上安装-codex-gui) · [Codex GUI 0.4.0 full package](https://github.com/floohubAI/worklog/releases/tag/gui-codex-v0.4.0)
 
 ### DeepSeek Harness desktop plugin
 
-Verified with DeepSeek Harness Desktop 0.2.2-rc.5. Download and verify the TGZ, install it with the bundled `dsh` command, and restart the app. [Installation guide (Chinese)](docs/user-guide.md#在-deepseek-harness-桌面安装插件)
+Verified with DeepSeek Harness Desktop 0.2.2-rc.5 on macOS arm64. Open the desktop app once to initialize its profile. Download and verify the TGZ, quit the app, and install it with the bundled `dsh` command. [Installation guide (Chinese)](docs/user-guide.md#在-deepseek-harness-桌面安装插件)
 
 ### OpenCode desktop plugin
 
-Verified with OpenCode Desktop 2.4.2 on macOS arm64. Install CLI and Skill v0.6.0 to `~/.agents/skills/worklog/`, then extract and register the separate GUI plugin. [Installation guide (Chinese)](docs/user-guide.md#在-opencode-桌面安装-gui)
+Verified with OpenCode Desktop 2.4.2 on macOS arm64. Install CLI and Skill v0.7.0 to `~/.agents/skills/worklog/`, then install from the `gui/opencode` subdirectory under the `gui-opencode-v0.2.0` tag. [Installation guide (Chinese)](docs/user-guide.md#在-opencode-桌面安装-gui)
 
 ## Getting started
 
@@ -86,7 +84,7 @@ Start a chat from your project's root directory and load the `worklog` Skill. If
 ### 3. View a task
 
 - **CLI edition.** Say “Use workLog to show the progress, open to-dos, and next step for T001.” If you don't know the task ID yet, ask “Which tasks are still open in this project?”
-- **Codex GUI.** In a local Codex chat, open the right sidebar and select **+ → More tools → Plugins and MCP → workLog 项目侧栏** (workLog Project Sidebar). Filter tasks by status and expand a task to see its to-dos and history. [Open the sidebar (Chinese)](docs/user-guide.md#3-在-codex-侧栏查看任务)
+- **Codex GUI.** In a local Codex chat, show the tabs on the right and open **workLog Project Sidebar**. Filter tasks by status and expand a task to see its to-dos and history. [Add and open the sidebar (Chinese)](docs/user-guide.md#3-在-codex-侧栏查看任务)
 
 ## Screenshots
 
