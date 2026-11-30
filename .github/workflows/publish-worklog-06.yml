@@ -1,0 +1,27 @@
+name: Publish workLog requirement 06
+
+on:
+  push:
+    branches: [codex/worklog-v06-publish]
+
+concurrency: worklog-release-06
+
+jobs:
+  publish:
+    if: github.repository == 'floohubAI/worklog' && github.ref == 'refs/heads/codex/worklog-v06-publish'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Publish verified assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh repo clone "$GITHUB_REPOSITORY" publication -- --single-branch --branch "$GITHUB_REF_NAME"
+          cd publication
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git fetch --tags origin
+          bash publish-worklog-06.sh
