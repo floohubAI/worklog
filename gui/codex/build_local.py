@@ -23,7 +23,7 @@ PLUGIN_FILES = (
 )
 RUNTIME_FILES = (
     "worklog_context.py", "worklog_projects.py", "worklog_release.py",
-    "worklog_store.py", "worklog_summaries.py",
+    "worklog_store.py", "worklog_summaries.py", "worklog_weekly.py", "worklog_schedule.py",
 )
 
 
@@ -120,20 +120,72 @@ def build_release_assets(output_dir):
         return tuple(asset.replace(output_dir / asset.name) for asset in (archive, launcher, checksums))
 
 
+def build_marketplace(output_dir, *, candidate_version=None, candidate_cli_version=None):
+    """Stage a Git marketplace root without replacing the installed ZIP channel."""
+    output_dir.mkdir(parents=True, exist_ok=True)
+    destination = output_dir / "codex-marketplace"
+    if destination.exists():
+        raise ValueError(f"目标目录已存在。请选择新的输出目录 {destination}。")
+    with TemporaryDirectory(prefix=".worklog-codex-marketplace-", dir=output_dir) as temporary:
+        staging = Path(temporary)
+        bundle = build_full_package(staging, candidate_version=candidate_version,
+                                    candidate_cli_version=candidate_cli_version)
+        root = staging / "source"
+        catalog_path = root / ".agents/plugins/marketplace.json"
+        catalog_path.parent.mkdir(parents=True)
+        with ZipFile(bundle) as archive:
+            entries = {name.partition("/")[2]: archive.read(name) for name in archive.namelist()}
+        for name, data in entries.items():
+            if name.startswith("worklog-panel/"):
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(data)
+        catalog = json.loads(entries[".agents/plugins/marketplace.json"])
+        catalog["name"] = "worklog-codex"
+        catalog_path.write_text(json.dumps(catalog, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        plugin = root / "worklog-panel"
+        (plugin / "marketplace_runtime.py").write_bytes(
+            (EXAMPLE / "worklog-panel/marketplace_runtime.py").read_bytes()
+        )
+        (plugin / "worklog_install.py").write_bytes(entries["install.py"])
+        version_path = plugin / "release-version.json"
+        version = json.loads(version_path.read_text(encoding="utf-8"))
+        skill_archive = entries[f"worklog-skill-{version['bundled_cli_version']}.zip"]
+        (plugin / "worklog-skill.zip").write_bytes(skill_archive)
+        version["skill_sha256"] = sha256(skill_archive).hexdigest()
+        version_path.write_text(json.dumps(version, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        launcher = (EXAMPLE / "marketplace_launcher.py").read_text(encoding="utf-8")
+        mcp = {"mcpServers": {"worklog-codex-panel": {
+            "command": "/usr/bin/env",
+            # The tested Codex compatibility manifest leaves cwd at the chat directory.
+            "args": ["python3", "-I", "-B", "-c", launcher, version["version"].removeprefix("gui-codex-v")],
+            "env_vars": ["CODEX_HOME"],
+        }}}
+        (plugin / ".mcp.json").write_text(json.dumps(mcp, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        root.rename(destination)
+    return destination
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output-dir", type=Path, default=REPO / "dist")
     variant = parser.add_mutually_exclusive_group()
     variant.add_argument("--candidate-version", help="指定本机候选包的插件版本（X.Y.Z）")
     variant.add_argument("--release-assets", action="store_true", help="同时生成下载脚本和 SHA-256 校验文件。")
+    parser.add_argument("--marketplace", action="store_true", help="生成可提交到 Git 分支的 Codex Marketplace 目录。")
     parser.add_argument("--candidate-cli-version", help="随包的本机 CLI／Skill 候选版本（vX.Y.Z）")
     args = parser.parse_args()
     if args.candidate_cli_version and not args.candidate_version:
         parser.error("--candidate-cli-version 需要同时指定 --candidate-version")
+    if args.release_assets and args.marketplace:
+        parser.error("--release-assets 和 --marketplace 不能同时使用")
     output_dir = args.output_dir.resolve()
     if args.release_assets:
         for asset in build_release_assets(output_dir):
             print(asset)
+    elif args.marketplace:
+        print(build_marketplace(output_dir, candidate_version=args.candidate_version,
+                                candidate_cli_version=args.candidate_cli_version))
     else:
         print(build_full_package(output_dir, candidate_version=args.candidate_version,
                                  candidate_cli_version=args.candidate_cli_version))

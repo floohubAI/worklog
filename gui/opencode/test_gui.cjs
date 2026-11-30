@@ -14,7 +14,7 @@ function element(tag) {
   return node;
 }
 
-function setup() {
+function setup(assetReply) {
   let session;
   let updateSession;
   let cleanup;
@@ -30,6 +30,13 @@ function setup() {
     require: (id) => {
       if (id === "@opencode/plugin/gui") return sdk;
       if (id === "effect") return { Schema: {} };
+      if (assetReply && id === "node:child_process") {
+        return { execFile: (_command, args, _options, callback) => {
+          assert.match(args[1], /\/\.agents\/skills\/worklog\/scripts\/panel_assets\.py$/);
+          queueMicrotask(() => callback(null, JSON.stringify(assetReply)));
+          return { stdin: { on() {}, end() {} } };
+        } };
+      }
       if (id !== "solid-js") return require(id);
       return {
         createEffect: (run) => {
@@ -54,11 +61,17 @@ function setup() {
   let dashboard;
   const calls = [];
   const bridge = {
-    load: async () => JSON.stringify({ html: "<head></head>", config: { version: 1 } }),
+    load: async () => JSON.stringify({ html: "<head></head>", config: { version: 2 } }),
     call: (payload) => new Promise((resolve) => calls.push({
       ...JSON.parse(payload), settle: (data = {}) => resolve(JSON.stringify({ content: [], structuredContent: data })),
     })),
   };
+  let backend;
+  if (assetReply) {
+    module.exports.default.main({
+      id: "worklog-opencode-gui", provide: (_contract, handlers) => { backend = handlers; },
+    });
+  }
   module.exports.default.setup({
     id: "worklog-opencode-gui", app: { platform: "desktop", version: "2.4.1" },
     main: () => bridge, add: (registry, definition) => registered.set(registry, definition),
@@ -67,7 +80,7 @@ function setup() {
     sessions: { current: () => session },
   });
   return {
-    calls, registered, get session() { return session; },
+    backend, calls, registered, get session() { return session; },
     get dashboard() { return dashboard; },
     change: (next) => { session = next; updateSession?.(); },
     setSession: (next) => { session = next; },
@@ -103,6 +116,14 @@ test("Dashboard 启动无需聊天，向 iframe 传递会话无关的全局工�
   host.calls[0].settle({ state: "ready" });
   await tick();
   assert.equal(frame.contentWindow.messages[1].method, "ui/notifications/tool-result");
+});
+
+test("旧版公共 Skill 的 GUI 资源不能被新版插件当作本期 Dashboard 加载", async () => {
+  const oldAssets = { html: "<head></head>", config: { version: 1 } };
+  const current = { html: "<head></head>", config: { version: 2 } };
+  assert.deepEqual(JSON.parse(await setup(oldAssets).backend.load("dashboard")),
+    { code: "shared_resources_incompatible" });
+  assert.deepEqual(JSON.parse(await setup(current).backend.load("dashboard")), current);
 });
 
 test("项目操作在提交时绑定，旧面板拒绝新请求且结果不会传给新面板", async () => {

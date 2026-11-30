@@ -22,6 +22,7 @@ from worklog_projects import list_projects, move_project, register_new_project, 
 from worklog_release import VERSION_MANIFEST, check_update, read_release_version
 from worklog_upgrade import backup, upgrade
 from worklog_summaries import summaries
+from worklog_weekly import read_settings
 
 WRITES = ("task-create", *TASK_LIFECYCLE_WRITES, "task-set-priority", "claim", "checkpoint", "handoff", "record")
 EXIT_CODES = {
@@ -53,6 +54,7 @@ def arguments(argv):
     for command in ("init", *WRITES, "identity", "snapshot"):
         commands.add_parser(command)
     commands.add_parser("release-version", help="read the installed CLI and Skill release version")
+    commands.add_parser("weekly-settings", help="read effective Dashboard weekly snapshot settings")
     commands.add_parser("check-update", help="check GitHub Releases for a CLI and Skill update")
     backup_command = commands.add_parser("backup")
     backup_command.add_argument("--output", required=True)
@@ -136,6 +138,9 @@ def execute(args):
             "unknown": "无法判断",
         }[result["status"]]
         return None, result
+    if command == "weekly-settings":
+        settings, zone = read_settings()
+        return None, {"settings": settings, "effective_timezone": zone.key}
     if command == "projects":
         if args.projects_command == "list":
             return None, list_projects()

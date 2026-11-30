@@ -2,6 +2,40 @@
 
 workLog 在 Codex 本地聊天右侧读取当前项目的未归档任务、当前进展、下一步、上次交接、待办和全部历史。从「检查更新」可查询 GUI 和当前聊天所用 CLI／Skill 的版本。
 
+## 仓库 Marketplace
+
+发布时将生成的 `codex-marketplace/` 目录作为同一 GitHub 仓库的 `codex-marketplace` 分支根目录。目录包含插件、MCP 运行时和带校验值的共享 CLI／Skill 包。每次发布使用新的插件版本，Codex 在刷新 Marketplace 时据此替换缓存。
+
+以下命令以隔离候选版本为例。正式构建使用对应的发布清单，省略候选版本参数。输出目录需为空或尚未存在。
+
+```sh
+python3 -B gui/codex/build_local.py --marketplace \
+  --output-dir dist/marketplace-candidate \
+  --candidate-version 0.3.90 --candidate-cli-version v0.6.1
+```
+
+分发分支准备好后，用桌面随附的 Codex CLI 添加目录并安装插件。需要 Python 3.9 或更新版本。
+
+```sh
+codex plugin marketplace add https://github.com/floohubAI/worklog.git --ref codex-marketplace
+codex plugin add worklog-codex@worklog-codex --json
+codex plugin marketplace upgrade worklog-codex
+```
+
+安装后重启 Codex。首次加载面板资源时，插件会将缺失的 CLI／Skill 安装到 `~/.agents/skills/worklog`。已有兼容版本继续使用。已安装版本过旧或共享资源不兼容时，面板会提示升级公共 CLI／Skill。Dashboard 从主侧栏打开，项目侧栏从项目目录下的本地聊天打开。 [Codex Marketplace 命令](https://developers.openai.com/plugins/build/plugins#add-a-marketplace-from-the-cli)
+
+### 从 ZIP 安装迁移
+
+从包含本版安装辅助程序的 workLog 源码目录运行以下命令，确认迁移旧插件。程序先读取和验证新插件的 MCP 资源，再移除旧 ZIP 插件登记。检测到 Codex 旧路径中的 Skill 时，会将其移到 `worklog-skill-backups/`，并在 JSON 回执中显示备份路径。兼容的公共 Skill、用户数据目录以及各项目的 SQLite 数据继续使用。
+
+如果旧 ZIP 已在公共目录安装不兼容的 Skill，请先备份并升级到与目标 Marketplace 插件配套的 CLI／Skill，再迁移插件登记。也可以用统一安装入口的 `--migrate` 一次处理公共 Skill 与宿主插件。 [手动升级 Skill](../../docs/skill.md) · [统一安装入口](../../docs/user-guide.md#第-06-号需求候选的统一安装和周报)
+
+```sh
+python3 -B gui/codex/marketplace.py install --migrate
+```
+
+`marketplace.py` 也支持 `upgrade`、`--source`、`--ref` 及 `--codex`。可指定本地的候选目录和桌面随附可执行文件。测试时使用独立用户目录和 `CODEX_HOME`。旧 ZIP 安装、原生仓库分发和 OpenAI 官方目录提审各自验收。带本地 MCP 的官方目录提审资格等待发布组织确认。 [Desktop-only 提审资格](https://developers.openai.com/plugins/deploy/desktop-only)
+
 ## 构建完整包
 
 在 workLog 仓库根目录运行以下命令。

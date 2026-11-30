@@ -1,46 +1,69 @@
 import assert from "node:assert/strict";
-import { copyFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, realpath, rm, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { runInNewContext } from "node:vm";
 
-test("DSH 宿主注册包内 Skill，并冻结会话的项目目录", async t => {
-  const temporary = await mkdtemp(join(tmpdir(), "worklog-dsh-test-"));
-  t.after(() => rm(temporary, { recursive: true, force: true }));
-  const skill = join(temporary, "skills", "worklog");
+async function writeSkill(skill, version, contract) {
   await mkdir(join(skill, "scripts"), { recursive: true });
-  await copyFile(new URL("./host.mjs", import.meta.url), join(temporary, "host.mjs"));
   await writeFile(join(skill, "SKILL.md"), "---\nname: worklog\ndescription: Synthetic test.\n---\n\nWorklog.\n");
+  await writeFile(join(skill, "gui-resource.json"), JSON.stringify({ version: contract }));
+  await writeFile(join(skill, "scripts", "release-version.json"), JSON.stringify({ version }));
+  await writeFile(join(skill, "scripts", "worklog.py"), "# fixture\n");
   await writeFile(join(skill, "scripts", "panel_assets.py"), `
 import json, sys
+from pathlib import Path
 assert sys.argv[1] == "--skill"
 assert sys.argv[3] == "--surface"
-print(json.dumps({"html": sys.argv[4], "config": {"version": 1}}))
+config = json.loads((Path(sys.argv[2]) / "gui-resource.json").read_text())
+print(json.dumps({"html": sys.argv[4], "config": config}))
 `);
   await writeFile(join(skill, "scripts", "panel_bridge.py"), `
 import json, sys
+from pathlib import Path
 request = json.load(sys.stdin)
-receipt = {"state": "ready", "payload": request}
+receipt = {"state": "ready", "payload": request, "skillRoot": str(Path(__file__).parent.parent)}
 print(json.dumps({"content": [], "structuredContent": receipt}))
 `);
+}
+
+async function hostWithSkill(t, publicContract, publicMissingAssetReader = false) {
+  const temporary = await mkdtemp(join(tmpdir(), "worklog-dsh-test-"));
+  t.after(() => rm(temporary, { recursive: true, force: true }));
+  const previousHome = process.env.HOME;
+  process.env.HOME = temporary;
+  t.after(() => {
+    if (previousHome === undefined) delete process.env.HOME;
+    else process.env.HOME = previousHome;
+  });
+  const bundled = join(temporary, "skills", "worklog");
+  const shared = join(temporary, ".agents", "skills", "worklog");
+  await writeSkill(bundled, "v0.7.0", 2);
+  if (publicContract !== null) await writeSkill(shared, "v0.7.1", publicContract);
+  if (publicMissingAssetReader) await unlink(join(shared, "scripts", "panel_assets.py"));
+  await copyFile(new URL("./host.mjs", import.meta.url), join(temporary, "host.mjs"));
   await mkdir(join(temporary, "A"));
   await mkdir(join(temporary, "B"));
   const routes = new Map();
   const sessions = new Map([["a", join(temporary, "A")], ["b", join(temporary, "B")]]);
   const { apply } = await import(pathToFileURL(join(temporary, "host.mjs")));
   let registeredSkill;
+  let winningSkill;
+  let cleanup;
+  const events = new Map();
   await apply({
-    skills: { register(entry) { registeredSkill = entry; } },
+    skills: {
+      register(entry) { registeredSkill = entry; },
+      async list() { return winningSkill ? [winningSkill] : []; },
+    },
+    on(name, callback) { events.set(name, callback); },
+    effect(setup) { cleanup = setup(); },
     sessions: { get(id) { return sessions.has(id) ? { id } : undefined; } },
     workingDirectory: { get(session) { return sessions.get(session.id); } },
     connection: { fetch: { register(route) { routes.set(route.path, route); } } },
   });
-  assert.equal(registeredSkill.name, "worklog");
-  assert.match(registeredSkill.path, /\/skills\/worklog\/SKILL\.md$/);
-  assert.deepEqual(registeredSkill.resourceBase, { kind: "directory", path: await realpath(skill) });
-
   async function call(leaf, data) {
     const path = "/api/worklog-dsh/" + leaf;
     const response = await routes.get(path).fetch(new Request("https://test.invalid" + path, {
@@ -48,12 +71,22 @@ print(json.dumps({"content": [], "structuredContent": receipt}))
     }));
     return response.json();
   }
+  return { bundled, shared, sessions, call, registeredSkill, events, cleanup,
+    setWinningSkill(skill) { winningSkill = skill; },
+  };
+}
+
+test("DSH 宿主注册包内 Skill，并冻结会话的项目目录", async t => {
+  const { bundled, sessions, call, registeredSkill } = await hostWithSkill(t, null);
+  assert.equal(registeredSkill.name, "worklog");
+  assert.deepEqual(registeredSkill.resourceBase, { kind: "directory", path: await realpath(bundled) });
 
   const a = await call("assets", { surface: "project", sessionId: "a" });
   const b = await call("assets", { surface: "project", sessionId: "b" });
   const dashboard = await call("assets", { surface: "dashboard", sessionId: null });
   assert.equal(a.html, "project");
   assert.equal(dashboard.html, "dashboard");
+  assert.equal(dashboard.runtime.reason, "public_missing");
   assert.equal(dashboard.binding.directory, null);
   assert.match(a.binding.directory, /\/A$/);
   assert.match(b.binding.directory, /\/B$/);
@@ -71,6 +104,68 @@ print(json.dumps({"content": [], "structuredContent": receipt}))
   assert.equal(moved.structuredContent.code, "stale_view");
   const readB = await call("tool", { name: "open_worklog_codex_panel", arguments: {}, binding: b.binding });
   assert.equal(readB.structuredContent.payload.directory, b.binding.directory);
+});
+
+test("DSH 聊天和两个面板共享兼容 Skill，公共资源不兼容时一起回退", async t => {
+  for (const contract of [2, 1]) {
+    await t.test(`公共资源版本 ${contract}`, async subtest => {
+      const { bundled, shared, call, registeredSkill } = await hostWithSkill(subtest, contract);
+      const root = await realpath(contract === 2 ? shared : bundled);
+      assert.equal(registeredSkill.path, join(root, "SKILL.md"));
+      assert.equal(registeredSkill.source, contract === 2 ? "user-agents" : "bundled");
+      for (const [surface, sessionId, name] of [
+        ["dashboard", null, "open_worklog_dashboard"], ["project", "a", "open_worklog_codex_panel"],
+      ]) {
+        const assets = await call("assets", { surface, sessionId });
+        assert.equal(assets.runtime.skillPath, registeredSkill.path);
+        assert.equal(assets.runtime.cliPath, join(root, "scripts", "worklog.py"));
+        assert.equal(assets.runtime.version, contract === 2 ? "v0.7.1" : "v0.7.0");
+        assert.equal(assets.runtime.reason, contract === 2 ? null : "public_incompatible");
+        const result = await call("tool", { name, arguments: {}, binding: assets.binding });
+        assert.equal(result.structuredContent.skillRoot, root);
+      }
+    });
+  }
+});
+
+test("DSH 公共安装缺少页面读取脚本时聊天和两个面板一起使用随包 Skill", async t => {
+  const { bundled, call, registeredSkill } = await hostWithSkill(t, 2, true);
+  const skillPath = join(await realpath(bundled), "SKILL.md");
+  assert.equal(registeredSkill.path, skillPath);
+  for (const [surface, sessionId] of [["dashboard", null], ["project", "a"]]) {
+    const assets = await call("assets", { surface, sessionId });
+    assert.equal(assets.html, surface);
+    assert.equal(assets.runtime.skillPath, skillPath);
+    assert.equal(assets.runtime.reason, "public_incompatible");
+  }
+});
+
+test("DSH 会话的 Skill 与适配器一致，保留项目中的同名 Skill", async t => {
+  const { events, cleanup, shared, bundled, setWinningSkill } = await hostWithSkill(t, 1);
+  const registerInAgent = [];
+  const disposed = [];
+  const agent = label => ({ session: { id: "a" }, ctx: {
+    plugin(plugin) {
+      plugin.apply({ skills: { register(skill) { registerInAgent.push([label, skill.path]); } } });
+      return { dispose() { disposed.push(label); } };
+    },
+  } });
+  const projectAgent = agent("project");
+  setWinningSkill({ name: "worklog", source: "project-agents", path: "/fixture/project/.agents/skills/worklog/SKILL.md" });
+  await events.get("agent/created")({ agent: projectAgent });
+  assert.deepEqual(registerInAgent, []);
+
+  const fallbackAgent = agent("fallback");
+  setWinningSkill({ name: "worklog", source: "user-agents", path: join(shared, "SKILL.md") });
+  await events.get("agent/created")({ agent: fallbackAgent });
+  assert.deepEqual(registerInAgent, [["fallback", join(await realpath(bundled), "SKILL.md")]]);
+  await events.get("agent/disposed")({ agent: fallbackAgent });
+  assert.deepEqual(disposed, ["fallback"]);
+
+  const liveAgent = agent("live");
+  await events.get("agent/created")({ agent: liveAgent });
+  await cleanup();
+  assert.deepEqual(disposed, ["fallback", "live"]);
 });
 
 test("DSH 会话切换不会转移已提交的请求或回执", async () => {

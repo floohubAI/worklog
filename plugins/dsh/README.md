@@ -1,25 +1,34 @@
 # workLog for DeepSeek Harness
 
-workLog DSH 插件 `0.1.0` 面向 DeepSeek Harness 桌面 `0.2.2-rc.5`。包内附 workLog CLI／Skill 及共用任务面板。运行需要 Python 3.9 或更新版本，并能通过 `python3` 调用。
+workLog DSH 插件面向 DeepSeek Harness 桌面 `0.2.2-rc.5`。包内附 workLog CLI／Skill 及共用任务面板。运行需要 Python 3.9 或更新版本，并能通过 `python3` 调用。
 
-## 安装
+## 从 npm 安装或升级
 
-下载 `worklog-dsh-0.1.0.tgz` 和同页的 `SHA256SUMS`，并通过 DeepSeek Harness 的「管理 dsh 命令」启用 `dsh`。在下载目录核对版本和校验值。 [DSH 插件发布页](https://github.com/floohubAI/worklog/releases/tag/dsh-v0.1.0)
+启动一次桌面应用完成初始化并完全退出。使用桌面安装包随附的 `dsh`。可在桌面应用的「管理 dsh 命令」启用该命令。以下版本号使用 workLog 发布说明列出的 npm 版本。
 
 ```sh
 dsh --version
-shasum -a 256 -c SHA256SUMS
+dsh plugin --profile desktop add "worklog-dsh@${WORKLOG_DSH_VERSION:?设置为发布说明中的 npm 版本}" --ignore-scripts
+dsh plugin --profile desktop list
 ```
 
-校验通过后退出桌面应用。从同一个下载目录运行安装命令。
+已通过 TGZ 或 npm 安装时，使用同一包名原地升级。
 
 ```sh
-dsh plugin --profile desktop add "$PWD/worklog-dsh-0.1.0.tgz" --offline --ignore-scripts
+dsh plugin --profile desktop update "worklog-dsh@${WORKLOG_DSH_VERSION:?设置为发布说明中的新版 npm 版本}" --ignore-scripts
 ```
 
-重启 DeepSeek Harness。「workLog Dashboard」在左侧全局入口，查看当前设备已登记的项目。进入本地会话后，打开右侧栏并从添加面板的选项中选择「workLog 项目侧栏」，查看当前会话目录里的 workLog 项目。切换会话后以新侧栏为准；刚提交的保存可以在原项目读回。
+重新打开 DeepSeek Harness，在左侧全局入口进入「workLog Dashboard」。在本地会话的右侧栏，从添加面板的选项中打开「workLog 项目侧栏」。核对原有项目、任务和记录。
 
-如果项目含自己的同名 Skill，DeepSeek Harness 会先使用项目配置。验收随包 Skill 时使用不含同名 Skill 的合成项目，检查加载的 `SKILL.md` 路径是否在插件包的 `skills/worklog/` 内，并用相邻的 `scripts/worklog.py release-version` 核对 CLI／Skill 版本。
+## 从 Discover 安装
+
+在支持的桌面端开启实验功能中的自定义插件索引，配置发布说明列出的社区索引。从原生 Discover 找到 workLog，核对来源及 npm 版本，安装后选择「立即启用」。首次成功打开 Dashboard 时，workLog 会注册或复用当前用户的周报后台任务。 [DSH 插件市场说明](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.2-rc.5/docs/user/guide/plugin-market.md)
+
+## 核对实际使用的 Skill
+
+宿主启动时优先使用经过验证的 `~/.agents/skills/worklog/`。公共同名 Skill 缺失、版本太旧或页面资源不兼容时，宿主会注册随包 Skill。两个面板使用同一份 CLI 和页面。更换公共安装后重启宿主，并在新聊天中核对实际加载的 `SKILL.md`、其相邻的 `scripts/worklog.py` 和 `release-version`。Dashboard 回执包含实际路径、版本及回退原因。
+
+如果当前项目有同名 Skill，DSH 会依本身规则优先加载项目内的版本。请核对项目的 `.dsh/skills/` 或 `.agents/skills/`，并在确认后处理同名副本。两种方式都使用 `~/.local/share/worklog/` 下同一份配置、项目登记和锁文件。
 
 ## 构建候选包
 
@@ -29,7 +38,7 @@ dsh plugin --profile desktop add "$PWD/worklog-dsh-0.1.0.tgz" --offline --ignore
 python3 -B plugins/dsh/build.py --output-dir dist
 ```
 
-验收发布前的 CLI／Skill 版本时，可以附加 `--candidate-cli-version v0.6.0`。正式发布从对应 Git 提交构建。
+隔离验收可以附加 `--candidate-plugin-version X.Y.Z --candidate-cli-version vX.Y.Z`。包中包含 `dsh.bundle`、与 workLog 仓库对应的 npm 元数据、Skill 和面板资源。正式发布从对应 Git 提交构建，社区条目核对仓库、准确 npm 版本和发布时间。
 
 ## 隔离验收
 
@@ -41,4 +50,4 @@ python3 -B plugins/dsh/build.py --output-dir dist
 
 ## 卸载
 
-退出 DeepSeek Harness，通过 `dsh plugin --profile desktop remove worklog-dsh` 卸载，然后重启。项目下的 workLog 记录仍可使用共同的 CLI 读取。
+退出 DeepSeek Harness，通过 `dsh plugin --profile desktop remove worklog-dsh` 卸载，然后重启。仍可用公共 CLI 读取项目下的 workLog 记录。后台任务在下次检查三端的实际安装登记，确认最后一个支持 Dashboard 的插件已卸载后注销。

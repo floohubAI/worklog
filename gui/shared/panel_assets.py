@@ -9,7 +9,7 @@ from pathlib import Path
 import re
 
 
-CONTRACT_VERSION = 1
+CONTRACT_VERSION = 2
 PANEL_FILE = Path("gui/panel.html")
 CONFIG_FILE = Path("gui-resource.json")
 UNAVAILABLE = "shared_resources_unavailable"

@@ -30,7 +30,26 @@ const projectB = project("B", "乙项目", [
   ...series("B", 1, 12, "IN_PROGRESS"), ...series("B", 13, 9, "TODO"), ...series("B", 22, 2, "DONE"),
 ]);
 const unreadable = { state: "error", path: "/fixtures/missing", projectName: "不可读项目", message: "合成读取失败" };
+projectA.archivedCompleted = [{...task("A", 56, "DONE"), archived: true}];
 const fixture = [projectA, unreadable, projectB];
+const weeklyCounts = (count) => ({created: {p0: count, p1: 0}, advanced: {p1: count}, completed: {unset: count}, records: count});
+const weekBounds = Array.from({length: 6}, (_, i) => ({
+  start: new Date(Date.UTC(2026, 9, 17 + i * 7, 1)).toISOString(),
+  end: new Date(Date.UTC(2026, 9, 24 + i * 7, 1)).toISOString(),
+  timezone: "UTC",
+}));
+const weeks = weekBounds.map((period, index) => ({
+  ...period, snapshot: index === 1 || index === 3 ? null : {
+    ...period,
+    totals: weeklyCounts(index),
+    projects: [
+      {id: "A", name: "甲项目", ...weeklyCounts(index)},
+      ...(index === 5 ? [] : [{id: "B", name: "乙项目", ...weeklyCounts(0)}]),
+    ],
+    missingProjects: index === 5 ? [{id: "B", name: "乙项目"}] : [],
+  },
+}));
+const weekly = {latest: weeks[5].snapshot, weeks};
 const source = readFileSync(panelPath, "utf8");
 const directory = mkdtempSync(join(tmpdir(), "worklog-pagination-"));
 writeFileSync(join(directory, "project.html"), source);
@@ -42,8 +61,9 @@ writeFileSync(join(directory, "host.html"), [
   'const language = new URLSearchParams(location.search);',
   'const hostContext = {theme: dashboard ? "light" : "dark", locale: language.get("host") ?? (language.has("system") ? undefined : "zh-CN"), systemLocale: language.get("system")};',
   'const projects = ' + JSON.stringify(fixture) + ';',
+  'const weekly = ' + JSON.stringify(weekly) + ';',
   'const frame = document.getElementById("frame");',
-  'const view = () => dashboard ? {state: "ready", projects} : projects[0];',
+  'const view = () => dashboard ? {state: "ready", projects, readAt:"2026-11-30T06:00:00Z", weekly} : projects[0];',
   'const post = (message) => frame.contentWindow.postMessage({jsonrpc: "2.0", ...message}, "*");',
   'window.addEventListener("message", ({data: message}) => {',
   '  if (message.method === "ui/initialize") {',
@@ -68,7 +88,9 @@ writeFileSync(join(directory, "host.html"), [
   '      task.revision += 1;',
   '      result = {state: "ready", task};',
   '    } else if (name === "read_worklog_task_sections") {',
-  '      result = {state:"ready", todos:{open:[],processed:[]},history:[],sessions:[]};',
+  '      const project = dashboard ? projects.find((item) => item.id === args.projectId) : projects[0];',
+  '      const task = [...project.tasks,...(project.archivedCompleted || [])].find(item => item.id === args.taskId);',
+  '      result = {state:"ready", todos:{open:[],processed:[]},history:[],sessions:[],blockers:task?.blocked ? [{summary:"阻塞样本",blockedWork:"待联验",unblockCondition:"真实输出"}] : []};',
   '    } else throw new Error("Unexpected tool: " + name);',
   '    post({id: message.id, result: {structuredContent: result}});',
   '  }',
@@ -156,10 +178,14 @@ try {
       inside("document.querySelector('#previous-page').disabled"), inside("document.querySelector('#next-page').disabled"),
     ]), [String(page), String(pages), range, String(total), page === 1, page === pages]);
   };
-  const load = async (surface, width, height) => {
+  const load = async (surface, width, height, openTasks = true) => {
     await call("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
     await call("Page.navigate", { url: pathToFileURL(join(directory, "host.html")).href + "?" + surface });
-    await wait(() => evaluate("Boolean(document.querySelector('iframe')?.contentDocument?.querySelector('#tasks-view:not([hidden])'))"), surface);
+    const dashboard = surface.startsWith("dashboard");
+    const view = dashboard ? "#dashboard-workbench" : "#tasks-view";
+    await wait(() => evaluate("Boolean(document.querySelector('iframe')?.contentDocument?.querySelector("
+      + JSON.stringify(view + ":not([hidden])") + "))"), surface);
+    if (dashboard && openTasks) await click("#tab-board");
   };
   const verifyLayout = async (surface) => {
     const layout = () => inside("(() => { const list = document.querySelector('#task-list-viewport'); " +
@@ -279,6 +305,132 @@ try {
     await click("#refresh");
     await wait(async () => (await text("#refresh-status")) === "已刷新任务。", "refresh confirmed");
   };
+
+  await load("dashboard", 1080, 550, false);
+  assert.deepEqual(await inside("[...document.querySelectorAll('[role=tab]')].map(tab => tab.textContent)"),
+    ["工作台", "任务", "周报"]);
+  assert.equal(await inside("document.querySelector('[aria-selected=true]').id"), "tab-workbench");
+  assert.equal(await inside(query("#dashboard-read-at time") + ".dateTime"), "2026-11-30T06:00:00Z");
+  assert.equal(await text('#dashboard-project-rows tr:first-child [data-category="done"]'), "4");
+  assert.deepEqual(await inside("[...document.querySelectorAll('#dashboard-totals td')].map(cell => cell.textContent)"),
+    ["6", "63", "0"]);
+  await click("#dashboard-project-rows tr:first-child th button");
+  assert.equal(await inside(query("#project-filter") + ".value"), "A");
+  await pageState(1, 3, "1–20", 42);
+  await click("#tab-workbench");
+  await click('#dashboard-project-rows tr:first-child [data-category="done"]');
+  assert.deepEqual(await rowKeys(), ["A/A43", "A/A44", "A/A45", "A/A56"]);
+  assert.equal(await inside(query('.task[data-key="A/A56"] .task-status') + ".disabled"), true);
+  await click('.task[data-key="A/A56"] .task-toggle');
+  await wait(() => inside("!document.querySelector('.task[data-key=\"A/A56\"] .task-sections').hidden"), "archived detail");
+  await click("#tab-weekly");
+  assert.equal(await inside(query("#project-filter") + ".value"), "A");
+  assert.deepEqual(await inside("[...document.querySelectorAll('#weekly-metrics dd')].map(cell => cell.textContent)"),
+    ["5", "5", "5", "5"]);
+  assert.match(await text("#weekly-period"), /2026.*11.*21.*01:00.*2026.*11.*28.*01:00.*UTC/);
+  assert.equal(await inside("document.querySelectorAll('#weekly-tasks-chart .report-week').length"), 6);
+  for (const missing of [2, 4]) {
+    assert.match(await inside(query("#weekly-tasks-chart .report-week:nth-of-type(" + missing + ")") + ".ariaLabel"),
+      /无快照/);
+  }
+  assert.match(await inside(query("#weekly-tasks-chart .report-week:last-of-type") + ".ariaLabel"), /P0 最高 · 5/);
+  await click('[data-weekly-metric="advanced"]');
+  assert.match(await inside(query("#weekly-tasks-chart .report-week:last-of-type") + ".ariaLabel"), /P1 高 · 5/);
+  await click('[data-weekly-metric="completed"]');
+  assert.match(await inside(query("#weekly-tasks-chart .report-week:last-of-type") + ".ariaLabel"), /未设置 · 5/);
+  await selectProject("B");
+  assert.equal(await text("#weekly-metrics dd"), "—");
+  assert.equal(await text("#weekly-tasks-chart .report-week:first-of-type .report-zero"), "0");
+  assert.equal(await text("#weekly-tasks-chart .report-week:last-of-type .report-missing"), "无快照");
+  assert.equal(await inside(query("#weekly-grouping") + ".hidden"), true);
+  await selectProject("");
+  await click('[data-weekly-grouping="projects"]');
+  assert.deepEqual(await inside("[...document.querySelectorAll('#weekly-tasks-legend li')].map(item => item.textContent).sort()"),
+    ["乙项目", "甲项目"].sort());
+  const legend = chart => inside("[...document.querySelectorAll('#weekly-" + chart + "-legend li')].map(item => "
+    + "[item.textContent, item.querySelector('i').style.getPropertyValue('--series')])");
+  assert.deepEqual(await legend("tasks"), await legend("records"));
+  const lastWeek = "#weekly-records-chart .report-week:last-of-type";
+  assert.match(await inside(query(lastWeek) + ".ariaLabel"), /未统计项目.*乙项目/);
+  const dayPoint = await inside("(() => { const day = " + query(lastWeek) + "; day.scrollIntoView({block:'center'}); "
+    + "const box = day.getBoundingClientRect(); return {x: box.left + box.width / 2, y: box.top + box.height / 2}; })()");
+  await call("Input.dispatchMouseEvent", {type: "mouseMoved", ...dayPoint});
+  await wait(() => inside(query(lastWeek) + ".matches(':hover')"), "mouse period tooltip");
+  const tip = lastWeek + " .report-week-tip";
+  assert.match(await text(tip), /2026.*11.*21.*01:00.*2026.*11.*28.*01:00.*UTC[\s\S]*甲项目 · 5/);
+  await call("Input.dispatchMouseEvent", {type: "mouseMoved", x: 1, y: 1});
+  await inside(query(lastWeek) + ".focus()");
+  await wait(() => inside("getComputedStyle(" + query(tip) + ").display === 'block'"), "keyboard period tooltip");
+  await click(lastWeek);
+  assert.equal(await inside("document.querySelector('[aria-selected=true]').id"), "tab-weekly");
+
+  await evaluate("Object.assign(projects[2].tasks[0], {status:'PAUSED', lifecycle:'PAUSED', blocked:true, priority:'p2'});"
+    + "Object.assign(projects[2].tasks[1], {status:'PAUSED', lifecycle:'PAUSED'});"
+    + "projects[2].tasks.push({ ...projects[2].tasks[0], id:'B24', number:'T024', status:'CANCELLED', lifecycle:'CANCELLED' });");
+  await refresh();
+  await click("#tab-workbench");
+  assert.equal(await text('#dashboard-project-rows tr:last-child [data-category="blocked"]'), "1");
+  assert.equal(await text('#dashboard-project-rows tr:last-child [data-category="pending"]'), "20");
+  await click('#dashboard-project-rows tr:last-child [data-category="pending"]');
+  assert.deepEqual(await rowKeys(), Array.from({length: 20}, (_, i) => "B/B" + (i + 2)));
+  await click("#tab-workbench");
+  await click('#dashboard-project-rows tr:last-child [data-category="blocked"]');
+  assert.deepEqual(await rowKeys(), ["B/B1"]);
+  await click("#tab-workbench");
+  const attention = (key) => '.attention-task[data-key="' + key + '"]';
+  assert.equal(await inside("document.querySelectorAll('.attention-task').length"), 8);
+  const pager = "#dashboard-attention-nav";
+  const pagerTop = () => inside(query(pager) + ".offsetTop");
+  const firstPagerTop = await pagerTop();
+  while (!(await inside("Boolean(" + query(attention("B/B1")) + ")"))) {
+    assert.equal(await inside(query("#attention-next") + ".disabled"), false);
+    await click("#attention-next");
+  }
+  assert.equal(await pagerTop(), firstPagerTop);
+  const attentionPage = await text("#attention-page");
+  const attentionScroll = await inside("(window.scrollTo(0, 100), window.scrollY)");
+  await click(attention("B/B1"));
+  const paused = '.task[data-key="B/B1"]';
+  assert.equal(await inside(query(paused + " .task-toggle") + ".ariaExpanded"), "true");
+  await wait(() => inside("!" + query(paused + " .blocker-reason") + ".hidden"), "blocker details");
+  assert.match(await text(paused + " .blocker-reason"), /待联验/);
+  assert.equal(await inside(query("#project-filter") + ".value"), "B");
+  await click("#return-workbench");
+  assert.equal(await text("#attention-page"), attentionPage);
+  assert.deepEqual(await inside("[document.activeElement.dataset.key,window.scrollY]"), ["B/B1", attentionScroll]);
+
+  await evaluate(`const [a,,b] = projects;
+    Object.assign(a.tasks.find(t => t.id === "A3"), {blocked:true, updatedAt:"2026-11-24T05:00:00Z"});
+    Object.assign(b.tasks[3], {blocked:true});
+    Object.assign(b.tasks[4], {blocked:true});
+    Object.assign(b.tasks[5], {blocked:true, updatedAt:"2026-11-27T05:00:00Z"});
+    Object.assign(b.tasks[10], {updatedAt:"2026-11-24T05:00:00Z"});`);
+  await refresh();
+  while (!(await inside(query("#attention-prev") + ".disabled"))) await click("#attention-prev");
+  const attentionKeys = () => inside("[...document.querySelectorAll('.attention-task')].map(item => item.dataset.key)");
+  assert.deepEqual((await attentionKeys()).slice(0, 2), ["B/B6", "B/B11"]);
+  assert.match(await inside(query(attention("B/B6")) + ".ariaLabel"), /B task 6.*乙项目.*T006.*P0 最高/);
+  assert.equal(await inside(query(attention("B/B6") + " time") + ".dateTime"), "2026-11-27T05:00:00Z");
+  const gridPositions = await inside("[...document.querySelectorAll('.attention-task')].slice(0, 3)"
+    + ".map(item => [item.offsetLeft, item.offsetTop])");
+  assert.equal(gridPositions[0][1], gridPositions[1][1]);
+  assert.ok(gridPositions[0][0] < gridPositions[1][0] && gridPositions[0][1] < gridPositions[2][1]);
+  const allAttention = [...await attentionKeys()];
+  while (!(await inside(query("#attention-next") + ".disabled"))) {
+    await click("#attention-next");
+    allAttention.push(...await attentionKeys());
+    assert.equal(await pagerTop(), firstPagerTop);
+  }
+  assert.deepEqual(allAttention.slice(-4), ["A/A3", "B/B1", "B/B4", "B/B5"]);
+  assert.equal(new Set(allAttention).size, allAttention.length);
+  assert.equal((await attentionKeys()).length, allAttention.length % 8);
+
+  await load("dashboard", 420, 650, false);
+  assert.equal(await inside("document.querySelectorAll('.attention-task').length"), 5);
+  await click(attention("A/A1"));
+  assert.equal(await inside(query('.task[data-key="A/A1"] .task-toggle') + ".ariaExpanded"), "true");
+  await click("#return-workbench");
+  assert.equal(await inside("document.activeElement.dataset.key"), "A/A1");
 
   await load("dashboard", 1080, 720);
   assert.equal(await inside("document.documentElement.dataset.theme"), "light");
@@ -419,7 +571,7 @@ try {
     }
   }
   assert.deepEqual(exceptions, []);
-  console.log("PASS Dashboard 与项目侧栏 Chromium 分页、优先级菜单、组合筛选、新建任务聚焦、中英文及语言回退。");
+  console.log("PASS Dashboard 与项目侧栏 Chromium 工作台、周报、归档和阻塞下钻、响应式需关注、原有分页与筛选。");
 } finally {
   clearTimeout(timeout);
   browser.kill();

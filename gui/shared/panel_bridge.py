@@ -11,6 +11,8 @@ from panel_tools import (
 )
 from project_panel import dashboard_target, locate_project, open_project, project_key, view_dashboard, view_project
 from worklog_release import check_update, read_release_version
+from worklog_schedule import register_schedule
+from worklog_weekly import dashboard_weekly
 
 
 CLIENTS = {"dsh", "opencode"}
@@ -44,7 +46,11 @@ def call(request):
         name, arguments, directory, source = read_binding(request)
         dashboard = directory is None
         if name == (DASHBOARD if dashboard else PROJECT) and not arguments:
-            data = view_dashboard() if dashboard else view_project(directory)[0]
+            if dashboard:
+                data = view_dashboard(weekly=dashboard_weekly())
+                data["schedule"] = register_schedule(source[0].removesuffix("-dashboard"))
+            else:
+                data = view_project(directory)[0]
         elif name == UPDATE and arguments == {"component": "cli"}:
             manifest = Path(__file__).with_name("release-version.json")
             data = {"state": "ready", "component": "cli",

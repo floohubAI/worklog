@@ -103,3 +103,7 @@ Read [the installed command reference](references/commands.md) before writing. U
 2. **Record.** Use `record` for project context and for task context when authorized to write. Use one batch when the same verified progress closes related items. Preserve unresolved questions and other open items unless the work resolves them. Task context can be written without a claim when there is no active run. If another session owns the run, ask before taking over. For the original handoff workflow, use `checkpoint` for progress after a confirmed claim.
 3. **Handoff.** Use `handoff` when asked to transfer or close the current run. Include the verified progress and the next action. Show the project and task number, the saved result, and next step after success. A handoff closes the run and preserves the task's base state. A paused task remains paused.
 4. **Resolve failures.** For a missing receipt or a busy database, reuse the operation ID and exact request. For stale run, revision conflict, or project or generation mismatch, stop the write and read the current state before deciding how to proceed. An operation with changed input uses a new operation ID.
+
+## 安装后帮助
+
+用户询问「workLog 安装后怎么用」「在哪里打开」或「为什么找不到项目」时，先阅读随包的 [安装后帮助](references/after-install.md)。

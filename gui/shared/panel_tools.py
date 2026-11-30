@@ -72,12 +72,15 @@ def run_task_tool(tool, root, project, arguments, source):
     if tool is MUTATE:
         return mutate_task(root, project, arguments["command"], arguments["request"], source=source)
     task_id = arguments["taskId"]
+    archived_completed = source[0].endswith("-dashboard")
     if tool is HANDOFF:
-        return read_handoff(root, task_id, arguments["entryId"], project, exact=True)
+        return read_handoff(root, task_id, arguments["entryId"], project, exact=True,
+                            archived_completed=archived_completed)
     if tool is SECTIONS:
-        return task_sections(root, task_id, project, exact=True)
+        return task_sections(root, task_id, project, exact=True, archived_completed=archived_completed)
     if tool is HISTORY:
-        return read_history(root, task_id, arguments["source"], arguments["recordId"], project, exact=True)
+        return read_history(root, task_id, arguments["source"], arguments["recordId"], project, exact=True,
+                            archived_completed=archived_completed)
     with task_reader(root, task_id, project, exact=True) as (db, task):
         if tool is BLOCKERS:
             return blocker_options(db, task, arguments["expectedRevision"], source)

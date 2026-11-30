@@ -1,11 +1,12 @@
 const { Ipc, Plugin } = require("@opencode/plugin/gui");
 const { Schema } = require("effect");
-const { appendFileSync, readFileSync } = require("node:fs");
+const { appendFileSync, existsSync, readFileSync } = require("node:fs");
 const { createHash, randomUUID } = require("node:crypto");
 const { join } = require("node:path");
-const { execFileSync, spawn } = require("node:child_process");
+const { execFileSync, spawn, spawnSync } = require("node:child_process");
 const token = (ctx) => Ipc.define({ id: `${ctx.id}.probe`, methods: {
   event: { input: Schema.String }, fixtures: { output: Schema.String },
+  schedule: { output: Schema.String },
   evaluate: { input: Schema.String, output: Schema.String },
   pointer: { input: Schema.String },
   task: { input: Schema.String, output: Schema.String },
@@ -26,6 +27,17 @@ function main(ctx) {
   let lock;
   ctx.provide(token(ctx), {
     event: record,
+    schedule() {
+      const label = ctx.options.scheduleLabel;
+      if (!label) return "null";
+      if (!label.startsWith("ai.floohub.worklog.weekly.isolated.")) throw Error("隔离验收后台任务标签无效");
+      const status = spawnSync("/bin/launchctl", ["print", `gui/${process.getuid()}/${label}`]);
+      if (status.error || status.signal) throw Error("无法检查隔离验收后台任务");
+      return JSON.stringify({
+        label, registered: status.status === 0,
+        plist: existsSync(join(process.env.HOME, "Library/LaunchAgents", `${label}.plist`)),
+      });
+    },
     async fixtures() {
       const endpoint = ctx.serverEndpoints.get("sidecar");
       if (!endpoint?.sameMachine) throw new Error("Expected isolated local sidecar");
@@ -66,7 +78,6 @@ function main(ctx) {
           }
         }
       }
-      window.focus();
       const inner = await target.executeJavaScript(`(() => {
         const element = document.querySelector(${JSON.stringify(selector)});
         if (!element) return null;
@@ -173,9 +184,33 @@ function setup(ctx) {
     await until(()=>ctx.router.path()==="/" && !ctx.sessions.current() && !ctx.tabs.list().length,"home route");
     const title=await until(()=>showLabel("workLog Dashboard"),"visible dashboard button");
     await observe("visible-dashboard",{tag:title.tagName,path:ctx.router.path(),tabs:ctx.tabs.list().length});
+    const oldSchedule = JSON.parse(await probe.schedule());
+    if (oldSchedule?.registered || oldSchedule?.plist) throw Error("打开 Dashboard 前已注册后台任务");
+    if (oldSchedule) await observe("schedule-before-dashboard", oldSchedule);
     title.click();
-    await until(()=>frame(`document.documentElement.dataset.surface === "dashboard" && document.body.innerText.includes("Fixture A") && document.body.innerText.includes("Fixture B")`),"actual Dashboard data");
-    await observe("dashboard-data",{asset:await sharedSource("dashboard"),visible:await frame('document.body.innerText.slice(0,300)')});
+    await until(() => frame(`document.documentElement.dataset.surface === "dashboard"
+      && !q("#dashboard-workbench").hidden && q("#tab-workbench").ariaSelected === "true"
+      && q("#tasks-view").hidden && q("#dashboard-weekly").hidden
+      && q("#dashboard-project-rows").innerText.includes("Fixture A")
+      && q("#dashboard-project-rows").innerText.includes("Fixture B")
+      && q("#dashboard-totals").innerText.length > 0`), "default Dashboard workbench");
+    await observe("dashboard-data", {
+      asset: await sharedSource("dashboard"), visible: await frame("document.body.innerText.slice(0,300)"),
+      current: await frame('q("#dashboard-read-at time").dateTime'),
+    });
+    if (oldSchedule) {
+      const schedule = await until(async () => {
+        const state = JSON.parse(await probe.schedule());
+        return state.registered && state.plist && state;
+      }, "首次打开 Dashboard 注册后台任务");
+      await observe("schedule-after-dashboard", schedule);
+    }
+    await click("#tab-weekly");
+    await until(() => frame(`!q("#dashboard-weekly").hidden && q("#tab-weekly").ariaSelected === "true"`
+      + ` && q("#weekly-period").innerText.length > 0`), "Dashboard weekly report");
+    await observe("dashboard-weekly", { period: await frame('q("#weekly-period").innerText') });
+    await click("#tab-board");
+    await until(() => frame(`!q("#tasks-view").hidden && q("#tab-board").ariaSelected === "true"`), "Dashboard task board");
     const todoFilter = '#filters [data-status="TODO"]';
     await frame(`(() => {
       document.addEventListener("pointerdown", (event) => {
@@ -281,7 +316,12 @@ function setup(ctx) {
     await add(1,"project");
     surface = "dashboard";
     (await until(() => showLabel("workLog Dashboard"), "Dashboard button with a chat")).click();
-    await until(()=>frame(`document.documentElement.dataset.surface === "dashboard" && document.body.innerText.includes("Fixture B T001")`),"Dashboard re-opened");
+    await until(() => frame(`document.documentElement.dataset.surface === "dashboard"
+      && !q("#dashboard-workbench").hidden
+      && q("#dashboard-project-rows").innerText.includes("Fixture B")`), "Dashboard workbench re-opened");
+    await click("#tab-board");
+    await until(() => frame(`!q("#tasks-view").hidden && q("#tasks").innerText.includes("Fixture B T001")`),
+      "Dashboard task board re-opened");
     await click('#filters [data-status="all"]');
     index=1;
     await statusTransitions();

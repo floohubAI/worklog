@@ -199,7 +199,7 @@ class BundleInstallTests(unittest.TestCase):
 
         self.legacy.parent.mkdir()
         shutil.copytree(self.skill, self.legacy)
-        for update, code in (({"version": 2}, "shared_resources_incompatible"),
+        for update, code in (({"version": 1}, "shared_resources_incompatible"),
                              ({"panelSha256": "0" * 64}, "shared_resources_unavailable"),
                              (None, "shared_resources_unavailable")):
             if update:

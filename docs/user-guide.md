@@ -212,3 +212,31 @@ git -C "$DEMO_DIR" init &&
 ```
 
 从输出的目录开启新聊天并加载 `worklog`。先让它查询 T001 的待办和阻塞，再让它按待办复测零金额。复算结果应为 `2 + 3 + 0 = 5`。确认通过后，请它在一次写回中保存验证结果、完成对应待办并解除阻塞。另开聊天可以复查已处理事项、仍待决定的问题和原始记录。
+
+## 第 06 号需求候选的统一安装和周报
+
+取得包含本功能的完整 workLog 源码，在 macOS 运行 `python3 -B scripts/install-worklog.py --scan` 查看识别结果，再运行 `python3 -B scripts/install-worklog.py`。也可通过 `--skill-zip` 提供已核对的候选 Skill 包。安装器完成扫描后才安装公共 CLI／Skill，并按各自渠道处理可用的桌面端。仅需 CLI／Skill 时可以继续使用独立安装入口。
+
+安装结果包含每端的状态和来源。旧路径或不兼容的公共 Skill 需要迁移时，先核对结果中列出的路径，再加 `--migrate` 重试。DeepSeek Harness 需先启动完成桌面配置，然后完全退出再运行安装。跳过或失败的桌面端也可以按各自的安装说明重试。
+
+- [Codex 仓库 Marketplace](../gui/codex/README.md)
+- [DSH npm 和 Discover](../plugins/dsh/README.md)
+- [OpenCode Git 子目录](../gui/opencode/README.md)
+
+统一入口安装或复用至少一个 Dashboard 插件时会登记后台任务。使用宿主的原生渠道时，第一次打开 Dashboard 才登记。同一用户的三端共用后台任务。最后一个插件卸载后，后台在下次确认所有插件均已卸载时注销。
+
+`~/.local/share/worklog/config.json` 的 `weeklySnapshot` 可以手工调整。缺省值为：
+
+```json
+{
+  "weeklySnapshot": {
+    "enabled": true,
+    "weekday": 6,
+    "hour": 1,
+    "minute": 0,
+    "timezone": "system"
+  }
+}
+```
+
+`weekday` 按周一为 1、周日为 7。时区接受 `system` 或 IANA 时区名，例如 `Asia/Singapore`。通过已加载的 CLI 运行 `weekly-settings` 可以核对实际生效值。登录后，后台约每分钟读取设置并检查到期周期。安装、升级和卸载均保留已保存的快照。

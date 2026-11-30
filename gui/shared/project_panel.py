@@ -2,6 +2,7 @@
 
 from collections import Counter
 from contextlib import closing, contextmanager
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -10,10 +11,10 @@ import sqlite3
 from worklog_projects import read_registry, registry_path
 from worklog_store import (
     SCHEMA_VERSION, TERMINAL_TASK_STATES, WorklogError, connect,
-    effective_todos, entry_refs, latest_entry, metadata, project_db, require_project_id,
+    effective_blockers, effective_todos, entry_refs, latest_entry, metadata, project_db, require_project_id,
     run_history, schema_version, task_row,
 )
-from worklog_summaries import project_tasks
+from worklog_summaries import project_tasks, task_summary, tasks_sql
 
 
 class PanelError(Exception):
@@ -113,13 +114,22 @@ def task_card(db, task, revision):
     }
 
 
-def project_view(root, expected_id=None):
+def dashboard_category(task):
+    if task["lifecycle"] == "DONE":
+        return "done"
+    if task["lifecycle"] == "CANCELLED":
+        return None
+    return "blocked" if task["blocked"] else "pending"
+
+
+def project_view(root, expected_id=None, *, dashboard=False):
     with open_project(root, expected_id) as (db, project):
         revisions = {row["task_id"]: row["revision"] for row in db.execute(
-            "SELECT task_id, revision FROM tasks WHERE archived = 0"
+            "SELECT task_id, revision FROM tasks" if dashboard
+            else "SELECT task_id, revision FROM tasks WHERE archived = 0"
         )}
         database = project_db(root)
-        return {
+        view = {
             "state": "ready",
             "id": project["project_id"],
             "generation": project["data_generation"],
@@ -127,14 +137,28 @@ def project_view(root, expected_id=None):
             "path": str(root),
             "writable": os.access(database, os.W_OK) and os.access(database.parent, os.W_OK | os.X_OK),
             "tasks": [task_card(db, task, revisions[task["task_id"]]) for task in project_tasks(db)],
-        }, project_key(project)
+        }
+        if dashboard:
+            archived = [
+                {**task_card(db, task, revisions[task["task_id"]]), "archived": True}
+                for task in map(task_summary, db.execute(
+                    tasks_sql(db) + " WHERE archived = 1 AND status = 'DONE' ORDER BY number"
+                ))
+            ]
+            counts = dict.fromkeys(("done", "pending", "blocked"), 0)
+            for task in (*view["tasks"], *archived):
+                category = dashboard_category(task)
+                if category is not None:
+                    counts[category] += 1
+            view.update(counts=counts, archivedCompleted=archived)
+        return view, project_key(project)
 
 
 def view_project(cwd):
     return project_view(*locate_project(cwd))
 
 
-def view_dashboard():
+def view_dashboard(*, weekly=None):
     registry = registry_path()
     try:
         registered = read_registry(registry)
@@ -148,7 +172,7 @@ def view_dashboard():
         expected_id = item["project_id"]
         root = Path(path)
         try:
-            view, _ = project_view(root, expected_id)
+            view, _ = project_view(root, expected_id, dashboard=True)
         except READ_ERRORS as error:
             view = {**unavailable(error), "id": expected_id, "path": path,
                     "projectName": root.name or path, "writable": False}
@@ -160,7 +184,13 @@ def view_dashboard():
                 "id": view["id"], "path": view["path"], "projectName": view["projectName"], "writable": False,
                 **unavailable(PanelError("多个登记目录读取到相同项目 ID。请核对项目登记后刷新。", "duplicate_project")),
             }
-    return {"state": "ready", "projects": projects}
+    totals = dict.fromkeys(("done", "pending", "blocked"), 0)
+    for view in projects:
+        if view["state"] == "ready":
+            for key in totals:
+                totals[key] += view["counts"][key]
+    return {"state": "ready", "projects": projects, "totals": totals,
+            "readAt": datetime.now(timezone.utc).isoformat(), "weekly": weekly}
 
 
 def registered_target(root, expected_project):
@@ -194,7 +224,7 @@ def project_key(project):
 
 
 @contextmanager
-def task_reader(cwd, task_id, expected_project, *, exact=False):
+def task_reader(cwd, task_id, expected_project, *, exact=False, archived_completed=False):
     root, registered_id = (cwd, expected_project[0]) if exact else locate_project(cwd)
     with open_project(root, registered_id) as (db, project):
         if project_key(project) != expected_project:
@@ -205,13 +235,13 @@ def task_reader(cwd, task_id, expected_project, *, exact=False):
             if error.code == "task_not_found":
                 raise PanelError("这项任务已变化或不可用，请刷新任务列表后再试。") from error
             raise
-        if task["archived"]:
+        if task["archived"] and not (archived_completed and task["status"] == "DONE"):
             raise PanelError("这项任务已归档，请刷新任务列表。")
         yield db, task
 
 
-def read_handoff(cwd, task_id, entry_id, expected_project, *, exact=False):
-    with task_reader(cwd, task_id, expected_project, exact=exact) as (db, _):
+def read_handoff(cwd, task_id, entry_id, expected_project, *, exact=False, archived_completed=False):
+    with task_reader(cwd, task_id, expected_project, exact=exact, archived_completed=archived_completed) as (db, _):
         handoff = latest_entry(db, task_id, "HANDOFF")
         if not handoff or handoff["entry_id"] != entry_id:
             raise PanelError("这条交接已变化或不可用，请刷新任务列表后再试。")
@@ -345,19 +375,25 @@ def participating_sessions(db, task_id):
     )]
 
 
-def task_sections(cwd, task_id, expected_project, *, exact=False):
-    with task_reader(cwd, task_id, expected_project, exact=exact) as (db, task):
+def task_sections(cwd, task_id, expected_project, *, exact=False, archived_completed=False):
+    with task_reader(cwd, task_id, expected_project, exact=exact, archived_completed=archived_completed) as (db, task):
         changes = list(task_changes(db, task_id))
+        blockers = []
+        for blocker in effective_blockers(db, task_id):
+            details = json.loads(blocker["details_json"])
+            blockers.append({"summary": blocker["summary"], "blockedWork": details.get("blocked_work"),
+                             "unblockCondition": details.get("unblock_condition")})
         return {
             "state": "ready",
             "todos": todos_view(db, task, changes),
             "history": history_view(db, task_id, changes),
+            "blockers": blockers,
             "sessions": participating_sessions(db, task_id),
         }
 
 
-def read_history(cwd, task_id, source, record_id, expected_project, *, exact=False):
-    with task_reader(cwd, task_id, expected_project, exact=exact) as (db, _):
+def read_history(cwd, task_id, source, record_id, expected_project, *, exact=False, archived_completed=False):
+    with task_reader(cwd, task_id, expected_project, exact=exact, archived_completed=archived_completed) as (db, _):
         if source == "entry":
             row = db.execute(
                 "SELECT body_md, kind, next_step FROM entries WHERE task_id = ? AND entry_id = ?",

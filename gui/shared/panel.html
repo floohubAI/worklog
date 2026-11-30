@@ -430,6 +430,84 @@
     :is(.icon-button, .filter, .task-toggle, .task-priority, .task-status, .section-toggle, .history-toggle, .processed-toggle) { min-height: 44px; }
     .icon-button, .page-controls .icon-button { width: 44px; min-height: 44px; }
   }
+
+  .dashboard-nav { display: flex; gap: 12px; flex-wrap: wrap; justify-content: space-between; align-items: center; margin-block-end: 14px; }
+  .dashboard-tabs { display: flex; gap: 16px; border-bottom: 1px solid var(--line); }
+  .dashboard-tabs button { padding: 6px 2px; border: 0; border-radius: 0; border-bottom: 2px solid transparent; }
+  .dashboard-tabs button[aria-selected="true"] { border-bottom-color: var(--accent); color: var(--accent); font-weight: 650; }
+  .dashboard-heading { margin: 0 0 8px; font-size: 15px; }
+  .dashboard-card { margin-block: 0 14px; padding: 12px; border: 1px solid var(--line); border-radius: 9px; }
+  .dashboard-card .meta { margin-block: 4px 10px; }
+  .dashboard-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .dashboard-table th, .dashboard-table td { padding: 7px 5px; border-bottom: 1px solid var(--line); }
+  .dashboard-table thead th { color: var(--muted); font-size: 12px; }
+  .dashboard-table th { text-align: left; font-weight: 550; }
+  .dashboard-table th:not(:first-child), .dashboard-table td { text-align: right; }
+  .dashboard-table button { text-align: inherit; padding: 3px 5px; }
+  .dashboard-table td button { font-variant-numeric: tabular-nums; min-width: 2.5ch; }
+  .dashboard-table .dashboard-unavailable { text-align: left; font-size: 12px; }
+  .dashboard-table .dashboard-total th, .dashboard-table .dashboard-total td { border-bottom: 0; font-weight: 650; }
+  #dashboard-attention-list {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: repeat(4, 76px); gap: 8px;
+    margin: 0; padding: 0; list-style: none;
+  }
+  .attention-task {
+    width: 100%; height: 100%; min-width: 0; min-height: 64px; padding: 7px;
+    display: grid; grid-template-columns: 34px minmax(0, 1fr); align-content: start; gap: 2px 7px;
+    border: 1px solid var(--line); border-radius: 8px; text-align: left;
+  }
+  .attention-task:hover { border-color: var(--accent); }
+  .attention-task .priority-mark { grid-row: 1 / span 2; align-self: center; }
+  .attention-task .attention-title { min-width: 0; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .attention-task .attention-meta { min-width: 0; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .attention-task .attention-time { grid-column: 2; }
+  .attention-controls { display: flex; justify-content: flex-end; gap: 8px; align-items: center; margin-top: 8px; }
+  #return-workbench { align-self: flex-start; margin-block: 0 6px; }
+  .blocker-reason { grid-column: 1 / -1; margin-block: 0 10px; padding: 8px; border: 1px solid var(--line); border-radius: 6px; }
+  .blocker-reason div + div { margin-top: 6px; }
+  .blocker-reason p { margin: 2px 0; white-space: pre-wrap; }
+  .dashboard-metrics { margin: 10px 0 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+  .dashboard-metrics > div { border: 1px solid var(--line); border-radius: 7px; padding: 7px; }
+  .dashboard-metrics dt { color: var(--muted); font-size: 12px; }
+  .dashboard-metrics dd { margin: 3px 0 0; font-size: 17px; font-weight: 650; }
+  .report-options { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-block-end: 9px; }
+  .report-options button { border: 1px solid var(--line); border-radius: 6px; padding: 3px 7px; }
+  .report-options button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+  .report-legend { display: flex; flex-wrap: wrap; gap: 3px 12px; margin: 8px 0 0; padding: 0; list-style: none; font-size: 12px; }
+  .report-legend i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-inline-end: 4px; background: var(--series); }
+  .report-chart { --plot-height: 142px; display: grid; grid-template-columns: auto minmax(0, 1fr); margin-block-start: 8px; }
+  .report-chart-scale { display: flex; flex-direction: column; justify-content: space-between; padding-inline-end: 6px; height: var(--plot-height); text-align: right; font-size: 11px; color: var(--muted); }
+  .report-chart-plot { position: relative; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
+  .report-chart-grid, .report-line-layer { position: absolute; inset: 0 0 auto; height: var(--plot-height); width: 100%; pointer-events: none; }
+  .report-chart-grid { display: flex; flex-direction: column; justify-content: space-between; }
+  .report-chart-grid span { border-top: 1px solid var(--line); }
+  .report-week { display: flex; flex-direction: column; align-items: center; position: relative; border: 0; padding: 0; min-width: 0; border-radius: 2px; }
+  .report-week:focus-visible { z-index: 2; }
+  .report-week-stacks { display: flex; flex-direction: column-reverse; align-items: stretch; width: clamp(4px, 52%, 40px); height: var(--plot-height); }
+  .report-week-stacks i { display: block; background: var(--series); }
+  .report-week-label { margin-block-start: 5px; color: var(--muted); font-size: 11px; }
+  .report-missing { position: absolute; top: 56px; padding-inline: 2px; font-size: 10px; color: var(--muted); }
+  .attention-priority { grid-row: 1 / span 2; align-self: center; min-width: 0; font-size: 10px; text-align: center; }
+  .report-zero { position: absolute; bottom: 19px; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .report-week-tip {
+    display: none; position: absolute; z-index: 1; bottom: calc(100% - 18px); inset-inline-start: 50%;
+    transform: translateX(-50%); width: max-content; max-width: min(215px, 64vw); white-space: pre-line;
+    padding: 6px 8px; border: 1px solid var(--line); border-radius: 7px;
+    background: var(--page); color: var(--text); box-shadow: 0 3px 12px #0002; font-size: 12px; text-align: left;
+  }
+  .report-week:first-of-type .report-week-tip { inset-inline-start: 0; transform: none; }
+  .report-week:last-of-type .report-week-tip { inset-inline-start: auto; inset-inline-end: 0; transform: none; }
+  .report-week:hover, .report-week:focus-visible { z-index: 4; }
+  .report-week:hover .report-week-tip, .report-week:focus-visible .report-week-tip { display: block; }
+  @media (max-width: 620px) {
+    #dashboard-attention-list { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; }
+  }
+  @media (max-width: 440px) {
+    .dashboard-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .dashboard-table th, .dashboard-table td { padding-inline: 3px; }
+    .dashboard-table button { padding-inline: 2px; }
+  }
 </style>
 <svg aria-hidden="true" width="0" height="0" style="position:absolute">
   <symbol id="icon-list" viewBox="0 0 24 24"><rect x="3" y="4" width="5" height="5" rx="1"/><path d="M12 5h8m-8 6h8M3 15l2 2 4-4m3 5h8"/></symbol>
@@ -471,7 +549,66 @@
   <p id="panel-status" role="status">正在读取 workLog 任务…</p>
   <section id="empty-worklog" class="guide-empty" hidden></section>
   <button type="button" id="retry-project" class="text-button" hidden><svg class="icon" aria-hidden="true"><use href="#icon-refresh"/></svg>重试读取任务</button>
+
+  <nav id="dashboard-nav" class="dashboard-nav" hidden>
+    <div id="dashboard-tabs" class="dashboard-tabs" role="tablist" aria-label="Dashboard 视图">
+      <button type="button" id="tab-workbench" class="text-button" role="tab" aria-selected="true" aria-controls="dashboard-workbench">工作台</button>
+      <button type="button" id="tab-board" class="text-button" role="tab" aria-selected="false" aria-controls="tasks-view" tabindex="-1">任务</button>
+      <button type="button" id="tab-weekly" class="text-button" role="tab" aria-selected="false" aria-controls="dashboard-weekly" tabindex="-1">周报</button>
+    </div>
+  </nav>
+  <section id="dashboard-workbench" role="tabpanel" aria-labelledby="tab-workbench" hidden>
+    <section class="dashboard-card" aria-labelledby="dashboard-progress-heading">
+      <h1 class="dashboard-heading" id="dashboard-progress-heading">项目任务状态</h1>
+      <p class="meta" id="dashboard-read-at" hidden><span>任务读取时间</span><time></time></p>
+      <table class="dashboard-table">
+        <thead><tr><th scope="col">项目</th><th scope="col">已完成</th><th scope="col">待完成</th><th scope="col">受阻</th></tr></thead>
+        <tbody id="dashboard-project-rows"></tbody>
+        <tfoot id="dashboard-totals"></tfoot>
+      </table>
+    </section>
+    <section class="dashboard-card" aria-labelledby="dashboard-attention-heading">
+      <h2 class="dashboard-heading" id="dashboard-attention-heading">需关注</h2>
+      <p class="empty" id="dashboard-attention-empty" hidden>当前没有需关注的任务。</p>
+      <ul id="dashboard-attention-list" aria-label="需关注任务"></ul>
+      <nav id="dashboard-attention-nav" class="attention-controls" aria-label="需关注任务分页" hidden>
+        <button type="button" class="text-button" id="attention-prev" aria-controls="dashboard-attention-list">上一页</button>
+        <span id="attention-page" class="meta" role="status"></span>
+        <button type="button" class="text-button" id="attention-next" aria-controls="dashboard-attention-list">下一页</button>
+      </nav>
+    </section>
+  </section>
+  <section id="dashboard-weekly" role="tabpanel" aria-labelledby="tab-weekly" hidden>
+    <section class="dashboard-card" aria-labelledby="weekly-heading">
+      <h1 class="dashboard-heading" id="weekly-heading">最近已保存快照</h1>
+      <p class="meta" id="weekly-period"></p>
+      <dl class="dashboard-metrics" id="weekly-metrics"></dl>
+      <p class="meta" id="weekly-missing" hidden></p>
+      <p class="meta" id="weekly-warning" hidden></p>
+    </section>
+    <div id="weekly-grouping" class="report-options" role="group" aria-label="周统计分组">
+      <button type="button" class="text-button" data-weekly-grouping="summary" aria-pressed="true">汇总</button>
+      <button type="button" class="text-button" data-weekly-grouping="projects" aria-pressed="false">项目对比</button>
+    </div>
+    <section class="dashboard-card" aria-labelledby="weekly-tasks-heading">
+      <h2 class="dashboard-heading" id="weekly-tasks-heading">近六周任务数</h2>
+      <div class="report-options" role="group" aria-label="任务统计类型">
+        <button type="button" class="text-button" data-weekly-metric="created" aria-pressed="true">新增</button>
+        <button type="button" class="text-button" data-weekly-metric="advanced" aria-pressed="false">推进</button>
+        <button type="button" class="text-button" data-weekly-metric="completed" aria-pressed="false">完成</button>
+      </div>
+      <div id="weekly-tasks-chart"></div>
+      <ul class="report-legend" id="weekly-tasks-legend"></ul>
+    </section>
+    <section class="dashboard-card" aria-labelledby="weekly-records-heading">
+      <h2 class="dashboard-heading" id="weekly-records-heading">近六周会话记录</h2>
+      <div id="weekly-records-chart"></div>
+      <ul class="report-legend" id="weekly-records-legend"></ul>
+    </section>
+  </section>
+
   <section id="tasks-view" aria-labelledby="list-heading" hidden>
+    <button type="button" class="text-button" id="return-workbench" hidden>返回工作台</button>
     <header class="list-header">
       <h1 id="list-heading" class="list-title"><svg class="icon" aria-hidden="true"><use href="#icon-list"/></svg>任务列表</h1>
       <div class="list-actions">
@@ -528,6 +665,10 @@
       <time class="task-updated" hidden><span class="task-day"></span><span class="task-clock"></span></time>
     </div>
     <section class="task-detail" aria-label="任务详情" hidden>
+      <section class="blocker-reason" hidden>
+        <h3 class="fact-key">阻塞原因</h3>
+        <div class="blocker-reasons"></div>
+      </section>
       <div class="facts">
         <div class="priority-fact"><h3 class="fact-key">优先级</h3><span class="priority-value"></span></div>
         <div class="progress">
@@ -663,6 +804,35 @@
 </template>
 <script>
   const english = Object.freeze({
+    "Dashboard 视图": "Dashboard views",
+    "工作台": "Overview",
+    "任务": "Tasks",
+    "周报": "Weekly report",
+    "项目任务状态": "Task status by project",
+    "任务读取时间": "Tasks read at",
+    "待完成": "Pending",
+    "所有项目合计": "All projects",
+    "需关注": "Needs attention",
+    "需关注任务": "Tasks needing attention",
+    "需关注任务分页": "Attention list pagination",
+    "当前没有需关注的任务。": "No tasks need attention.",
+    "最近已保存快照": "Most recent saved snapshot",
+    "近六周任务数": "Tasks over six weeks",
+    "近六周会话记录": "Session records over six weeks",
+    "周统计分组": "Weekly grouping",
+    "任务统计类型": "Task metric",
+    "项目对比": "Compare projects",
+    "汇总": "Summary",
+    "新增": "Added",
+    "推进": "Advanced",
+    "完成数": "Completed",
+    "会话记录": "Session records",
+    "无快照": "No snapshot",
+    "未统计项目": "Projects unavailable",
+    "返回工作台": "Back to overview",
+    "已归档": "Archived",
+    "阻塞原因": "Blocker",
+
     "刷新任务列表": "Refresh task list",
     "刷新": "Refresh",
     "检查更新": "Check for updates",
@@ -1012,6 +1182,7 @@
   const emptyWorklog = byId("empty-worklog");
   const statuses = new Map([
     ["active", ["未完成", "list"]],
+    ["pending", ["待完成", "list"]],
     ["all", ["全部", "all"]],
     ["TODO", ["待开始", "todo"]],
     ["IN_PROGRESS", ["进行中", "play"]],
@@ -1034,12 +1205,470 @@
   const projectTarget = (project) => dashboard ? { projectId: project.id } : {};
   const taskTarget = (project, task) => ({ ...projectTarget(project), taskId: task.id });
   const taskKey = (project, task) => project.id + "/" + task.id;
-  const matchesStatus = (task) => selectedStatus === "all" || task.status === selectedStatus
+  const matchesStatus = (task) => selectedStatus === "all"
+    || (dashboard ? dashboardStatus(task) : task.status) === selectedStatus
+    || (selectedStatus === "pending" && dashboardCategory(task) === "pending")
     || (selectedStatus === "active" && !terminal.has(task.status));
   const matchesPriority = (task) => selectedPriority === "all" || taskPriority(task) === selectedPriority;
   const visible = (task) => matchesStatus(task) && matchesPriority(task);
   const projectViewKey = (project) => project.state === "ready" ? project.id : "path:" + project.path;
   const scopedProjects = () => allProjects.filter((project) => !selectedProject || projectViewKey(project) === selectedProject);
+
+  const dashboardNav = byId("dashboard-nav");
+  const workbench = byId("dashboard-workbench");
+  const weeklyView = byId("dashboard-weekly");
+  const projectPicker = byId("project-picker");
+  const dashboardTabs = [...byId("dashboard-tabs").querySelectorAll('[role="tab"]')];
+  const attentionList = byId("dashboard-attention-list");
+  const attentionPrevious = byId("attention-prev");
+  const attentionNext = byId("attention-next");
+  const returnWorkbench = byId("return-workbench");
+  const narrowAttention = window.matchMedia("(max-width: 620px)");
+  const statistics = [
+    ["done", "已完成", "DONE"],
+    ["pending", "待完成", "pending"],
+    ["blocked", "受阻", "BLOCKED"],
+  ];
+  const weeklyMetrics = [["created", "新增"], ["advanced", "推进"], ["completed", "完成数"], ["records", "会话记录"]];
+  const chartColors = ["#4f78c0", "#a66cc3", "#298f80", "#c17b35", "#bd5474", "#74824c", "#597a97", "#907a55"];
+  let activeDashboardTab = dashboardTabs[0];
+  let attentionPage = 1;
+  let attentionReturn = null;
+  let archivedDrilldown = false;
+  let dashboardData = null;
+  let weeklyGrouping = "summary";
+  let weeklyMetric = "created";
+
+  function dashboardStatus(task) {
+    return task.blocked && !terminal.has(task.lifecycle || task.status) ? "BLOCKED" : task.status;
+  }
+
+  function dashboardCategory(task) {
+    const state = task.lifecycle || task.status;
+    if (state === "CANCELLED") return null;
+    if (state === "DONE") return "done";
+    return dashboardStatus(task) === "BLOCKED" ? "blocked" : "pending";
+  }
+
+  function boardTasks(project) {
+    if (!dashboard || !archivedDrilldown || selectedStatus !== "DONE") return project.tasks || [];
+    return [...(project.tasks || []), ...(project.archivedCompleted || [])]
+      .sort((a, b) => a.number.localeCompare(b.number, undefined, {numeric: true}));
+  }
+
+  function changeDashboardTab(tab, targetTask = null) {
+    activeDashboardTab = tab;
+    for (const item of dashboardTabs) {
+      const selected = item === tab;
+      item.setAttribute("aria-selected", String(selected));
+      item.tabIndex = selected ? 0 : -1;
+      byId(item.getAttribute("aria-controls")).hidden = !selected;
+    }
+    projectPicker.hidden = tab === dashboardTabs[0];
+    returnWorkbench.hidden = !attentionReturn || tab !== dashboardTabs[1];
+    const empty = allProjects.length === 0;
+    workbench.hidden = workbench.hidden || empty;
+    emptyWorklog.hidden = !empty || tab === dashboardTabs[2];
+    if (tab === dashboardTabs[0] && !empty) renderWorkbench();
+    else if (tab === dashboardTabs[1]) renderList(targetTask);
+    else if (tab === dashboardTabs[2]) renderWeekly();
+  }
+
+  function openDashboardProject(project, status, target = null) {
+    selectedProject = projectViewKey(project);
+    projectFilter.value = selectedProject;
+    selectedStatus = status;
+    selectedPriority = "all";
+    archivedDrilldown = status === "DONE";
+    currentPage = 1;
+    expandedTask = target;
+    closedProjects.delete(selectedProject);
+    changeDashboardTab(dashboardTabs[1], target);
+    taskListViewport.scrollTop = 0;
+    if (target) {
+      [...tasks.querySelectorAll(".task")].find(row => row.dataset.key === target)?.querySelector(".task-toggle")?.focus();
+    } else {
+      dashboardTabs[1].focus({preventScroll: true});
+    }
+  }
+
+  function renderWorkbench() {
+    const readAt = dashboardData?.readAt;
+    const time = byId("dashboard-read-at");
+    time.hidden = !readAt;
+    if (readAt) {
+      const stamp = time.querySelector("time");
+      stamp.dateTime = readAt;
+      stamp.textContent = formatTime(readAt);
+    }
+    const totals = Object.fromEntries(statistics.map(([key]) => [key, 0]));
+    const rows = allProjects.map(project => {
+      const row = element("tr");
+      const name = element("th");
+      name.scope = "row";
+      row.append(name);
+      if (project.state !== "ready") {
+        name.textContent = projectLabel(project);
+        const note = element("td", panelMessage(project) || "—", "dashboard-unavailable meta");
+        note.colSpan = statistics.length;
+        row.append(note);
+        return row;
+      }
+      const link = button(projectLabel(project));
+      link.addEventListener("click", () => openDashboardProject(project, "active"));
+      name.append(link);
+      const counts = project.counts || Object.fromEntries(statistics.map(([key]) => [
+        key, [...project.tasks, ...(project.archivedCompleted || [])].filter(task => dashboardCategory(task) === key).length,
+      ]));
+      for (const [key, label, status] of statistics) {
+        totals[key] += counts[key];
+        const cell = element("td");
+        const action = button(String(counts[key]));
+        action.dataset.category = key;
+        action.setAttribute("aria-label", projectLabel(project) + " · " + t(label) + " " + counts[key]);
+        action.addEventListener("click", () => openDashboardProject(project, status));
+        cell.append(action);
+        row.append(cell);
+      }
+      return row;
+    });
+    byId("dashboard-project-rows").replaceChildren(...rows);
+    const footer = element("tr", "", "dashboard-total");
+    const all = element("th", t("所有项目合计"));
+    all.scope = "row";
+    footer.append(all, ...statistics.map(([key]) => element("td", String((dashboardData?.totals || totals)[key]))));
+    byId("dashboard-totals").replaceChildren(footer);
+    renderAttention();
+  }
+
+  function attentionEntries() {
+    const rank = {p0: 0, p1: 1, p2: 2, p3: 3};
+    return allProjects.flatMap(project => (project.tasks || []).flatMap(task => {
+      const category = dashboardCategory(task);
+      return category === "blocked" || (category === "pending" && ["p0", "p1"].includes(taskPriority(task)))
+        ? [{project, task, blocked: category === "blocked"}] : [];
+    })).sort((a, b) => (rank[a.task.priority] ?? 4) - (rank[b.task.priority] ?? 4)
+      || Number(b.blocked) - Number(a.blocked)
+      || (Date.parse(a.task.updatedAt) || 0) - (Date.parse(b.task.updatedAt) || 0)
+      || taskKey(a.project, a.task).localeCompare(taskKey(b.project, b.task)));
+  }
+
+  function renderAttention(focusedKey = null) {
+    const entries = attentionEntries();
+    const pageLength = narrowAttention.matches ? 5 : 8;
+    if (focusedKey) {
+      const index = entries.findIndex(({project, task}) => taskKey(project, task) === focusedKey);
+      if (index >= 0) attentionPage = Math.floor(index / pageLength) + 1;
+    }
+    const pages = Math.max(1, Math.ceil(entries.length / pageLength));
+    attentionPage = Math.min(attentionPage, pages);
+    const page = entries.slice((attentionPage - 1) * pageLength, attentionPage * pageLength);
+    attentionList.replaceChildren(...page.map(({project, task}) => {
+      const item = element("li");
+      const key = taskKey(project, task);
+      const action = button("", "attention-task");
+      const priority = taskPriority(task);
+      const current = t((statuses.get(task.status) || ["未知状态"])[0]);
+      const taskStatus = task.status === "PAUSED" && task.blocked ? current + " · " + t("受阻") : current;
+      const description = [projectLabel(project), task.number, taskStatus].join(" · ");
+      action.dataset.key = key;
+      action.setAttribute("aria-label", [task.title, description, t(priorityLabels.get(priority)), formatTime(task.updatedAt)]
+        .filter(Boolean).join(" · "));
+      const name = element("strong", task.title, "attention-title");
+      name.title = task.title;
+      const meta = element("span", description, "attention-meta meta");
+      meta.title = description;
+      const time = element("time", formatTime(task.updatedAt), "attention-time meta");
+      if (task.updatedAt) time.dateTime = task.updatedAt;
+      const badge = priority ? priorityMark(priority) : element("span", t("未设置"), "attention-priority");
+      action.append(badge, name, meta, time);
+      action.addEventListener("click", () => {
+        attentionReturn = {key, scroll: window.scrollY, scope: selectedProject, status: selectedStatus,
+          priority: selectedPriority, archived: archivedDrilldown, page: currentPage, expanded: expandedTask};
+        openDashboardProject(project, "active", key);
+      });
+      item.append(action);
+      return item;
+    }));
+    byId("dashboard-attention-empty").hidden = entries.length > 0;
+    attentionList.hidden = entries.length === 0;
+    byId("dashboard-attention-nav").hidden = pages === 1;
+    attentionPrevious.disabled = attentionPage === 1;
+    attentionNext.disabled = attentionPage === pages;
+    byId("attention-page").textContent = attentionPage + " / " + pages;
+  }
+
+  function restoreWorkbench() {
+    if (!attentionReturn) return;
+    const saved = attentionReturn;
+    attentionReturn = null;
+    selectedProject = allProjects.some(project => projectViewKey(project) === saved.scope) ? saved.scope : "";
+    projectFilter.value = selectedProject;
+    selectedStatus = saved.status;
+    selectedPriority = saved.priority;
+    archivedDrilldown = saved.archived;
+    currentPage = saved.page;
+    expandedTask = saved.expanded;
+    changeDashboardTab(dashboardTabs[0]);
+    renderAttention(saved.key);
+    const focused = [...attentionList.querySelectorAll("button")].find(item => item.dataset.key === saved.key);
+    (focused || dashboardTabs[0]).focus({preventScroll: true});
+    window.scrollTo(0, saved.scroll);
+  }
+
+  function weekTime(value, timezone, short = false) {
+    if (!value || !Number.isFinite(Date.parse(value))) return "—";
+    const date = new Date(value);
+    const options = short ? {month: "numeric", day: "numeric"} : {
+      year: "numeric", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit",
+    };
+    try {
+      return new Intl.DateTimeFormat(panelLanguage, {...options, timeZone: timezone}).format(date);
+    } catch {
+      return new Intl.DateTimeFormat(panelLanguage, options).format(date);
+    }
+  }
+
+  function intervalLabel(week) {
+    const zone = week.timezone || week.snapshot?.timezone;
+    return weekTime(week.start, zone) + " – " + weekTime(week.end, zone) + (zone ? " · " + zone : "");
+  }
+
+  function snapshotProjects(snapshot) {
+    return Object.values(snapshot?.projects || {});
+  }
+
+  function projectSnapshot(snapshot, projectId) {
+    return snapshotProjects(snapshot).find(project => project.id === projectId);
+  }
+
+  function metricCount(data, metric) {
+    if (!data) return null;
+    if (metric === "records") return Number(data.records || 0);
+    return Object.values(data[metric] || {}).reduce((sum, count) => sum + Number(count), 0);
+  }
+
+  function unavailableProjects(snapshot) {
+    return (snapshot?.missingProjects || []).map(project =>
+      typeof project === "string" ? allProjects.find(item => item.id === project)?.projectName || project
+        : project.name || project.id).filter(Boolean);
+  }
+
+  function reportChart(container, weeks, series, valueFor, lines = false) {
+    const rows = weeks.map(week => series.map(item => week.snapshot ? valueFor(week.snapshot, item.key) : null));
+    const sums = rows.map(row => row.some(value => value !== null) ? row.reduce((sum, value) => sum + (value || 0), 0) : null);
+    const maximum = Math.max(4, ...(lines ? rows.flat() : sums).filter(value => value !== null));
+    const interval = Math.ceil(maximum / 4);
+    const high = interval * 4;
+    const chart = element("div", "", "report-chart");
+    const scale = element("div", "", "report-chart-scale");
+    scale.setAttribute("aria-hidden", "true");
+    const plot = element("div", "", "report-chart-plot");
+    const grid = element("div", "", "report-chart-grid");
+    grid.setAttribute("aria-hidden", "true");
+    for (let level = 4; level >= 0; level--) {
+      scale.append(element("span", String(level * interval)));
+      grid.append(element("span"));
+    }
+    plot.append(grid);
+    const canvas = lines ? element("canvas", "", "report-line-layer") : null;
+    if (canvas) {
+      canvas.setAttribute("aria-hidden", "true");
+      plot.append(canvas);
+    }
+    for (const [index, week] of weeks.entries()) {
+      const row = rows[index];
+      const column = button("", "report-week");
+      const marks = element("span", "", "report-week-stacks");
+      marks.setAttribute("aria-hidden", "true");
+      if (!lines) {
+        for (const [key, value] of row.entries()) {
+          if (!value) continue;
+          const mark = element("i");
+          mark.style.height = (value / high * 100) + "%";
+          mark.style.setProperty("--series", series[key].color);
+          marks.append(mark);
+        }
+      }
+      const zone = week.timezone || week.snapshot?.timezone;
+      column.append(marks, element("span", weekTime(week.end, zone, true), "report-week-label"));
+      if (sums[index] === 0) column.append(element("span", "0", "report-zero"));
+      if (sums[index] === null) column.append(element("span", t("无快照"), "report-missing"));
+      const breakdown = series.map((item, key) => item.label + " · " + (row[key] ?? t("无快照")));
+      const missing = unavailableProjects(week.snapshot);
+      const descriptions = [intervalLabel(week)];
+      if (sums[index] === null) descriptions.push(t("无快照"));
+      else descriptions.push(String(sums[index]), ...breakdown);
+      if (missing.length) descriptions.push(t("未统计项目") + " · " + missing.join("、"));
+      column.setAttribute("aria-label", descriptions.join(". "));
+      const tip = element("span", descriptions.join("\n"), "report-week-tip");
+      tip.setAttribute("aria-hidden", "true");
+      column.append(tip);
+      plot.append(column);
+    }
+    chart.append(scale, plot);
+    container.replaceChildren(chart);
+    if (canvas) drawReportLines(canvas, rows, series, high);
+  }
+
+  function drawReportLines(canvas, rows, series, high) {
+    const context = canvas.getContext("2d");
+    if (!context || !rows.length) return;
+    const width = canvas.clientWidth;
+    const height = canvas.clientHeight;
+    const pixelRatio = window.devicePixelRatio || 1;
+    canvas.width = Math.round(width * pixelRatio);
+    canvas.height = Math.round(height * pixelRatio);
+    context.scale(pixelRatio, pixelRatio);
+    for (const [key, item] of series.entries()) {
+      context.lineWidth = 2;
+      context.strokeStyle = context.fillStyle = item.color;
+      let previous = null;
+      for (const [index, row] of rows.entries()) {
+        const value = row[key];
+        if (value === null) {
+          previous = null;
+          continue;
+        }
+        const x = (index + .5) * width / rows.length;
+        const y = 4 + (height - 8) * (1 - value / high);
+        if (previous) {
+          context.beginPath();
+          context.moveTo(...previous);
+          context.lineTo(x, y);
+          context.stroke();
+        }
+        context.beginPath();
+        context.arc(x, y, 3, 0, Math.PI * 2);
+        context.fill();
+        previous = [x, y];
+      }
+    }
+  }
+
+  function reportLegend(target, series) {
+    target.replaceChildren(...series.map(({label, color}) => {
+      const item = element("li");
+      const swatch = element("i");
+      swatch.setAttribute("aria-hidden", "true");
+      swatch.style.setProperty("--series", color);
+      item.append(swatch, label);
+      return item;
+    }));
+  }
+
+  function renderWeekly() {
+    const weekly = dashboardData?.weekly || {};
+    const weeks = Array.isArray(weekly.weeks) ? weekly.weeks.slice(-6) : [];
+    const latest = weekly.latest;
+    const projectId = selectedProject ? scopedProjects()[0]?.id : null;
+    const aggregate = snapshot => {
+      if (projectId) return projectSnapshot(snapshot, projectId);
+      if (!(snapshot.projects || []).length && snapshot.missingProjects?.length) return null;
+      return snapshot.totals;
+    };
+    const latestCounts = latest && aggregate(latest);
+    byId("weekly-period").textContent = latest ? intervalLabel(latest) : t("无快照");
+    byId("weekly-metrics").replaceChildren(...weeklyMetrics.map(([key, label]) => {
+      const item = element("div");
+      item.append(element("dt", t(label)), element("dd", String(metricCount(latestCounts, key) ?? "—")));
+      return item;
+    }));
+    const warning = byId("weekly-warning");
+    warning.hidden = !weekly.warning;
+    warning.textContent = weekly.warning || "";
+    const missing = byId("weekly-missing");
+    const missingProjects = unavailableProjects(latest);
+    missing.hidden = !missingProjects.length && (!latest || !!latestCounts);
+    missing.textContent = !latestCounts ? t("无快照")
+      : t("未统计项目") + " · " + missingProjects.join("、");
+    byId("weekly-grouping").hidden = Boolean(projectId);
+
+    const comparing = !projectId && weeklyGrouping === "projects";
+    const projects = new Map();
+    for (const week of weeks) {
+      for (const project of snapshotProjects(week.snapshot)) projects.set(project.id, project.name);
+    }
+    const projectSeries = [...projects].sort(([a], [b]) => a.localeCompare(b))
+      .map(([key, label], index) => ({
+        key, label: label || key,
+        color: chartColors[index] || "hsl(" + (index * 137.5 % 360) + " 48% 48%)",
+      }));
+    const taskSeries = comparing ? projectSeries : [...priorityLabels].map(([priority, label], index) =>
+      ({key: priority || "unset", label: t(label), color: chartColors[index]}));
+    const recordSeries = comparing ? projectSeries : [{key: "records", label: t("会话记录"), color: chartColors[0]}];
+    const taskLegend = byId("weekly-tasks-legend");
+    const recordsLegend = byId("weekly-records-legend");
+    const taskChart = byId("weekly-tasks-chart");
+    const recordsChart = byId("weekly-records-chart");
+    if (!weeks.length) {
+      taskChart.replaceChildren(element("p", t("无快照"), "empty"));
+      recordsChart.replaceChildren(element("p", t("无快照"), "empty"));
+      taskLegend.replaceChildren();
+      recordsLegend.replaceChildren();
+      return;
+    }
+    reportChart(taskChart, weeks, taskSeries, (snapshot, key) => {
+      if (comparing) return metricCount(projectSnapshot(snapshot, key), weeklyMetric);
+      const data = aggregate(snapshot);
+      return data ? Number(data[weeklyMetric]?.[key] || 0) : null;
+    });
+    reportChart(recordsChart, weeks, recordSeries, (snapshot, key) =>
+      metricCount(comparing ? projectSnapshot(snapshot, key) : aggregate(snapshot), "records"), true);
+    reportLegend(taskLegend, taskSeries);
+    reportLegend(recordsLegend, comparing ? recordSeries : []);
+  }
+
+  if (dashboard) {
+    dashboardNav.append(projectPicker);
+    tasksView.setAttribute("role", "tabpanel");
+    tasksView.setAttribute("aria-labelledby", "tab-board");
+    for (const tab of dashboardTabs) {
+      tab.addEventListener("click", () => {
+        if (tab === dashboardTabs[0] && attentionReturn) restoreWorkbench();
+        else changeDashboardTab(tab);
+      });
+      tab.addEventListener("keydown", (event) => {
+        const index = dashboardTabs.indexOf(tab);
+        const targets = {ArrowLeft: (index + 2) % 3, ArrowRight: (index + 1) % 3, Home: 0, End: 2};
+        if (!Object.hasOwn(targets, event.key)) return;
+        event.preventDefault();
+        const next = dashboardTabs[targets[event.key]];
+        next.click();
+        next.focus({preventScroll: true});
+      });
+    }
+    for (const [control, other, delta] of [[attentionPrevious, attentionNext, -1], [attentionNext, attentionPrevious, 1]]) {
+      control.addEventListener("click", () => {
+        attentionPage += delta;
+        renderAttention();
+        if (control.disabled) other.focus();
+      });
+    }
+    narrowAttention.addEventListener("change", () => {
+      if (workbench.hidden) return;
+      const key = document.activeElement?.dataset.key;
+      renderAttention(key);
+      if (key) [...attentionList.querySelectorAll("button")].find(item => item.dataset.key === key)?.focus();
+    });
+    returnWorkbench.addEventListener("click", restoreWorkbench);
+    for (const [attribute, selectValue] of [
+      ["weeklyGrouping", value => { weeklyGrouping = value; }],
+      ["weeklyMetric", value => { weeklyMetric = value; }],
+    ]) {
+      const group = document.querySelectorAll("[data-" + attribute.replace(/[A-Z]/g, char => "-" + char.toLowerCase()) + "]");
+      for (const control of group) {
+        control.addEventListener("click", () => {
+          selectValue(control.dataset[attribute]);
+          for (const item of group) item.setAttribute("aria-pressed", String(item === control));
+          renderWeekly();
+        });
+      }
+    }
+    window.addEventListener("resize", () => {
+      if (!weeklyView.hidden) renderWeekly();
+    });
+  }
 
   function applyTheme(theme) {
     if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
@@ -1278,6 +1907,17 @@
         retry.hidden = false;
         return;
       }
+      const reasons = row.querySelector(".blocker-reason");
+      const blockers = Array.isArray(result.blockers) ? result.blockers : [];
+      reasons.hidden = !blockers.length;
+      renderItems(row.querySelector(".blocker-reasons"), blockers, blocker => {
+        const item = element("div");
+        item.append(element("p", blocker.blockedWork || blocker.summary));
+        if (blocker.unblockCondition) {
+          item.append(element("p", t("解除条件") + " · " + blocker.unblockCondition, "meta"));
+        }
+        return item;
+      });
       const { open, processed } = result.todos;
       row.querySelector(".todo-count").textContent = t("未完成 ") + open.length + t(" 项");
       row.querySelector(".history-count").textContent = result.history.length + t(" 条");
@@ -1326,24 +1966,25 @@
     const [statusLabel, statusIcon] = statuses.get(task.status) || ["未知状态", "todo"];
     const label = t(statusLabel);
     const key = taskKey(project, task);
+    const writable = project.writable && !task.archived;
     row.dataset.status = task.status;
     row.dataset.key = key;
-    find(".task-title").textContent = task.title;
+    find(".task-title").textContent = task.archived ? task.title + " · " + t("已归档") : task.title;
     find(".task-number").textContent = task.number;
     const priority = taskPriority(task);
     const priorityName = t(priorityLabels.get(priority));
     const priorityButton = find(".task-priority");
     priorityButton.append(priorityMark(priority));
-    priorityButton.disabled = !project.writable;
+    priorityButton.disabled = !writable;
     priorityButton.setAttribute("aria-label", task.number + t(" 优先级：") + priorityName);
     priorityButton.title = priorityName;
     find(".priority-value").textContent = priorityName;
-    if (project.writable) priorityButton.addEventListener("click", () => openPriorityMenu(project, task, priorityButton));
+    if (writable) priorityButton.addEventListener("click", () => openPriorityMenu(project, task, priorityButton));
     status.append(icon(statusIcon));
-    status.disabled = !project.writable;
-    status.setAttribute("aria-label", task.number + " " + label + (project.writable ? t("，切换状态") : ""));
+    status.disabled = !writable;
+    status.setAttribute("aria-label", task.number + " " + label + (writable ? t("，切换状态") : ""));
     status.title = label;
-    if (project.writable) {
+    if (writable) {
       status.append(element("span", "", "caret"));
       status.addEventListener("click", () => openStatusMenu(project, task, status));
     }
@@ -1446,13 +2087,17 @@
   function renderList(targetTask = null) {
     closeStatusMenu();
     const scopes = scopedProjects();
-    const available = scopes.flatMap((project) => project.tasks || []);
+    const available = scopes.flatMap(boardTasks);
     const statusCounts = new Map([["all", 0], ["active", 0]]);
     const priorityCounts = new Map([["all", 0]]);
     for (const task of available) {
       if (matchesPriority(task)) {
         statusCounts.set("all", statusCounts.get("all") + 1);
-        statusCounts.set(task.status, (statusCounts.get(task.status) || 0) + 1);
+        const status = dashboard ? dashboardStatus(task) : task.status;
+        statusCounts.set(status, (statusCounts.get(status) || 0) + 1);
+        if (dashboard && dashboardCategory(task) === "pending") {
+          statusCounts.set("pending", (statusCounts.get("pending") || 0) + 1);
+        }
         if (!terminal.has(task.status)) statusCounts.set("active", statusCounts.get("active") + 1);
       }
       if (matchesStatus(task)) {
@@ -1461,12 +2106,12 @@
         priorityCounts.set(priority, (priorityCounts.get(priority) || 0) + 1);
       }
     }
-    if (!scopes.some((project) => project.tasks?.some((task) => visible(task) && taskKey(project, task) === expandedTask))) {
+    if (!scopes.some((project) => boardTasks(project).some((task) => visible(task) && taskKey(project, task) === expandedTask))) {
       expandedTask = null;
     }
     filters.replaceChildren();
     for (const [key, [label, statusIcon]] of statuses) {
-      if (!dashboard && key === "active") continue;
+      if (!dashboard && ["active", "pending"].includes(key)) continue;
       const filter = button("", "filter");
       filter.dataset.status = key;
       filter.setAttribute("aria-pressed", String(key === selectedStatus));
@@ -1475,6 +2120,7 @@
       filter.addEventListener("click", () => {
         if (selectedStatus !== key) {
           selectedStatus = key;
+          if (key !== "DONE") archivedDrilldown = false;
           renderFirstPage();
         }
         focusFilter();
@@ -1502,7 +2148,7 @@
 
     const statusOrder = ["IN_PROGRESS", "BLOCKED", "TODO", "PAUSED", "DONE", "CANCELLED"];
     const groups = dashboard
-      ? scopes.map((project) => ({project, status: null, list: (project.tasks || []).filter(visible)}))
+      ? scopes.map((project) => ({project, status: null, list: boardTasks(project).filter(visible)}))
       : statusOrder.map((status) => ({
         project: scopes[0], status, list: available.filter((task) => task.status === status && visible(task)),
       })).filter(({list}) => list.length > 0);
@@ -1542,7 +2188,7 @@
       const rows = element("div", "", "task-rows");
       if (project.state !== "ready") rows.append(element("p", panelMessage(project) || t("无法读取此项目。请检查登记后刷新。"), "group-note empty"));
       else if (list.length === 0) rows.append(element("p",
-        project.tasks.length ? t("该筛选范围内暂无任务。") : t("此项目还没有任务。"), "group-note empty"));
+        boardTasks(project).length ? t("该筛选范围内暂无任务。") : t("此项目还没有任务。"), "group-note empty"));
       else for (const task of list) rows.append(renderTask(project, task, index++));
       wrapper.append(rows);
       return wrapper;
@@ -1598,6 +2244,7 @@
 
   function showUnavailable(result) {
     tasksView.hidden = true;
+    dashboardNav.hidden = workbench.hidden = weeklyView.hidden = true;
     if (!dashboard) projectName.hidden = true;
     retryProject.hidden = dashboard;
     if (!dashboard && result?.code === "not_initialized") {
@@ -1635,14 +2282,15 @@
       return false;
     }
     allProjects = dashboard ? result.projects : [result];
+    dashboardData = dashboard ? result : null;
     panelStatus.hidden = true;
     retryProject.hidden = true;
     if (allProjects.length === 0) {
       tasksView.hidden = true;
       showGuide();
-      return true;
+      if (!dashboard) return true;
     }
-    emptyWorklog.hidden = true;
+    if (allProjects.length) emptyWorklog.hidden = true;
     if (dashboard) {
       if (selectedProject && !allProjects.some((project) => projectViewKey(project) === selectedProject)) {
         selectedProject = "";
@@ -1654,8 +2302,13 @@
       projectName.textContent = result.projectName;
       projectName.hidden = false;
     }
-    tasksView.hidden = false;
-    renderList(targetTask);
+    if (dashboard) {
+      dashboardNav.hidden = false;
+      changeDashboardTab(activeDashboardTab, targetTask);
+    } else {
+      tasksView.hidden = false;
+      renderList(targetTask);
+    }
     return true;
   }
 
@@ -1690,11 +2343,14 @@
   projectFilter.addEventListener("change", () => {
     if (selectedProject === projectFilter.value) return;
     selectedProject = projectFilter.value;
-    renderFirstPage();
+    archivedDrilldown = false;
+    if (dashboard && activeDashboardTab === dashboardTabs[2]) renderWeekly();
+    else renderFirstPage();
   });
   byId("show-all").addEventListener("click", () => {
     selectedStatus = "all";
     selectedPriority = "all";
+    archivedDrilldown = false;
     renderFirstPage();
     focusFilter();
   });
@@ -2229,8 +2885,10 @@
       showGuide();
     }
     if (initializedData && !dialog.open && !isWriting) {
-      if (dashboard) projectOptions(projectFilter, allProjects, t("全部项目"), selectedProject);
-      renderList();
+      if (dashboard && !dashboardNav.hidden) {
+        projectOptions(projectFilter, allProjects, t("全部项目"), selectedProject);
+        changeDashboardTab(activeDashboardTab);
+      } else if (!dashboard) renderList();
     }
   }
 

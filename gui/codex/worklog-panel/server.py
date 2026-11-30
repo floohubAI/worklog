@@ -23,6 +23,8 @@ from codex_skill_version import current_skill_version
 from panel_assets import SharedResourceError, load_panel_assets, user_skill_path
 from worklog_release import check_update, read_release_version
 from worklog_store import TERMINAL_TASK_STATES
+from worklog_schedule import register_schedule
+from worklog_weekly import dashboard_weekly
 
 PROTOCOL_VERSIONS = {"2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"}
 RESOURCE_URI = "ui://worklog-codex-panel/panel"
@@ -154,7 +156,10 @@ def read_panel(params, panel):
     try:
         if tool is DASHBOARD:
             panel.pop("dashboard", None)
-            data = view_dashboard()
+            data = view_dashboard(weekly=dashboard_weekly())
+            session_home = os.getenv("WORKLOG_CODEX_SESSION_HOME")
+            profile = Path(session_home) / "config.toml" if session_home else None
+            data["schedule"] = register_schedule("codex", profile)
             panel["dashboard"] = {
                 group["id"]: (Path(group["path"]), (group["id"], group["generation"]))
                 for group in data["projects"] if group["state"] == "ready"
@@ -182,10 +187,18 @@ def entry_language(params):
     return "zh-Hans" if tag in {"zh", "zh-cn", "zh-sg", "zh-hans"} or tag.startswith("zh-hans-") else "en"
 
 
+def panel_assets_for_surface(surface):
+    if Path(__file__).resolve().with_name("worklog-skill.zip").is_file():
+        from marketplace_runtime import marketplace_panel_assets
+
+        return marketplace_panel_assets(surface)
+    return load_panel_assets(user_skill_path(), surface)
+
+
 def dashboard_resource_uri():
     # Codex retains the global app resource by URI across launches.
     try:
-        assets = load_panel_assets(user_skill_path(), "dashboard")
+        assets = panel_assets_for_surface("dashboard")
     except SharedResourceError:
         return DASHBOARD_UNAVAILABLE_URI
     return f"{DASHBOARD_URI}/{assets['config']['panelSha256']}"
@@ -229,10 +242,12 @@ def respond(message, panel):
         panel["entryLanguage"] = entry_language(params)
         requested = params.get("protocolVersion")
         protocol_version = requested if isinstance(requested, str) and requested in PROTOCOL_VERSIONS else "2025-11-25"
+        release = read_release_version(GUI_MANIFEST, "codex")
         result = {
             "protocolVersion": protocol_version,
             "capabilities": {"tools": {}, "resources": {}},
-            "serverInfo": {"name": "worklog-codex-panel", "version": "0.1.0"},
+            "serverInfo": {"name": "worklog-codex-panel",
+                           "version": release.removeprefix("gui-codex-v") if release else "0.1.0"},
         }
     elif method == "ping":
         result = {}
@@ -255,7 +270,7 @@ def respond(message, panel):
         if surface is None:
             return {**response, "error": {"code": -32602, "message": "未知工具、参数或资源。"}}
         try:
-            assets = load_panel_assets(user_skill_path(), surface)
+            assets = panel_assets_for_surface(surface)
         except SharedResourceError as error:
             return {**response, "error": {"code": -32000, "message": str(error), "data": error.response()}}
         if surface == "dashboard" and uri not in (DASHBOARD_URI, f"{DASHBOARD_URI}/{assets['config']['panelSha256']}"):

@@ -6,6 +6,7 @@ const { realpath } = require("node:fs/promises");
 const { homedir } = require("node:os");
 const { isAbsolute, join } = require("node:path");
 
+const guiResourceVersion = 2;
 const tools = new Set([
   "read_worklog_codex_handoff", "read_worklog_task_sections", "read_worklog_history",
   "read_worklog_completion_options", "read_worklog_blocker_options", "mutate_worklog_task",
@@ -72,7 +73,12 @@ function main(ctx) {
     load: async (surface) => {
       if (!Object.hasOwn(entryTool, surface)) throw new Error("Unknown workLog surface");
       try {
-        return JSON.stringify(await python(script("panel_assets"), ["--skill", skill, "--surface", surface]));
+        const assets = await python(script("panel_assets"), ["--skill", skill, "--surface", surface]);
+        if (assets?.code) return JSON.stringify(assets);
+        if (typeof assets?.html !== "string" || assets.config?.version !== guiResourceVersion) {
+          return JSON.stringify({ code: "shared_resources_incompatible" });
+        }
+        return JSON.stringify(assets);
       } catch {
         return JSON.stringify({ code: "shared_resources_unavailable" });
       }

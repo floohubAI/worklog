@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""将预构建 DSH 插件打包成可离线安装的 tgz。"""
+"""构建供 DSH 安装及 npm 发布的自包含插件包。"""
 
 import argparse
 import json
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -17,7 +18,11 @@ sys.path.insert(0, str(ROOT))
 from scripts.package_skill import build_package
 
 
-def build_bundle(output_dir, *, candidate_cli_version=None):
+def build_bundle(output_dir, *, candidate_cli_version=None, candidate_plugin_version=None):
+    if candidate_plugin_version is not None and not re.fullmatch(
+        r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", candidate_plugin_version
+    ):
+        raise ValueError("DSH 插件候选版本须为 X.Y.Z。")
     output_dir = Path(output_dir).resolve()
     output_dir.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(prefix=".worklog-dsh-", dir=output_dir) as temporary:
@@ -26,6 +31,11 @@ def build_bundle(output_dir, *, candidate_cli_version=None):
         bundle.mkdir()
         for name in ("package.json", "cordis.patch.yml", "host.mjs", "client.js", "README.md"):
             shutil.copyfile(PLUGIN / name, bundle / name)
+        if candidate_plugin_version is not None:
+            manifest_file = bundle / "package.json"
+            manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
+            manifest["version"] = candidate_plugin_version
+            manifest_file.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
         skill_zip = build_package(staging, candidate_version=candidate_cli_version)
         with ZipFile(skill_zip) as archive:
             required = {
@@ -50,8 +60,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--candidate-cli-version")
+    parser.add_argument("--candidate-plugin-version")
     args = parser.parse_args()
-    print(build_bundle(args.output_dir, candidate_cli_version=args.candidate_cli_version))
+    print(build_bundle(args.output_dir, candidate_cli_version=args.candidate_cli_version,
+                       candidate_plugin_version=args.candidate_plugin_version))
 
 
 if __name__ == "__main__":

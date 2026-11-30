@@ -36,6 +36,7 @@ class SkillPackageTest(unittest.TestCase):
             "worklog/SKILL.md": "skills/worklog/SKILL.md",
             "worklog/INSTALL.md": "docs/skill.md",
             "worklog/references/commands.md": "skills/worklog/references/commands.md",
+            "worklog/references/after-install.md": "skills/worklog/references/after-install.md",
             "worklog/scripts/schema.sql": "schema.sql",
             "worklog/scripts/schema_context.sql": "schema_context.sql",
             "worklog/scripts/schema_lifecycle.sql": "schema_lifecycle.sql",
@@ -46,6 +47,8 @@ class SkillPackageTest(unittest.TestCase):
             "worklog/scripts/worklog_summaries.py": "worklog_summaries.py",
             "worklog/scripts/worklog_upgrade.py": "worklog_upgrade.py",
             "worklog/scripts/worklog_projects.py": "worklog_projects.py",
+            "worklog/scripts/worklog_schedule.py": "worklog_schedule.py",
+            "worklog/scripts/worklog_weekly.py": "worklog_weekly.py",
             "worklog/scripts/worklog_release.py": "worklog_release.py",
             "worklog/scripts/release-version.json": "release-version.json",
             "worklog/scripts/panel_assets.py": "gui/shared/panel_assets.py",
@@ -61,7 +64,7 @@ class SkillPackageTest(unittest.TestCase):
             for member, source in expected.items():
                 self.assertEqual(archive.read(member), (ROOT / source).read_bytes())
             self.assertEqual(json.loads(archive.read("worklog/gui-resource.json")), {
-                "version": 1, "panelSha256": sha256(archive.read("worklog/gui/panel.html")).hexdigest(),
+                "version": 2, "panelSha256": sha256(archive.read("worklog/gui/panel.html")).hexdigest(),
             })
             instructions = archive.read("worklog/INSTALL.md").decode()
             self.assertIn(f'SKILL_ZIP="/absolute/path/to/{first.name}"', instructions)
@@ -95,7 +98,7 @@ class SkillPackageTest(unittest.TestCase):
             self.assertEqual(error["code"], code)
             self.assertIn("请更新 workLog Skill", error["message"])
 
-        config_path.write_text(json.dumps({**config, "version": 2}), encoding="utf-8")
+        config_path.write_text(json.dumps({**config, "version": 1}), encoding="utf-8")
         assert_error("shared_resources_incompatible")
         config_path.write_text(json.dumps(config), encoding="utf-8")
         panel_path.write_bytes(source + b"\n")

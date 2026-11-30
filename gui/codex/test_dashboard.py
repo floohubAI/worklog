@@ -52,7 +52,7 @@ class DashboardTests(unittest.TestCase):
             project = metadata(db)
             task_id = self.tasks.get(root)
             guards = {}
-            if task_id:
+            if task_id and command != "task-create":
                 guards = {"task_id": task_id, "expected_revision": task_row(db, task_id)["revision"]}
             request = {**guards, **fields, "operation_id": str(uuid4()),
                        **{k: project[k] for k in ("project_id", "data_generation")}}
@@ -463,6 +463,59 @@ class DashboardTests(unittest.TestCase):
         }}
         self.assertEqual(self.call(MUTATE, request)["code"], "project_mismatch")
         self.assertEqual(self.call(TOOL, folder=self.root)["code"], "not_initialized")
+
+    def test_workbench_groups_paused_blockers_and_exposes_archived_details_read_only(self):
+        proof = self.write(self.alpha, "record", records=[{
+            "kind": "PROGRESS", "summary": "完成依据", "body_md": "归档历史原文",
+            "details": {"processed_scope": ["样本"], "impacts": []},
+        }])["records"][0]["record_id"]
+        self.write(self.alpha, "task-complete", completed_scope="已完成",
+                   evidence=[{"type": "RECORD", "target_record_id": proof}])
+        self.write(self.alpha, "task-archive")
+        self.write(self.beta, "task-start")
+        self.write(self.beta, "record", records=[{
+            "kind": "BLOCKER", "summary": "环境不可用", "body_md": "环境不可用，等待恢复",
+            "details": {"status": "OPEN", "blocked_work": "环境不可用", "unblock_condition": "恢复环境"},
+        }])
+        self.write(self.beta, "task-pause")
+        self.write(self.beta, "task-create", title="等待任务")
+        underway = self.write(self.beta, "task-create", title="进行中任务")["task"]
+        self.write(self.beta, "task-start", task_id=underway["task_id"], expected_revision=underway["revision"])
+        paused = self.write(self.beta, "task-create", title="暂停任务")["task"]
+        paused = self.write(self.beta, "task-start", task_id=paused["task_id"],
+                            expected_revision=paused["revision"])["task"]
+        self.write(self.beta, "task-pause", task_id=paused["task_id"], expected_revision=paused["revision"])
+        cancelled = self.write(self.beta, "task-create", title="取消任务")["task"]["task_id"]
+        with closing(connect(project_db(self.beta), "rw")) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            write_request(db, metadata(db), "task-cancel", {
+                "project_id": self.keys[self.beta]["project_id"],
+                "data_generation": self.keys[self.beta]["data_generation"],
+                "task_id": cancelled, "expected_revision": 1,
+                "operation_id": str(uuid4()), "reason": "统计排除",
+            })
+        before = self.fingerprints()
+        dashboard = self.call(DASHBOARD)
+        self.assertRegex(dashboard["readAt"], r"\+00:00$")
+        self.assertEqual(dashboard["totals"], {"done": 1, "pending": 3, "blocked": 1})
+        views = {view["id"]: view for view in dashboard["projects"]}
+        alpha_id = self.keys[self.alpha]["project_id"]
+        beta_id = self.keys[self.beta]["project_id"]
+        alpha, beta = views[alpha_id], views[beta_id]
+        self.assertEqual(alpha["counts"], {"done": 1, "pending": 0, "blocked": 0})
+        self.assertEqual(beta["counts"], {"done": 0, "pending": 3, "blocked": 1})
+        self.assertEqual(alpha["tasks"], [])
+        archived = alpha["archivedCompleted"][0]
+        self.assertEqual((archived["id"], archived["archived"]), (self.tasks[self.alpha], True))
+        args = {"taskId": archived["id"], "projectId": alpha_id}
+        self.assertEqual(self.call(SECTIONS, args)["state"], "ready")
+        self.assertEqual(self.call(HISTORY, {**args, "source": "record", "recordId": proof})["body"], "归档历史原文")
+        self.assertEqual(self.call(TOOL, folder=self.alpha)["tasks"], [])
+        self.assertEqual(self.call(SECTIONS, {"taskId": archived["id"]}, folder=self.alpha)["state"], "unavailable")
+        self.assertEqual(self.call(SECTIONS, {**args, "projectId": beta_id})["state"], "unavailable")
+        blocked = self.call(SECTIONS, {"taskId": self.tasks[self.beta], "projectId": beta_id})["blockers"]
+        self.assertEqual(blocked, [{"summary": "环境不可用", "blockedWork": "环境不可用", "unblockCondition": "恢复环境"}])
+        self.assertEqual(self.fingerprints(), before)
 
     def test_paused_task_can_resolve_existing_blocker_but_cannot_add_one(self):
         self.write(self.alpha, "task-start")
