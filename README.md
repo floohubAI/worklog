@@ -31,10 +31,10 @@ workLog 把和 Agent 聊天时确认的工作整理成任务、待办和进展�
 
 | 组件 | 正式版 | 接下来怎么装 |
 | --- | --- | --- |
-| 通用 CLI／Skill | [v0.7.0](https://github.com/floohubAI/worklog/releases/tag/v0.7.0) | [运行通用安装脚本](#cli-版通用-skill)，适用于 macOS 和 Linux |
-| Codex GUI | [0.4.0](https://github.com/floohubAI/worklog/releases/tag/gui-codex-v0.4.0) | [从仓库 Marketplace 安装](#gui-版codex-桌面端)，也可使用完整包 |
-| DSH 插件 | [0.2.0](https://github.com/floohubAI/worklog/releases/tag/dsh-v0.2.0) | [下载并用 `dsh` 安装 TGZ](#deepseek-harness-桌面插件)，包含 CLI／Skill |
-| OpenCode GUI | [0.2.0](https://github.com/floohubAI/worklog/releases/tag/gui-opencode-v0.2.0) | 先安装通用 CLI／Skill，再[从 Git 子目录安装](#opencode-桌面插件) |
+| 通用 CLI／Skill | [v0.7.1](https://github.com/floohubAI/worklog/releases/tag/v0.7.1) | [运行通用安装脚本](#cli-版通用-skill)，适用于 macOS 和 Linux |
+| Codex GUI | [0.4.1](https://github.com/floohubAI/worklog/releases/tag/gui-codex-v0.4.1) | [从仓库 Marketplace 安装](#gui-版codex-桌面端)，也可使用完整包 |
+| DSH 插件 | [0.2.1](https://github.com/floohubAI/worklog/releases/tag/dsh-v0.2.1) | [从 Discover、npm 或 TGZ 安装](#deepseek-harness-桌面插件)，包含 CLI／Skill |
+| OpenCode GUI | [0.2.1](https://github.com/floohubAI/worklog/releases/tag/gui-opencode-v0.2.1) | 先安装通用 CLI／Skill，再[从 Git 子目录安装](#opencode-桌面插件) |
 
 ### CLI 版（通用 Skill）
 
@@ -56,15 +56,15 @@ codex plugin marketplace add https://github.com/floohubAI/worklog.git --ref code
 codex plugin add worklog-codex@worklog-codex --json
 ```
 
-安装后重启 Codex，从主侧栏应用列表打开 **workLog Dashboard**，或在项目的本地聊天右侧打开 workLog 项目侧栏。旧 ZIP 安装的迁移步骤和完整包安装入口见用户指南。 [安装与迁移](docs/user-guide.md#在-macos-上安装-codex-gui) · [Codex GUI 0.4.0 完整包](https://github.com/floohubAI/worklog/releases/tag/gui-codex-v0.4.0)
+安装后重启 Codex，从主侧栏应用列表打开 **workLog Dashboard**，或在项目的本地聊天右侧打开 workLog 项目侧栏。旧 ZIP 安装的迁移步骤和完整包安装入口见用户指南。 [安装与迁移](docs/user-guide.md#在-macos-上安装-codex-gui) · [Codex GUI 0.4.1 完整包](https://github.com/floohubAI/worklog/releases/tag/gui-codex-v0.4.1)
 
 ### DeepSeek Harness 桌面插件
 
-已验证 macOS arm64 的 DeepSeek Harness Desktop 0.2.2-rc.5。启动一次完成桌面初始化，下载并校验 TGZ，退出应用后通过随附的 `dsh` 安装。 [安装步骤](docs/user-guide.md#在-deepseek-harness-桌面安装插件)
+已验证 macOS arm64 的 DeepSeek Harness Desktop 0.2.2-rc.5。在桌面 Discover 添加社区索引后搜索 `worklog-dsh`，核对显示的版本。也可以用桌面随附的 `dsh` 从公共 npm 或通过已校验的 TGZ 安装。 [安装步骤](docs/user-guide.md#在-deepseek-harness-桌面安装插件)
 
 ### OpenCode 桌面插件
 
-已验证 macOS arm64 的 OpenCode Desktop 2.4.2。先将 CLI／Skill v0.7.0 安装到 `~/.agents/skills/worklog/`，再从 `gui-opencode-v0.2.0` 标签下的 `gui/opencode` 子目录安装。 [安装步骤](docs/user-guide.md#在-opencode-桌面安装-gui)
+已验证 macOS arm64 的 OpenCode Desktop 2.4.2。先将 CLI／Skill v0.7.1 安装到 `~/.agents/skills/worklog/`，再从 `gui-opencode-v0.2.1` 标签下的 `gui/opencode` 子目录安装。 [安装步骤](docs/user-guide.md#在-opencode-桌面安装-gui)
 
 ## 三个使用场景
 

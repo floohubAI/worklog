@@ -31,10 +31,10 @@ Choose the installation for your client. On macOS, you can use the unified insta
 
 | Component | Release | Installation |
 | --- | --- | --- |
-| General-purpose CLI and Skill | [v0.7.0](https://github.com/floohubAI/worklog/releases/tag/v0.7.0) | [Run the installer](#cli-edition-general-purpose-skill) on macOS or Linux |
-| Codex GUI | [0.4.0](https://github.com/floohubAI/worklog/releases/tag/gui-codex-v0.4.0) | [Install from the repository Marketplace](#gui-edition-codex-desktop) or use the full installer |
-| DSH plugin | [0.2.0](https://github.com/floohubAI/worklog/releases/tag/dsh-v0.2.0) | [Install the TGZ with `dsh`](#deepseek-harness-desktop-plugin), which includes the CLI and Skill |
-| OpenCode GUI | [0.2.0](https://github.com/floohubAI/worklog/releases/tag/gui-opencode-v0.2.0) | Install the shared CLI and Skill, then [install from the Git subdirectory](#opencode-desktop-plugin) |
+| General-purpose CLI and Skill | [v0.7.1](https://github.com/floohubAI/worklog/releases/tag/v0.7.1) | [Run the installer](#cli-edition-general-purpose-skill) on macOS or Linux |
+| Codex GUI | [0.4.1](https://github.com/floohubAI/worklog/releases/tag/gui-codex-v0.4.1) | [Install from the repository Marketplace](#gui-edition-codex-desktop) or use the full installer |
+| DSH plugin | [0.2.1](https://github.com/floohubAI/worklog/releases/tag/dsh-v0.2.1) | [Install from Discover, npm, or the TGZ](#deepseek-harness-desktop-plugin), which includes the CLI and Skill |
+| OpenCode GUI | [0.2.1](https://github.com/floohubAI/worklog/releases/tag/gui-opencode-v0.2.1) | Install the shared CLI and Skill, then [install from the Git subdirectory](#opencode-desktop-plugin) |
 
 ### CLI edition (general-purpose Skill)
 
@@ -56,15 +56,15 @@ codex plugin marketplace add https://github.com/floohubAI/worklog.git --ref code
 codex plugin add worklog-codex@worklog-codex --json
 ```
 
-Restart Codex when installation finishes. Open **workLog Dashboard** from the app list in the main sidebar, or open the workLog Project Sidebar on the right of a local project chat. The user guide covers migration from the previous ZIP installation and installation from the full package. [Installation and migration (Chinese)](docs/user-guide.md#在-macos-上安装-codex-gui) · [Codex GUI 0.4.0 full package](https://github.com/floohubAI/worklog/releases/tag/gui-codex-v0.4.0)
+Restart Codex when installation finishes. Open **workLog Dashboard** from the app list in the main sidebar, or open the workLog Project Sidebar on the right of a local project chat. The user guide covers migration from the previous ZIP installation and installation from the full package. [Installation and migration (Chinese)](docs/user-guide.md#在-macos-上安装-codex-gui) · [Codex GUI 0.4.1 full package](https://github.com/floohubAI/worklog/releases/tag/gui-codex-v0.4.1)
 
 ### DeepSeek Harness desktop plugin
 
-Verified with DeepSeek Harness Desktop 0.2.2-rc.5 on macOS arm64. Open the desktop app once to initialize its profile. Download and verify the TGZ, quit the app, and install it with the bundled `dsh` command. [Installation guide (Chinese)](docs/user-guide.md#在-deepseek-harness-桌面安装插件)
+Verified with DeepSeek Harness Desktop 0.2.2-rc.5 on macOS arm64. Add the community index in Desktop Discover, search for `worklog-dsh`, and check the displayed version. You can also use the bundled `dsh` command to install from public npm or from the verified TGZ. [Installation guide (Chinese)](docs/user-guide.md#在-deepseek-harness-桌面安装插件)
 
 ### OpenCode desktop plugin
 
-Verified with OpenCode Desktop 2.4.2 on macOS arm64. Install CLI and Skill v0.7.0 to `~/.agents/skills/worklog/`, then install from the `gui/opencode` subdirectory under the `gui-opencode-v0.2.0` tag. [Installation guide (Chinese)](docs/user-guide.md#在-opencode-桌面安装-gui)
+Verified with OpenCode Desktop 2.4.2 on macOS arm64. Install CLI and Skill v0.7.1 to `~/.agents/skills/worklog/`, then install from the `gui/opencode` subdirectory under the `gui-opencode-v0.2.1` tag. [Installation guide (Chinese)](docs/user-guide.md#在-opencode-桌面安装-gui)
 
 ## Getting started
 

@@ -38,7 +38,7 @@ python3 -B gui/codex/marketplace.py install --migrate
 
 ## 构建完整包
 
-ZIP 安装方式继续提供。[下载 Codex ZIP 安装脚本](https://github.com/floohubAI/worklog/releases/download/gui-codex-v0.4.0/install-codex.sh) · [核对 SHA256SUMS](https://github.com/floohubAI/worklog/releases/download/gui-codex-v0.4.0/SHA256SUMS)
+ZIP 安装方式继续提供。[下载 Codex ZIP 安装脚本](https://github.com/floohubAI/worklog/releases/download/gui-codex-v0.4.1/install-codex.sh) · [核对 SHA256SUMS](https://github.com/floohubAI/worklog/releases/download/gui-codex-v0.4.1/SHA256SUMS)
 
 在 workLog 仓库根目录运行以下命令。
 
@@ -46,15 +46,15 @@ ZIP 安装方式继续提供。[下载 Codex ZIP 安装脚本](https://github.co
 python3 -B gui/codex/build_local.py
 ```
 
-脚本在 `dist/` 输出 `worklog-codex-gui-v0.4.0-full.zip`，也可用 `--output-dir` 选择目录。完整包包含独立安装器、侧栏、CLI、Skill 及使用说明。安装步骤见 [INSTALL.md](INSTALL.md)。
+脚本在 `dist/` 输出 `worklog-codex-gui-v0.4.1-full.zip`，也可用 `--output-dir` 选择目录。完整包包含独立安装器、侧栏、CLI、Skill 及使用说明。安装步骤见 [INSTALL.md](INSTALL.md)。
 
 准备 GitHub Release 附件时，运行以下命令。
 
 ```sh
-python3 -B gui/codex/build_local.py --release-assets --output-dir dist/gui-codex-v0.4.0
+python3 -B gui/codex/build_local.py --release-assets --output-dir dist/gui-codex-v0.4.1
 ```
 
-该目录包含 `worklog-codex-gui-v0.4.0-full.zip`、`install-codex.sh` 和 `SHA256SUMS`。发布时把三份文件附到同一个 `gui-codex-v0.4.0` Release。下载脚本固定使用该版本和本次生成的 ZIP 校验值。
+该目录包含 `worklog-codex-gui-v0.4.1-full.zip`、`install-codex.sh` 和 `SHA256SUMS`。发布时把三份文件附到同一个 `gui-codex-v0.4.1` Release。下载脚本固定使用该版本和本次生成的 ZIP 校验值。
 
 ## 验证
 
@@ -83,4 +83,4 @@ node gui/codex/test_pagination.mjs /absolute/path/to/chromium gui/shared/panel.h
 
 ## 首版验收
 
-在 macOS Codex 桌面端验证了完整安装、进展读回，以及 Codex 和 OpenCode 两次交接的摘要与原文。双版本验收中，聊天和侧栏均报告实际加载的 CLI／Skill `v0.4.1`，完整包随附 `v0.4.0`。未加载 Skill 的聊天提示「当前使用版本无法确认」。
+在 macOS Codex 桌面端验证了完整安装、进展读回，以及 Codex 和 OpenCode 两次交接的摘要与原文。双版本验收中，聊天和侧栏均报告实际加载的 CLI／Skill `v0.4.1`，完整包随附 `v0.4.1`。未加载 Skill 的聊天提示「当前使用版本无法确认」。
