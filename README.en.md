@@ -13,16 +13,18 @@ workLog turns information scattered across your chats with an agent into tasks, 
 
 ## What's new
 
-- **Overview and weekly report.** The Dashboard shows open, blocked, and completed task counts for each project. Click a count to open its task list. The Needs attention section gathers blocked tasks and high-priority open tasks.
-- **Weekly snapshots across clients.** Codex, DeepSeek Harness, and OpenCode share one background job per macOS user. The report reads saved snapshots and can show a single project. [Weekly reports and snapshot settings (Chinese)](docs/user-guide.md#查看周报和配置快照)
-- **Desktop installation from each host.** Codex uses the repository Marketplace, DeepSeek Harness accepts the TGZ from GitHub Releases, and OpenCode installs from a Git subdirectory. The unified macOS installer can scan for compatible desktop apps and install their plugins.
-- **Existing projects continue to work.** The Dashboard and Project Sidebar share panel resources and support Simplified Chinese and English. Both can open existing schema 4 projects. The public read-only protocol is 2.0.
+- **Overview.** See completed, open, and blocked task counts by project. Click a project or a count to open the matching task list. Open a task directly from **Needs attention**, which shows unfinished blocked tasks and unblocked P0 and P1 tasks that are still open.
+- **Tasks.** Filter by project, status, and priority. Expand a task to see its progress, next step, to-dos, and history. Ask your agent to save an update in chat, then refresh the panel to see it in the task.
+- **Weekly report.** See the latest saved snapshot and six weeks of task activity and chat records. Switch between totals and project comparisons. Tasks and Weekly report share the project selection. The three desktop plugins share one background job per macOS user to save snapshots on the configured schedule. [Weekly reports and snapshot settings (Chinese)](docs/user-guide.md#查看周报和配置快照)
+- **Desktop installation.** Codex uses the repository Marketplace, DeepSeek Harness supports public npm, GitHub TGZ releases, and community Discover, and OpenCode installs from a Git subdirectory. The unified macOS installer can detect compatible desktop apps and install their plugins.
+
+This patch restores the task title and project line on **Needs attention** cards in wide layouts. The Dashboard and project sidebar share a panel that supports Simplified Chinese and English. Existing schema 4 projects remain compatible with the public read-only protocol 2.0.
 
 ## Highlights from the previous release
 
 - **Pick up work in a new chat.** Authorize workLog to follow one or more tasks in Codex. A new chat can read saved progress, to-dos, and blockers, then save its own results with their source. Completing the whole task still requires a separate confirmation.
 - **Manage blockers and to-dos from either panel.** Set and clear blockers one at a time in the Dashboard or project sidebar. Both show to-do outcomes and their explanations. Recording an outcome for an older to-do preserves the original entry and completion evidence.
-- **Browse and filter by page.** The Dashboard shows 20 tasks per page, and the project sidebar shows 12. Changing a filter returns to page one. Adding a task opens the page that contains it.
+- **Browse and filter by page.** The Dashboard’s Tasks tab shows 20 tasks per page, and the project sidebar shows 12. Changing a filter returns to page one. Adding a task opens the page that contains it.
 - **Read history and upgrade.** Open history entries with the mouse or keyboard. If GUI installation fails, the installer restores the previous plugin installation and enabled state. Existing schema 4 projects still work with read-only protocol 2.0.
 
 ## Installation
@@ -33,7 +35,7 @@ Choose the installation for your client. On macOS, you can use the unified insta
 | --- | --- | --- |
 | General-purpose CLI and Skill | [v0.7.1](https://github.com/floohubAI/worklog/releases/tag/v0.7.1) | [Run the installer](#cli-edition-general-purpose-skill) on macOS or Linux |
 | Codex GUI | [0.4.1](https://github.com/floohubAI/worklog/releases/tag/gui-codex-v0.4.1) | [Install from the repository Marketplace](#gui-edition-codex-desktop) or use the full installer |
-| DSH plugin | [0.2.1](https://github.com/floohubAI/worklog/releases/tag/dsh-v0.2.1) | [Install from Discover, npm, or the TGZ](#deepseek-harness-desktop-plugin), which includes the CLI and Skill |
+| DSH plugin | [0.2.1](https://github.com/floohubAI/worklog/releases/tag/dsh-v0.2.1) | [Install from npm or the GitHub TGZ](#deepseek-harness-desktop-plugin). Both include the CLI and Skill. |
 | OpenCode GUI | [0.2.1](https://github.com/floohubAI/worklog/releases/tag/gui-opencode-v0.2.1) | Install the shared CLI and Skill, then [install from the Git subdirectory](#opencode-desktop-plugin) |
 
 ### CLI edition (general-purpose Skill)
@@ -60,7 +62,7 @@ Restart Codex when installation finishes. Open **workLog Dashboard** from the ap
 
 ### DeepSeek Harness desktop plugin
 
-Verified with DeepSeek Harness Desktop 0.2.2-rc.5 on macOS arm64. Add the community index in Desktop Discover, search for `worklog-dsh`, and check the displayed version. You can also use the bundled `dsh` command to install from public npm or from the verified TGZ. [Installation guide (Chinese)](docs/user-guide.md#在-deepseek-harness-桌面安装插件)
+Verified with DeepSeek Harness Desktop 0.2.2-rc.5 on macOS arm64. Use the bundled `dsh` command to install 0.2.1 from public npm or the verified GitHub TGZ. You can also add the community index in Desktop Discover, search for `worklog-dsh`, and check the indexed version in the confirmation dialog. [Public npm 0.2.1](https://www.npmjs.com/package/worklog-dsh/v/0.2.1) · [Community index](https://awesome-dsh-plugin.com/index.json) · [Installation guide (Chinese)](docs/user-guide.md#在-deepseek-harness-桌面安装插件)
 
 ### OpenCode desktop plugin
 
@@ -88,11 +90,23 @@ Start a chat from your project's root directory and load the `worklog` Skill. If
 
 ## Screenshots
 
-The Dashboard and project sidebar from the Codex GUI 0.2.0 release, shown with sample order-reconciliation data in the Chinese interface.
+All four images use sample data and the Simplified Chinese interface. The Overview and Project Sidebar were captured in a separate DeepSeek Harness test profile. Tasks and Weekly report preview the shared panel in a browser.
 
-[![Side-by-side view of the workLog Dashboard task list and pagination and the project sidebar task details and to-dos](docs/images/codex-panels.png)](docs/images/codex-panels.png)
+### Overview
 
-[Original Dashboard screenshot](docs/images/codex-dashboard.png) · [Original project sidebar screenshot](docs/images/codex-task-panel.png)
+[![The Overview shows project task counts and Needs attention cards](docs/images/dsh-dashboard-workbench.jpg)](docs/images/dsh-dashboard-workbench.jpg)
+
+### Tasks
+
+[![The Tasks tab shows a project selector, status and priority filters, a task list, and pagination](docs/images/dashboard-tasks.png)](docs/images/dashboard-tasks.png)
+
+### Weekly report
+
+[![The Weekly report shows the latest snapshot and six-week trends in task activity and chat records](docs/images/dashboard-weekly.png)](docs/images/dashboard-weekly.png)
+
+### Project Sidebar
+
+[![The Project Sidebar shows current progress, a next step, to-dos, and history](docs/images/dsh-project-sidebar.jpg)](docs/images/dsh-project-sidebar.jpg)
 
 ## Documentation
 

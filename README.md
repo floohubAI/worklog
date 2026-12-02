@@ -13,16 +13,18 @@ workLog 把和 Agent 聊天时确认的工作整理成任务、待办和进展�
 
 ## 本版功能
 
-- **Dashboard 新增工作台和周报**。从工作台查看各项目的待完成、受阻和已完成任务，点计数即可筛选对应任务。「需关注」汇总受阻任务和高优先级待完成任务。
-- **三端共用每周快照**。同一个 macOS 用户只登记一个后台任务。周报读取已保存的快照，可以按项目查看。 [查看周报和配置快照](docs/user-guide.md#查看周报和配置快照)
-- **通过宿主安装桌面插件**。Codex 支持仓库 Marketplace，DeepSeek Harness 支持 GitHub 发布的 TGZ，OpenCode 支持从 Git 仓库子目录安装。macOS 上也可用统一入口扫描并安装已支持的宿主。
-- **继续使用已有项目**。Dashboard 和项目侧栏共用页面资源，支持简体中文和英文。已有 schema 4 项目可继续打开。公开只读协议为 2.0。
+- **工作台**。按项目查看已完成、待完成和受阻任务数。点击项目名或计数进入对应的任务列表。点击「需关注」中的卡片可直接打开任务。清单包括受阻的未完成任务，以及未受阻的 P0、P1 待完成任务。
+- **任务**。按项目、状态和优先级筛选任务。展开任务可查看进展、下一步、待办和历史。在聊天中请 Agent 保存进展后，刷新面板即可核对写回的结果。
+- **周报**。查看最近一份快照和近六周的新增、推进、完成及会话记录。支持汇总与项目对比，任务和周报共用项目范围。三个桌面插件为同一 macOS 用户复用一个后台任务，按设置生成周快照。 [查看周报和配置快照](docs/user-guide.md#查看周报和配置快照)
+- **三端安装渠道**。Codex 支持仓库 Marketplace，DeepSeek Harness 支持公共 npm、GitHub TGZ 和社区 Discover，OpenCode 支持从 Git 子目录安装。macOS 上也可通过统一入口扫描并安装已支持的桌面插件。
+
+本次补丁修复了「需关注」卡片在宽屏中的文字裁切。Dashboard 和项目侧栏共用页面，支持简体中文和英文。已有 schema 4 项目可继续使用，公开只读协议为 2.0。
 
 ## 上一版的主要功能
 
 - **跨聊天继续任务**。明确授权后，workLog 可以在一个 Codex 聊天跟进一个或多个任务。换到新聊天可以读回进展、待办和阻塞，再保存带来源的成果。整项任务完成仍需单独确认。
 - **在两个面板管理阻塞和待办**。Dashboard 和项目侧栏均可设置和逐条解除阻塞，显示待办的「已处置」或「已解决」及说明。补录旧待办时保留原文和原完成依据。
-- **分页浏览和筛选**。Dashboard 每页 20 条，项目侧栏每页 12 条。切换筛选会回到第一页，新增任务后定位到新任务所在页。
+- **分页浏览和筛选**。Dashboard 的「任务」页每页 20 条，项目侧栏每页 12 条。切换筛选会回到第一页，新增任务后定位到新任务所在页。
 - **查看原文与升级**。任务历史支持鼠标和键盘展开原文。GUI 安装失败会恢复升级前的插件安装和启用状态。现有 schema 4 项目可继续使用，公开只读协议沿用 2.0。
 
 ## 安装
@@ -33,7 +35,7 @@ workLog 把和 Agent 聊天时确认的工作整理成任务、待办和进展�
 | --- | --- | --- |
 | 通用 CLI／Skill | [v0.7.1](https://github.com/floohubAI/worklog/releases/tag/v0.7.1) | [运行通用安装脚本](#cli-版通用-skill)，适用于 macOS 和 Linux |
 | Codex GUI | [0.4.1](https://github.com/floohubAI/worklog/releases/tag/gui-codex-v0.4.1) | [从仓库 Marketplace 安装](#gui-版codex-桌面端)，也可使用完整包 |
-| DSH 插件 | [0.2.1](https://github.com/floohubAI/worklog/releases/tag/dsh-v0.2.1) | [从 Discover、npm 或 TGZ 安装](#deepseek-harness-桌面插件)，包含 CLI／Skill |
+| DSH 插件 | [0.2.1](https://github.com/floohubAI/worklog/releases/tag/dsh-v0.2.1) | [从 npm 或 GitHub TGZ 安装](#deepseek-harness-桌面插件)，包含 CLI／Skill |
 | OpenCode GUI | [0.2.1](https://github.com/floohubAI/worklog/releases/tag/gui-opencode-v0.2.1) | 先安装通用 CLI／Skill，再[从 Git 子目录安装](#opencode-桌面插件) |
 
 ### CLI 版（通用 Skill）
@@ -60,7 +62,7 @@ codex plugin add worklog-codex@worklog-codex --json
 
 ### DeepSeek Harness 桌面插件
 
-已验证 macOS arm64 的 DeepSeek Harness Desktop 0.2.2-rc.5。在桌面 Discover 添加社区索引后搜索 `worklog-dsh`，核对显示的版本。也可以用桌面随附的 `dsh` 从公共 npm 或通过已校验的 TGZ 安装。 [安装步骤](docs/user-guide.md#在-deepseek-harness-桌面安装插件)
+已验证 macOS arm64 的 DeepSeek Harness Desktop 0.2.2-rc.5。用随附的 `dsh` 从公共 npm 或已校验的 GitHub TGZ 安装 0.2.1。也可以在桌面 Discover 添加社区索引后搜索 `worklog-dsh`，并在安装确认时核对索引显示的版本。 [公共 npm 0.2.1](https://www.npmjs.com/package/worklog-dsh/v/0.2.1) · [社区索引](https://awesome-dsh-plugin.com/index.json) · [安装步骤](docs/user-guide.md#在-deepseek-harness-桌面安装插件)
 
 ### OpenCode 桌面插件
 
@@ -88,11 +90,23 @@ codex plugin add worklog-codex@worklog-codex --json
 
 ## 界面预览
 
-Codex GUI 0.2.0 正式包的 Dashboard 和项目侧栏，使用订单对账示例数据。
+四张图均使用简体中文界面和示例数据。工作台与项目侧栏来自 DeepSeek Harness 隔离桌面，任务与周报为共用界面的浏览器预览。
 
-[![并排展示 workLog Dashboard 的任务列表与分页，以及项目侧栏的任务详情与待办](docs/images/codex-panels.png)](docs/images/codex-panels.png)
+### 工作台
 
-[Dashboard 原图](docs/images/codex-dashboard.png) · [项目侧栏原图](docs/images/codex-task-panel.png)
+[![工作台的项目任务计数和需关注卡片](docs/images/dsh-dashboard-workbench.jpg)](docs/images/dsh-dashboard-workbench.jpg)
+
+### 任务
+
+[![任务页中的项目选择、状态与优先级筛选、任务列表和分页](docs/images/dashboard-tasks.png)](docs/images/dashboard-tasks.png)
+
+### 周报
+
+[![周报的最近快照、近六周任务数及会话记录趋势](docs/images/dashboard-weekly.png)](docs/images/dashboard-weekly.png)
+
+### 项目侧栏
+
+[![项目侧栏里的当前进展、下一步、待办和历史](docs/images/dsh-project-sidebar.jpg)](docs/images/dsh-project-sidebar.jpg)
 
 ## 文档
 
