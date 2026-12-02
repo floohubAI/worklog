@@ -187,6 +187,16 @@ try {
       + JSON.stringify(view + ":not([hidden])") + "))"), surface);
     if (dashboard && openTasks) await click("#tab-board");
   };
+  const verifyAttentionLayout = async () => {
+    const clipped = await inside(`[...document.querySelectorAll('.attention-task')].flatMap(card =>
+      [...card.querySelectorAll('.attention-title, .attention-meta, .attention-time')].flatMap(line =>
+        line.clientHeight < line.scrollHeight || line.getBoundingClientRect().bottom > card.getBoundingClientRect().bottom
+          ? [card.dataset.key + ' ' + line.classList[0] + ' (' + line.clientHeight + '/' + line.scrollHeight + 'px)']
+          : []
+      )
+    )`);
+    assert.deepEqual(clipped, [], "attention card text fits vertically");
+  };
   const verifyLayout = async (surface) => {
     const layout = () => inside("(() => { const list = document.querySelector('#task-list-viewport'); " +
       "const bar = document.querySelector('#pagination').getBoundingClientRect(); " +
@@ -415,6 +425,7 @@ try {
     + ".map(item => [item.offsetLeft, item.offsetTop])");
   assert.equal(gridPositions[0][1], gridPositions[1][1]);
   assert.ok(gridPositions[0][0] < gridPositions[1][0] && gridPositions[0][1] < gridPositions[2][1]);
+  await verifyAttentionLayout();
   const allAttention = [...await attentionKeys()];
   while (!(await inside(query("#attention-next") + ".disabled"))) {
     await click("#attention-next");
@@ -427,6 +438,7 @@ try {
 
   await load("dashboard", 420, 650, false);
   assert.equal(await inside("document.querySelectorAll('.attention-task').length"), 5);
+  await verifyAttentionLayout();
   await click(attention("A/A1"));
   assert.equal(await inside(query('.task[data-key="A/A1"] .task-toggle') + ".ariaExpanded"), "true");
   await click("#return-workbench");
@@ -568,6 +580,28 @@ try {
       await click("#refresh");
       await wait(async () => (await text("#refresh-status")) === "Tasks refreshed.", "English refresh feedback");
       assert.ok((await inside("[...document.querySelectorAll('.task-title')].map(node => node.textContent)")).includes("任务原文"));
+    }
+  }
+  for (const width of [1060, 420]) {
+    await load("dashboard", width, 650, false);
+    await evaluate(`projects[0].projectName = "较长的项目名称".repeat(12);
+      projects[0].tasks.find(task => task.id === "A1").title = "较长的任务标题".repeat(12);`);
+    await refresh();
+    await verifyAttentionLayout();
+    const card = query(attention("A/A1"));
+    for (const line of [".attention-title", ".attention-meta"]) {
+      assert.equal(await inside(`(() => {
+        const node = ${card}.querySelector('${line}');
+        const style = getComputedStyle(node);
+        return node.scrollWidth > node.clientWidth && style.whiteSpace === "nowrap" &&
+          style.textOverflow === "ellipsis" && node.title === node.textContent;
+      })()`), true, line + " retains access to horizontally truncated text");
+    }
+    if (width === 420) {
+      const positions = await inside(`[...document.querySelectorAll('.attention-task')]
+        .map(card => [card.offsetLeft, card.offsetTop])`);
+      assert.ok(positions.slice(1).every(([left, top], i) =>
+        left === positions[0][0] && top > positions[i][1]), "narrow attention cards use one column");
     }
   }
   assert.deepEqual(exceptions, []);
