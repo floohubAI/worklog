@@ -14,9 +14,11 @@ import subprocess
 import sys
 from tempfile import NamedTemporaryFile
 
+from worklog_daily import update_snapshots
 from worklog_store import WorklogError
 from worklog_weekly import (
-    DEFAULTS, last_cutoff, load_snapshots, make_snapshot, parse_time, read_json, read_settings, save_json, timestamp,
+    DEFAULTS, initialize_daily_settings, last_cutoff, load_snapshots, make_snapshot, parse_time,
+    read_json, read_settings, save_json, timestamp,
 )
 
 LABEL = "ai.floohub.worklog.weekly"
@@ -30,7 +32,7 @@ DSH_PACKAGE = "worklog-dsh"
 OPENCODE_PACKAGE = "worklog-opencode-gui"
 INTERVAL_SECONDS = 60
 RUNTIME_FILES = (
-    "worklog_schedule.py", "worklog_weekly.py", "worklog_store.py", "worklog_projects.py",
+    "worklog_schedule.py", "worklog_weekly.py", "worklog_daily.py", "worklog_store.py", "worklog_projects.py",
     "worklog_update.py", "worklog_update_native.py", "worklog_update_sources.py", "worklog_release.py",
 )
 SCHEDULE_ERRORS = (OSError, ValueError, TypeError, KeyError, WorklogError, subprocess.SubprocessError)
@@ -250,11 +252,16 @@ def register_schedule(client, profile=None, *, home=None):
             state_path = directory / "schedule.json"
             state = read_registration(state_path)
             if "startsAfter" not in state:
-                config, zone = read_settings(directory)
-                state.update(startsAfter=timestamp(datetime.now(timezone.utc)), wasEnabled=config["enabled"],
-                             schedule=schedule_key(config, zone))
+                state.update(startsAfter=timestamp(datetime.now(timezone.utc)), wasEnabled=False)
+                try:
+                    config, zone = read_settings(directory)
+                except WorklogError:
+                    # A damaged weekly group does not stop registration for the other jobs.
+                    pass
+                else:
+                    state.update(wasEnabled=config["enabled"], schedule=schedule_key(config, zone))
             if not (directory / "config.json").exists():
-                save_json(directory / "config.json", {"weeklySnapshot": DEFAULTS}, preserve=True)
+                initialize_daily_settings(directory)
             profiles = state.setdefault("profiles", {})
             profiles[client] = sorted(set(profiles.get(client, [])) | {str(path) for path in candidates})
             if client == "opencode":
@@ -268,9 +275,9 @@ def register_schedule(client, profile=None, *, home=None):
             if not isinstance(previous, dict):
                 raise ValueError("无法读取 workLog 后台任务的运行版本。请核对 schedule.json。")
             prior_version = previous.get("version", [])
-            # An earlier weekly runtime may have this same release version.
+            # An earlier runtime without daily snapshots may have the same candidate version.
             replace = (not plist.exists() or version > prior_version
-                       or (version == prior_version and not previous.get("updateNotifications")))
+                       or (version == prior_version and not previous.get("dailySnapshots")))
             registered = launchctl("print", f"{target()}/{job_label(home)}").returncode == 0
             if replace:
                 runtime = directory / "weekly-runtime" / digest
@@ -288,7 +295,7 @@ def register_schedule(client, profile=None, *, home=None):
                     return {"state": "unavailable", "message": "无法登记周快照的 macOS 后台任务。请重新打开 Dashboard 重试。"}
             if replace:
                 state["runtime"] = {"version": version, "digest": digest,
-                                    "updateCheck": True, "updateNotifications": True}
+                                    "updateCheck": True, "updateNotifications": True, "dailySnapshots": True}
                 save_json(state_path, state)
         return {"state": "registered"}
     except SCHEDULE_ERRORS as error:
@@ -320,13 +327,13 @@ def run_scheduled(*, home=None, now=None):
             if launchctl("print", f"{target()}/{job_label(home)}").returncode == 0:
                 launchctl("bootout", f"{target()}/{job_label(home)}")
             return "unregistered"
-        if not isinstance(state["startsAfter"], str) or type(state.get("wasEnabled")) is not bool:
-            raise ValueError("无法读取 workLog 周报调度状态。请核对 schedule.json。")
         if all(value is False for value in installed_states(home, state, environ)):
             plist.unlink(missing_ok=True)
             state_path.unlink(missing_ok=True)
             launchctl("bootout", f"{target()}/{job_label(home)}")
             return "unregistered"
+        if not isinstance(state["startsAfter"], str) or type(state.get("wasEnabled")) is not bool:
+            raise ValueError("无法读取 workLog 周报调度状态。请核对 schedule.json。")
         config, zone = read_settings(directory)
         if not config["enabled"]:
             if state["wasEnabled"]:
@@ -355,21 +362,44 @@ def run_scheduled(*, home=None, now=None):
         return "saved" if make_snapshot(directory, end, zone, now) else "exists"
 
 
+def run_daily_scheduled(*, home=None, now=None):
+    home = Path.home() if home is None else Path(home)
+    now = datetime.now(timezone.utc) if now is None else now
+    directory, _ = paths(home)
+    with schedule_lock(directory):
+        state_path = directory / "schedule.json"
+        state = read_registration(state_path)
+        if "startsAfter" not in state:
+            return {"state": "unregistered"}
+        settings, zone = initialize_daily_settings(directory)
+        backfill = not state.get("dailyBackfillCompleted")
+        result, complete = update_snapshots(directory, now, settings, zone, backfill=backfill)
+        if backfill and complete:
+            state["dailyBackfillCompleted"] = timestamp(now)
+            save_json(state_path, state)
+        return result
+
+
 def run_background(*, home=None, now=None):
     try:
         weekly = {"state": run_scheduled(home=home, now=now)}
     except SCHEDULE_ERRORS as error:
         weekly = {"state": "unavailable", "message": str(error)}
 
+    daily = {"state": "unregistered"}
     updates = {"state": "unregistered"}
     if weekly["state"] != "unregistered":
+        try:
+            daily = run_daily_scheduled(home=home, now=now)
+        except SCHEDULE_ERRORS as error:
+            daily = {"state": "unavailable", "message": str(error)}
         try:
             from worklog_update import check
 
             updates = check("auto", home=home, clock=None if now is None else lambda: now)
         except (*SCHEDULE_ERRORS, ImportError) as error:
             updates = {"state": "unavailable", "message": str(error)}
-    result = {**weekly, "updates": updates}
+    result = {**weekly, "daily": daily, "updates": updates}
     if updates["state"] in {"checked", "waiting", "reused"}:
         try:
             from worklog_update_native import notify
@@ -395,7 +425,7 @@ def main(argv=None):
     except SCHEDULE_ERRORS as error:
         result = {"state": "unavailable", "message": str(error)}
     print(json.dumps(result, ensure_ascii=False))
-    return int(result["state"] == "unavailable")
+    return int(result["state"] == "unavailable" or result.get("daily", {}).get("state") == "unavailable")
 
 
 if __name__ == "__main__":

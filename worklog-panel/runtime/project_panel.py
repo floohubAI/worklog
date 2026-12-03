@@ -1,6 +1,6 @@
 """读取当前聊天或本机登记中的 schema 4 workLog 项目。"""
 
-from collections import Counter
+from collections import Counter, defaultdict
 from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 import json
@@ -160,7 +160,7 @@ def view_project(cwd):
     return project_view(*locate_project(cwd))
 
 
-def view_dashboard(*, weekly=None):
+def view_dashboard(*, weekly=None, daily=None):
     registry = registry_path()
     try:
         registered = read_registry(registry)
@@ -192,7 +192,7 @@ def view_dashboard(*, weekly=None):
             for key in totals:
                 totals[key] += view["counts"][key]
     return {"state": "ready", "projects": projects, "totals": totals,
-            "readAt": datetime.now(timezone.utc).isoformat(), "weekly": weekly}
+            "readAt": datetime.now(timezone.utc).isoformat(), "weekly": weekly, "daily": daily}
 
 
 def registered_target(root, expected_project):
@@ -239,11 +239,11 @@ def task_reader(cwd, task_id, expected_project, *, exact=False, archived_complet
             raise
         if task["archived"] and not (archived_completed and task["status"] == "DONE"):
             raise PanelError("这项任务已归档，请刷新任务列表。")
-        yield db, task
+        yield db, task, root
 
 
 def read_handoff(cwd, task_id, entry_id, expected_project, *, exact=False, archived_completed=False):
-    with task_reader(cwd, task_id, expected_project, exact=exact, archived_completed=archived_completed) as (db, _):
+    with task_reader(cwd, task_id, expected_project, exact=exact, archived_completed=archived_completed) as (db, _, _root):
         handoff = latest_entry(db, task_id, "HANDOFF")
         if not handoff or handoff["entry_id"] != entry_id:
             raise PanelError("这条交接已变化或不可用，请刷新任务列表后再试。")
@@ -382,6 +382,21 @@ def history_contents(db, task_id, status_history):
     return contents
 
 
+def history_file_refs(db, task_id, record_id=None):
+    selected = " AND records.record_id = ?" if record_id is not None else ""
+    parameters = (task_id, task_id, record_id) if record_id is not None else (task_id, task_id)
+    rows = db.execute(
+        "SELECT records.record_id, json_extract(refs.reference_json, '$.path')"
+        " FROM context_records records JOIN context_record_refs refs ON records.record_id = refs.record_id"
+        " WHERE " + HISTORY_RECORDS + " AND json_extract(refs.reference_json, '$.type') = 'FILE'" + selected,
+        parameters,
+    )
+    paths = defaultdict(set)
+    for identifier, path in rows:
+        paths[identifier].add(path)
+    return paths
+
+
 def participating_sessions(db, task_id):
     pairs = {(row["client"], row["session_id"]) for row in run_history(db, task_id)}
     pairs.update(tuple(row) for row in db.execute(
@@ -395,7 +410,7 @@ def participating_sessions(db, task_id):
 
 
 def task_sections(cwd, task_id, expected_project, *, exact=False, archived_completed=False):
-    with task_reader(cwd, task_id, expected_project, exact=exact, archived_completed=archived_completed) as (db, task):
+    with task_reader(cwd, task_id, expected_project, exact=exact, archived_completed=archived_completed) as (db, task, root):
         changes = list(task_changes(db, task_id))
         status_history = list(status_events(changes))
         history = history_view(db, task_id, status_history)
@@ -408,14 +423,15 @@ def task_sections(cwd, task_id, expected_project, *, exact=False, archived_compl
             "state": "ready",
             "todos": todos_view(db, task, changes),
             "history": history,
-            "materials": collect_materials(history, history_contents(db, task_id, status_history)),
+            "materials": collect_materials(history, history_contents(db, task_id, status_history),
+                                           project_root=root, file_refs=history_file_refs(db, task_id)),
             "blockers": blockers,
             "sessions": participating_sessions(db, task_id),
         }
 
 
 def read_history(cwd, task_id, source, record_id, expected_project, *, exact=False, archived_completed=False):
-    with task_reader(cwd, task_id, expected_project, exact=exact, archived_completed=archived_completed) as (db, _):
+    with task_reader(cwd, task_id, expected_project, exact=exact, archived_completed=archived_completed) as (db, _, root):
         result = None
         if source == "entry":
             row = db.execute(
@@ -438,7 +454,10 @@ def read_history(cwd, task_id, source, record_id, expected_project, *, exact=Fal
                     break
         if result is None:
             raise PanelError("这条历史记录不可用，请刷新任务列表后再试。")
-        return {"state": "ready", **result, "materials": history_materials(result["body"], result.get("nextStep"))}
+        refs = history_file_refs(db, task_id, record_id).get(record_id, ()) if source == "record" else ()
+        return {"state": "ready", **result, "materials": history_materials(
+            result["body"], result.get("nextStep"), project_root=root, file_refs=refs,
+        )}
 
 
 def unavailable(error):

@@ -8,7 +8,7 @@
         "-B",
         "-c",
         "\"\"\"Launch the exact cached Marketplace package without changing the chat directory.\"\"\"\n\nimport json\nimport os\nfrom pathlib import Path\nimport re\nimport sys\n\n\ndef installed_plugin_root(codex_home, version):\n    if not isinstance(version, str) or not re.fullmatch(r\"(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)\", version):\n        return None\n    cache = codex_home / \"plugins/cache/worklog-codex/worklog-codex\"\n    for directory in (cache / version, cache / \"local\"):\n        manifest = directory / \".codex-plugin/plugin.json\"\n        if manifest.is_file() and (directory / \"server.py\").is_file():\n            info = json.loads(manifest.read_text(encoding=\"utf-8\"))\n            if info.get(\"name\") == \"worklog-codex\" and info.get(\"version\") == version:\n                return directory\n    return None\n\n\nif __name__ == \"__main__\":\n    codex_home = Path(os.environ.get(\"CODEX_HOME\") or Path.home() / \".codex\").expanduser().resolve()\n    version = sys.argv[1]\n    plugin = installed_plugin_root(codex_home, version)\n    if plugin is None:\n        raise SystemExit(f\"找不到已安装的 workLog Codex Marketplace 插件 {version}。\")\n    os.environ[\"WORKLOG_CODEX_SESSION_HOME\"] = str(codex_home)\n    os.execv(sys.executable, [sys.executable, \"-B\", str(plugin / \"server.py\")])\n",
-        "0.5.2"
+        "0.6.0"
       ],
       "env_vars": [
         "CODEX_HOME"

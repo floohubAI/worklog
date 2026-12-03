@@ -8,7 +8,9 @@ from material_actions import access_material
 from project_panel import READ_ERRORS, PanelError, read_handoff, read_history, task_reader, task_sections, unavailable
 from task_actions import ACTION_FIELDS, action_unavailable, blocker_options, completion_options, mutate_task
 from worklog_schedule import SCHEDULE_ERRORS
+from worklog_store import WorklogError
 from worklog_update_native import installed_app, open_detail
+from worklog_weekly import REPORT_DEFAULTS, read_report_settings, save_report_settings
 
 
 def app_tool(name, title, description, properties, *, open_world=False, project=False, write=False):
@@ -78,6 +80,18 @@ UPDATE_DETAIL = app_tool(
 )
 
 
+REPORT_GROUP = {"type": "string", "enum": list(REPORT_DEFAULTS)}
+REPORT_READ = app_tool(
+    "read_worklog_report_settings", "读取报表设置", "在 Dashboard 读取指定报表的当前配置。",
+    {"group": REPORT_GROUP},
+)
+REPORT_SAVE = app_tool(
+    "save_worklog_report_settings", "保存报表设置", "在 Dashboard 保存并读回指定报表的配置。",
+    {"group": REPORT_GROUP, "settings": {"type": "object"}}, write=True,
+)
+REPORT_TOOLS = {tool["name"]: tool for tool in (REPORT_READ, REPORT_SAVE)}
+
+
 def valid_arguments(tool, arguments):
     schema = tool["inputSchema"]
     properties = schema["properties"]
@@ -100,6 +114,20 @@ def valid_arguments(tool, arguments):
 
 TASK_TOOLS = {tool["name"]: tool for tool in (HANDOFF, SECTIONS, HISTORY, MATERIAL, COMPLETION, BLOCKERS, MUTATE)}
 UPDATE_TOOLS = {tool["name"]: tool for tool in (UPDATE_STATUS, UPDATE_CHECK, UPDATE_AUTO, UPDATE_DETAIL)}
+
+
+def run_report_tool(tool, arguments):
+    if not valid_arguments(tool, arguments):
+        raise PanelError("报表设置请求无效。", "invalid_input")
+    group = arguments["group"]
+    try:
+        if tool is REPORT_SAVE:
+            settings = save_report_settings(group, arguments["settings"])
+        else:
+            settings, _ = read_report_settings(group)
+    except WorklogError as error:
+        raise PanelError(str(error), error.code) from None
+    return {"state": "ready", "group": group, "settings": settings}
 
 
 def update_panel_snapshot(result):
@@ -169,7 +197,7 @@ def run_task_tool(tool, root, project, arguments, source):
     if tool is HISTORY:
         return read_history(root, task_id, arguments["source"], arguments["recordId"], project, exact=True,
                             archived_completed=archived_completed)
-    with task_reader(root, task_id, project, exact=True) as (db, task):
+    with task_reader(root, task_id, project, exact=True) as (db, task, _root):
         if tool is BLOCKERS:
             return blocker_options(db, task, arguments["expectedRevision"], source)
         return completion_options(db, task, arguments["expectedRevision"])
