@@ -59,7 +59,7 @@
   [data-surface="project"] #project-picker { display: none; }
   main { padding: 12px var(--gutter); }
   [data-surface="dashboard"] main { max-width: 1060px; margin-inline: auto; }
-  body:has(#tasks-view:not([hidden])) { display: flex; flex-direction: column; height: 100dvh; }
+  body:has(#tasks-view:not([hidden]), #updates-view:not([hidden])) { display: flex; flex-direction: column; height: 100dvh; }
   main:has(#tasks-view:not([hidden])) {
     display: flex;
     flex: 1;
@@ -351,10 +351,24 @@
   .material-original-path { display: block; width: 100%; color: var(--text); background: var(--surface); border: 1px solid var(--line); }
   .text-button { color: var(--accent); display: inline-flex; align-items: center; gap: 4px; padding: 3px 4px; border-radius: 4px; font-size: 12px; font-weight: 600; }
   .text-button:not(:disabled):hover { background: var(--surface); }
-  #updates-view { flex: none; border-bottom: 1px solid var(--line); padding-bottom: 8px; margin-bottom: 8px; }
-  .update-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 3px 12px; }
+  #check-updates[data-tone="available"] { background: var(--selected); }
+  #check-updates[data-tone="failed"] { color: var(--danger); }
+  #updates-view { flex: 1; min-height: 0; overflow: auto; width: 100%; max-width: 610px; margin-inline: auto; padding: 10px var(--gutter); }
+  #update-heading { width: fit-content; font-size: 19px; margin: 6px 0 9px; }
+  .update-summary { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 7px 12px; padding: 9px 10px; margin-block-end: 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+  .update-summary[data-tone="available"] { background: var(--selected); }
+  .update-summary[data-tone="failed"] #update-summary-label { color: var(--danger); }
+  #update-summary-label { font-weight: 650; }
+  .update-actions, .update-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+  .update-actions .action-button { background: var(--page); font-size: 12px; }
+  .update-actions .primary-button { background: var(--selected); }
   .update-controls label { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; }
-  .update-component { padding-top: 5px; }
+  .update-disclosure { border: 1px solid var(--line); border-radius: 7px; margin-block: 6px; }
+  .update-disclosure summary { padding: 5px 9px; cursor: pointer; font-weight: 600; }
+  .update-disclosure .update-controls, .update-disclosure #update-empty { padding: 5px 9px; }
+  #update-results { padding-inline: 9px; }
+  .update-component { padding-block: 5px; border-top: 1px solid var(--line); }
+  #update-detail-feedback { margin-block: 0 8px; }
   .update-component h2 { font-size: 12px; }
   .update-component dl { margin: 2px 0; display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: 11.5px; }
   .update-component dl > div { display: flex; flex-wrap: wrap; gap: 0 4px; }
@@ -472,7 +486,7 @@
     border: 1px solid var(--line); border-radius: 8px; text-align: left;
   }
   .attention-task:hover { border-color: var(--accent); }
-  .attention-task .priority-mark { grid-row: 1 / span 2; align-self: center; }
+  .attention-task .priority-mark { grid-row: 1 / span 2; place-self: start center; }
   .attention-task .meta { margin-block: 0; }
   .attention-task .attention-title { min-width: 0; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .attention-task .attention-meta { min-width: 0; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -503,7 +517,6 @@
   .report-week-stacks i { display: block; background: var(--series); }
   .report-week-label { margin-block-start: 5px; color: var(--muted); font-size: 11px; }
   .report-missing { position: absolute; top: 56px; padding-inline: 2px; font-size: 10px; color: var(--muted); }
-  .attention-priority { grid-row: 1 / span 2; align-self: center; min-width: 0; font-size: 10px; text-align: center; }
   .report-zero { position: absolute; bottom: 19px; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
   .report-week-tip {
     display: none; position: absolute; z-index: 1; bottom: calc(100% - 18px); inset-inline-start: 50%;
@@ -543,6 +556,9 @@
   <symbol id="icon-file" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6zM13 3v5h5M9 11h6m-6 4h6m-6 3h4"/></symbol>
   <symbol id="icon-handoff-next" viewBox="0 0 24 24"><path d="M4 4v7a4 4 0 0 0 4 4h11m-5-5 5 5-5 5"/></symbol>
   <symbol id="icon-refresh" viewBox="0 0 24 24"><path d="M20 10a8 8 0 1 0 0 5m0-11v6h-6"/></symbol>
+  <symbol id="icon-version-check" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></symbol>
+  <symbol id="icon-version-update" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></symbol>
+  <symbol id="icon-back" viewBox="0 0 24 24"><path d="M19 12H5m7-7-7 7 7 7"/></symbol>
   <symbol id="icon-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></symbol>
   <symbol id="icon-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></symbol>
   <symbol id="icon-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
@@ -551,24 +567,41 @@
 <header class="project-header">
   <span class="wordmark">workLog</span>
   <span id="project-name" tabindex="-1" hidden></span>
-  <div class="header-actions">
+  <div class="header-actions" id="workspace-actions">
     <button type="button" id="refresh" class="text-button" aria-label="刷新任务列表" disabled>
       <svg class="icon" aria-hidden="true"><use href="#icon-refresh"/></svg>刷新
     </button>
-    <button type="button" id="check-updates" class="text-button" hidden>检查更新</button>
+    <button type="button" id="check-updates" class="text-button" aria-controls="updates-view" hidden><svg class="icon" aria-hidden="true"><use href="#icon-version-check"/></svg><span>检查版本</span></button>
   </div>
 </header>
-<main>
-  <section id="updates-view" aria-label="更新检查结果" hidden>
-    <div class="update-controls">
-      <label id="update-auto-control"><input type="checkbox" id="update-auto" disabled><span>自动检查更新</span></label>
-      <button type="button" id="open-update-detail" class="text-button" hidden>打开更新详情</button>
-      <p id="update-feedback" class="meta" role="status" hidden></p>
+<section id="updates-view" aria-labelledby="update-heading" hidden>
+  <button type="button" id="return-from-updates" class="text-button"><svg class="icon" aria-hidden="true"><use href="#icon-back"/></svg><span>返回</span></button>
+  <h1 id="update-heading" tabindex="-1">workLog 更新</h1>
+  <div class="update-summary" id="update-summary">
+    <div role="status">
+      <p id="update-summary-label">尚未成功检查</p>
+      <p id="update-summary-time" class="meta" hidden></p>
+      <p id="update-feedback" class="meta" hidden></p>
     </div>
-    <p id="update-detail-feedback" class="meta" role="status" hidden></p>
+    <div class="update-actions">
+      <button type="button" id="run-update-check" class="action-button">检查版本</button>
+      <button type="button" id="open-update-detail" class="action-button" hidden>打开更新详情</button>
+    </div>
+  </div>
+  <p id="update-detail-feedback" class="meta" role="status" hidden></p>
+  <details class="update-disclosure">
+    <summary>已安装版本</summary>
     <p id="update-empty" class="meta" hidden>暂未识别到已安装的 workLog 组件。</p>
     <div id="update-results"></div>
-  </section>
+  </details>
+  <details class="update-disclosure" id="update-settings" hidden>
+    <summary>更新设置</summary>
+    <div class="update-controls">
+      <label id="update-auto-control"><input type="checkbox" id="update-auto" disabled><span>自动检查更新</span></label>
+    </div>
+  </details>
+</section>
+<main id="workspace">
   <p id="refresh-status" class="meta" role="status"></p>
   <p id="panel-status" role="status">正在读取 workLog 任务…</p>
   <section id="empty-worklog" class="guide-empty" hidden></section>
@@ -865,8 +898,19 @@
 
     "刷新任务列表": "Refresh task list",
     "刷新": "Refresh",
-    "检查更新": "Check for updates",
-    "更新检查结果": "Update check results",
+    "检查版本": "Check version",
+    "更新": "Update",
+    "返回": "Back",
+    "workLog 更新": "workLog updates",
+    "更新设置": "Update settings",
+    "已安装版本": "Installed versions",
+    "{count} 项可更新": "Updates available: {count}",
+    "暂无可更新项": "No updates available",
+    "部分安装需要核对": "Some installations need your review",
+    "未识别到安装": "No installations detected",
+    "检查失败": "Check failed",
+    "检查版本，上次检查失败": "Check version, last check failed",
+    "上次成功检查 {time}": "Last successful check: {time}",
     "自动检查更新": "Check for updates automatically",
     "打开更新详情": "Open update details",
     "本机的 workLog 更新详情不可用。": "workLog update details are unavailable on this device.",
@@ -1213,8 +1257,12 @@
   const tasksView = byId("tasks-view");
   const refresh = byId("refresh");
   const retryProject = byId("retry-project");
+  const workspace = byId("workspace");
+  const workspaceActions = byId("workspace-actions");
   const checkUpdates = byId("check-updates");
   const updatesView = byId("updates-view");
+  const backFromUpdates = byId("return-from-updates");
+  const runUpdateCheck = byId("run-update-check");
   const updateAuto = byId("update-auto");
   const updateAutoControl = byId("update-auto-control");
   const updateFeedback = byId("update-feedback");
@@ -1438,8 +1486,7 @@
       meta.title = description;
       const time = element("time", formatTime(task.updatedAt), "attention-time meta");
       if (task.updatedAt) time.dateTime = task.updatedAt;
-      const badge = priority ? priorityMark(priority) : element("span", t("未设置"), "attention-priority");
-      action.append(badge, name, meta, time);
+      action.append(priorityMark(priority), name, meta, time);
       action.addEventListener("click", () => {
         attentionReturn = {key, scroll: window.scrollY, scope: selectedProject, status: selectedStatus,
           priority: selectedPriority, archived: archivedDrilldown, page: currentPage, expanded: expandedTask};
@@ -3070,6 +3117,8 @@
   let pendingUpdateAuto = null;
   let updateRows = null;
   let updateMessage = "";
+  let updateLookupFailed = false;
+  let updateReturn = null;
   let updateDetailSupported = false;
   let updateDetailAvailable = null;
   let updateDetailOpenFailed = false;
@@ -3100,16 +3149,41 @@
     return row;
   }
 
+  function availableUpdates() {
+    return updateLookupFailed ? 0 : updateRows?.filter(row => row.status === "update_available").length ?? 0;
+  }
+
   function renderUpdateStatus() {
-    checkUpdates.disabled = updateBusy;
+    const rows = updateRows || [];
+    const ready = availableUpdates();
+    const failed = updateLookupFailed || rows.some(row => row.status === "failed");
+    const needsReview = rows.some(row => row.status === "manual" || row.status === "locked");
+    const pending = rows.some(row => row.status === "pending");
+    const latestSuccess = Math.max(0, ...rows.map(row => Date.parse(row.last_success_at) || 0));
+    const tone = ready ? "available" : failed ? "failed" : "quiet";
+    const label = ready ? "更新" : "检查版本";
+    checkUpdates.dataset.tone = tone;
+    checkUpdates.querySelector("span").textContent = t(label);
+    checkUpdates.querySelector("use").setAttribute("href", ready ? "#icon-version-update" : "#icon-version-check");
+    checkUpdates.setAttribute("aria-label", t(failed && !ready ? "检查版本，上次检查失败" : label));
+    runUpdateCheck.disabled = updateBusy;
+    byId("update-summary").dataset.tone = tone;
+    byId("update-summary-label").textContent = ready ? t("{count} 项可更新").replace("{count}", ready)
+      : t(failed ? "检查失败" : needsReview ? "部分安装需要核对" : pending ? "等待首次检查"
+        : rows.length ? "暂无可更新项" : updateRows ? "未识别到安装" : "尚未成功检查");
+    const time = byId("update-summary-time");
+    time.hidden = !latestSuccess;
+    time.textContent = latestSuccess ? t("上次成功检查 {time}").replace("{time}", formatTime(new Date(latestSuccess).toISOString())) : "";
     updateAuto.checked = (pendingUpdateAuto ?? updateAutoEnabled) === true;
     updateAuto.disabled = updateBusy || updateAutoEnabled === null;
-    updateFeedback.textContent = t(updateMessage);
-    updateFeedback.hidden = !updateMessage;
+    const feedback = updateMessage || (ready && failed ? "部分组件的最近一次检查失败。" : "");
+    updateFeedback.textContent = t(feedback);
+    updateFeedback.hidden = !feedback;
     updateEmpty.hidden = updateRows?.length !== 0;
-    updateResults.replaceChildren(...(updateRows || []).map(createUpdateRow));
+    updateResults.replaceChildren(...rows.map(createUpdateRow));
     openUpdateDetail.hidden = !updateDetailSupported;
-    openUpdateDetail.disabled = openingUpdateDetail;
+    openUpdateDetail.disabled = openingUpdateDetail || updateDetailAvailable === false;
+    openUpdateDetail.classList.toggle("primary-button", ready > 0);
     const unavailable = updateDetailSupported && (updateDetailOpenFailed || updateDetailAvailable === false);
     updateDetailFeedback.hidden = !unavailable;
     updateDetailFeedback.textContent = unavailable ? t(updateDetailUnavailable) : "";
@@ -3129,6 +3203,7 @@
       : await callTool(updateTools.check, { trigger }, 125_000);
     // Automatic results may arrive after a user has checked or changed the setting.
     if (revision !== updateRevision) return;
+    updateLookupFailed = result.state === "unavailable";
     if (legacy && result.state === "ready") {
       updateRows = [{
         component: "cli", installed_version: result.installed_version, target_version: result.latest_version,
@@ -3152,6 +3227,7 @@
     }
     const result = await callTool(updateTools.status, {}, 25000);
     if (revision !== updateRevision) return;
+    updateLookupFailed = result.state === "unavailable";
     acceptUpdateResult(result);
     updateBusy = false;
     updateMessage = result.state === "unavailable" ? result.message || "无法读取更新状态，请重试。" : "";
@@ -3162,14 +3238,38 @@
     }
   }
 
-  checkUpdates.addEventListener("click", () => {
+  function runManualUpdateCheck() {
     if (!updateMode || updateBusy) return;
     updateBusy = true;
     void checkForUpdates("manual", ++updateRevision);
+  }
+
+  function returnFromUpdates() {
+    if (!updateReturn) return;
+    const { windowY, workspaceY, taskListY } = updateReturn;
+    updateReturn = null;
+    updatesView.hidden = true;
+    workspace.hidden = workspaceActions.hidden = false;
+    workspace.scrollTop = workspaceY;
+    taskListViewport.scrollTop = taskListY;
+    window.scrollTo(0, windowY);
+    if (!checkUpdates.hidden) checkUpdates.focus({ preventScroll: true });
+  }
+
+  checkUpdates.addEventListener("click", () => {
+    if (!updateMode || updateReturn) return;
+    updateReturn = { windowY: window.scrollY, workspaceY: workspace.scrollTop, taskListY: taskListViewport.scrollTop };
+    workspace.hidden = workspaceActions.hidden = true;
+    updatesView.hidden = false;
+    updatesView.scrollTop = 0;
+    byId("update-heading").focus({ preventScroll: true });
+    if (!availableUpdates()) runManualUpdateCheck();
   });
+  backFromUpdates.addEventListener("click", returnFromUpdates);
+  runUpdateCheck.addEventListener("click", runManualUpdateCheck);
 
   openUpdateDetail.addEventListener("click", async () => {
-    if (!updateDetailSupported || openingUpdateDetail) return;
+    if (!updateDetailSupported || openingUpdateDetail || updateDetailAvailable === false) return;
     openingUpdateDetail = true;
     renderUpdateStatus();
     const result = await callTool(updateDetailTool, {}, 10000);
@@ -3211,8 +3311,10 @@
     const mode = sharedUpdates ? "shared" : tools.includes(legacyUpdateTool) ? "legacy" : "";
     updateDetailSupported = mode === "shared" && (document.documentElement.dataset.updateDetail === "true"
       || tools.includes(updateDetailTool));
-    checkUpdates.hidden = updatesView.hidden = !mode;
+    checkUpdates.hidden = !mode;
+    if (!mode) returnFromUpdates();
     updateAutoControl.hidden = mode !== "shared";
+    byId("update-settings").hidden = mode !== "shared";
     if (mode !== updateMode) {
       updateMode = mode;
       updateRevision += 1;
@@ -3220,6 +3322,7 @@
       pendingUpdateAuto = updateAutoEnabled = null;
       updateRows = null;
       updateMessage = "";
+      updateLookupFailed = false;
       updateDetailAvailable = null;
       updateDetailOpenFailed = false;
       if (mode === "shared") void readUpdateStatus(updateRevision, true);

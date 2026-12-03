@@ -351,6 +351,11 @@ try {
       )
     )`);
     assert.deepEqual(clipped, [], "attention card text fits vertically");
+    const offsets = await inside(`[...document.querySelectorAll('.attention-task')].map(card => {
+      const top = selector => card.querySelector(selector).getBoundingClientRect().top;
+      return top('.priority-mark') - top('.attention-title');
+    })`);
+    assert.ok(offsets.every(offset => Math.abs(offset) < 0.5), "attention priority marks align with title tops");
   };
   const verifyLayout = async (surface) => {
     const layout = () => inside("(() => { const list = document.querySelector('#task-list-viewport'); " +
@@ -590,6 +595,19 @@ try {
   assert.deepEqual(allAttention.slice(-4), ["A/A3", "B/B1", "B/B4", "B/B5"]);
   assert.equal(new Set(allAttention).size, allAttention.length);
   assert.equal((await attentionKeys()).length, allAttention.length % 8);
+  const unsetCard = attention("B/B5");
+  const unsetMark = (selector) => inside(`(() => {
+    const mark = document.querySelector(${JSON.stringify(selector)});
+    const { width, height } = mark.getBoundingClientRect();
+    const style = getComputedStyle(mark);
+    return [mark.dataset.priority, mark.querySelector("use").getAttribute("href"),
+      width, height, style.backgroundColor, style.borderColor];
+  })()`);
+  assert.match(await inside(query(unsetCard) + ".ariaLabel"), /未设置/);
+  const unsetCardMark = await unsetMark(unsetCard + " .priority-mark");
+  assert.deepEqual(unsetCardMark.slice(0, 2), ["unset", "#icon-unset-priority"]);
+  await click(unsetCard);
+  assert.deepEqual(await unsetMark('.task[data-key="B/B5"] .task-priority .priority-mark'), unsetCardMark);
 
   await load("dashboard", 420, 650, false);
   assert.equal(await inside("document.querySelectorAll('.attention-task').length"), 5);
@@ -958,8 +976,17 @@ try {
   const waitForAuto = () => wait(() => evaluate("Boolean(resumeUpdateAuto)"), "pending automatic update check");
   const waitForFeedback = (message) => wait(async () => (await text("#update-feedback")) === message, message);
   const checked = () => inside(query("#update-auto") + ".checked");
+  const updatePage = "#updates-view";
+  const updateEntry = "#check-updates";
+  const runUpdateCheck = "#run-update-check";
   await load("dashboard&updates=due", 1060, 650, false);
   await waitForAuto();
+  assert.equal(await inside(query(updatePage) + ".hidden"), true);
+  assert.equal(await text(updateEntry), "更新");
+  await click("#tab-board");
+  await click(updateEntry);
+  assert.equal(await inside(query("#workspace") + ".hidden"), true);
+  assert.equal(await inside("document.activeElement.id"), "update-heading");
   assert.equal(await text("#update-results .installed-version"), "gui-codex-v0.1.0");
   assert.equal(await text(targetVersion), "gui-codex-v0.2.0");
   assert.equal(await text(firstUpdateStatus), "有可用更新");
@@ -980,7 +1007,7 @@ try {
       return setTimer(callback, delay, ...args);
     };
   })()`);
-  await click("#check-updates");
+  await click(runUpdateCheck);
   await waitForFeedback("已检查更新。");
   assert.equal(await inside("window.updateDelay"), 125_000);
   const previousSuccess = await text(lastSuccess);
@@ -989,7 +1016,7 @@ try {
   await evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
   assert.equal(await text(targetVersion), "gui-codex-v0.3.0");
   await evaluate('updateCheckMode = "failed"');
-  await click("#check-updates");
+  await click(runUpdateCheck);
   await waitForFeedback("部分组件的最近一次检查失败。");
   assert.equal(await text(firstUpdateStatus), "上次检查失败");
   assert.equal(await text("#update-results .update-error"), "查询安装渠道失败（HTTP 503）。");
@@ -997,12 +1024,17 @@ try {
   assert.equal(await text(lastSuccess), previousSuccess);
   assert.equal(await text("#update-results .update-previous dd"), "有可用更新");
   await evaluate('updateCheckMode = "allFailed"');
-  await click("#check-updates");
+  await click(runUpdateCheck);
   await waitForFeedback("所有组件的最近一次检查失败。");
   await evaluate('updateCheckMode = "error"');
-  await click("#check-updates");
+  await click(runUpdateCheck);
   await waitForFeedback("检查更新失败，请重试。");
   assert.equal(await text(targetVersion), "gui-codex-v0.3.0");
+  await click("#return-from-updates");
+  assert.equal(await text(updateEntry), "检查版本");
+  assert.equal(await inside("document.activeElement.id"), "check-updates");
+  assert.equal(await inside(query("#workspace") + ".hidden"), false);
+  assert.equal(await inside(query("#tab-board") + '.getAttribute("aria-selected")'), "true");
 
   await load("project&updates=hold", 320, 650);
   assert.ok((await rowKeys()).length);
@@ -1011,6 +1043,17 @@ try {
   await waitForAuto();
   assert.equal(await text(targetVersion), "gui-codex-v0.2.0");
   assert.equal(await checked(), true);
+  const firstTaskToggle = "#tasks .task:first-child .task-toggle";
+  await click(firstTaskToggle);
+  assert.equal(await inside(query(firstTaskToggle) + '.getAttribute("aria-expanded")'), "true");
+  const viewport = query("#task-list-viewport");
+  const scrollBeforeUpdates = await inside(`(${viewport}.scrollTop = 65, ${viewport}.scrollTop)`);
+  assert.ok(scrollBeforeUpdates > 0);
+  await click(updateEntry);
+  await click("#updates-view .update-disclosure:first-of-type summary");
+  assert.equal(await inside(query("#updates-view .update-disclosure:first-of-type") + ".open"), true);
+  assert.equal(await inside("document.documentElement.scrollWidth"), 320);
+  await click("#update-settings summary");
   await evaluate("updateSettingHold = true");
   await click("#update-auto");
   await waitForFeedback("正在保存自动检查设置…");
@@ -1027,11 +1070,15 @@ try {
   await evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
   assert.equal(await checked(), false);
   assert.equal(await text(targetVersion), "gui-codex-v0.2.0");
+  await click("#return-from-updates");
+  assert.equal(await inside(query(firstTaskToggle) + '.getAttribute("aria-expanded")'), "true");
+  assert.equal(await inside(viewport + ".scrollTop"), scrollBeforeUpdates);
   await evaluate("updateStatusHold = true");
   await click("#refresh");
   await wait(() => evaluate("updateCalls.length === 5"), "refresh read status");
   await wait(() => inside("!" + query("#refresh") + ".disabled"), "tasks refresh while status is suspended");
-  await click("#check-updates");
+  await click(updateEntry);
+  await click(runUpdateCheck);
   await waitForFeedback("已检查更新。");
   assert.equal(await checked(), false);
   assert.equal(await text(targetVersion), "gui-codex-v0.3.0");
@@ -1047,17 +1094,21 @@ try {
     await load("dashboard&updates=" + scenario, 1060, 650, false);
     await wait(() => inside("!" + query("#update-auto") + ".disabled"), "loaded update setting");
     assert.equal(await inside(query("#update-empty") + ".hidden"), scenario !== "empty");
+    if (scenario === "empty") assert.equal(await text("#update-summary-label"), "未识别到安装");
     assert.deepEqual(await evaluate("updateCalls"), [["read_worklog_update_status", {}]]);
   }
   await load("project&updates=first", 320, 650);
   await waitForAuto();
   assert.equal(await text(firstUpdateStatus), "等待首次检查");
+  assert.equal(await text("#update-summary-label"), "等待首次检查");
   await evaluate(`resumeUpdateAuto({state: "checked", auto_enabled: true, installations: [{
     component: "cli", installed_version: "v0.6.0", target_version: "v0.7.0",
     status: "update_available", last_success_at: "2026-12-02T12:00:00Z"
-  }]})`);
+  }, {component: "dsh", installed_version: "0.2.1", status: "failed"}]})`);
   await wait(async () => (await text(firstUpdateStatus)) === "有可用更新", "automatic first result displayed");
   assert.equal(await text(targetVersion), "v0.7.0");
+  assert.equal(await text("#update-summary-label"), "1 项可更新");
+  assert.equal(await text("#update-feedback"), "部分组件的最近一次检查失败。");
 
   await load("dashboard&updates=due&receipt=disabled", 1060, 650, false);
   await waitForAuto();
@@ -1086,6 +1137,7 @@ try {
     await wait(async () => (await shownVersions()).length > 0, "native component present and versions loaded");
     assert.equal(await inside(query(feedback) + ".hidden"), true);
     const expectedVersions = await shownVersions();
+    await click(updateEntry);
     await click(detail);
     const detailCalls = 'updateCalls.filter(([name]) => name === "open_worklog_update_detail")';
     await wait(() => inside("!" + query(feedback) + ".hidden"), "installed native component failed to open");
@@ -1106,13 +1158,15 @@ try {
     assert.deepEqual(await evaluate("updateCalls"), []);
     assert.equal(await inside(query("#update-auto-control") + ".hidden"), true);
     assert.equal(await inside(query("#open-update-detail") + ".hidden"), true);
-    await click("#check-updates");
+    assert.equal(await text(updateEntry), "检查版本");
+    await click(updateEntry);
     await waitForFeedback("已检查更新。");
     assert.deepEqual(await evaluate("updateCalls"), [["check_worklog_update", {component: "cli"}]]);
     assert.equal(await text("#update-results .installed-version"), "v0.6.0");
     assert.equal(await text(targetVersion), "v0.7.0");
     assert.equal(await text(firstUpdateStatus), "有可用更新");
     assert.equal(await inside("document.querySelectorAll('#updates-view a').length"), 0);
+    await click("#return-from-updates");
     await click("#refresh");
     await wait(() => inside("!" + query("#refresh") + ".disabled"), "legacy task refresh");
     assert.deepEqual(await evaluate("updateCalls"), [["check_worklog_update", {component: "cli"}]]);

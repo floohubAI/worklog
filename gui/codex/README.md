@@ -1,6 +1,6 @@
 # Codex 会话侧栏
 
-workLog 在 Codex 本地聊天右侧读取当前项目的未归档任务、当前进展、下一步、上次交接、待办和全部历史。从「检查更新」可查询 GUI 和当前聊天所用 CLI／Skill 的版本。
+workLog 在 Codex 本地聊天右侧读取当前项目的未归档任务、当前进展、下一步、上次交接、待办和全部历史。页头平时显示「检查版本」，有可用新版时显示「更新」。进入更新页可查看已安装版本和更新设置。 [检查更新与升级](../../docs/user-guide.md#6-检查更新与升级)
 
 ## 仓库 Marketplace
 
@@ -38,7 +38,7 @@ python3 -B gui/codex/marketplace.py install --migrate
 
 ## 构建完整包
 
-ZIP 安装方式继续提供。[下载 Codex ZIP 安装脚本](https://github.com/floohubAI/worklog/releases/download/gui-codex-v0.5.0/install-codex.sh) · [核对 SHA256SUMS](https://github.com/floohubAI/worklog/releases/download/gui-codex-v0.5.0/SHA256SUMS)
+ZIP 安装方式继续提供。[下载 Codex ZIP 安装脚本](https://github.com/floohubAI/worklog/releases/download/gui-codex-v0.5.1/install-codex.sh) · [核对 SHA256SUMS](https://github.com/floohubAI/worklog/releases/download/gui-codex-v0.5.1/SHA256SUMS)
 
 在 workLog 仓库根目录运行以下命令。
 
@@ -46,15 +46,15 @@ ZIP 安装方式继续提供。[下载 Codex ZIP 安装脚本](https://github.co
 python3 -B gui/codex/build_local.py
 ```
 
-脚本在 `dist/` 输出 `worklog-codex-gui-v0.5.0-full.zip`，也可用 `--output-dir` 选择目录。完整包包含独立安装器、侧栏、CLI、Skill 及使用说明。安装步骤见 [INSTALL.md](INSTALL.md)。
+脚本在 `dist/` 输出 `worklog-codex-gui-v0.5.1-full.zip`，也可用 `--output-dir` 选择目录。完整包包含独立安装器、侧栏、CLI、Skill 及使用说明。安装步骤见 [INSTALL.md](INSTALL.md)。
 
 准备 GitHub Release 附件时，运行以下命令。
 
 ```sh
-python3 -B gui/codex/build_local.py --release-assets --output-dir dist/gui-codex-v0.5.0
+python3 -B gui/codex/build_local.py --release-assets --output-dir dist/gui-codex-v0.5.1
 ```
 
-该目录包含 `worklog-codex-gui-v0.5.0-full.zip`、`install-codex.sh` 和 `SHA256SUMS`。发布时把三份文件附到同一个 `gui-codex-v0.5.0` Release。下载脚本固定使用该版本和本次生成的 ZIP 校验值。
+该目录包含 `worklog-codex-gui-v0.5.1-full.zip`、`install-codex.sh` 和 `SHA256SUMS`。发布时把三份文件附到同一个 `gui-codex-v0.5.1` Release。下载脚本固定使用该版本和本次生成的 ZIP 校验值。
 
 ## 验证
 

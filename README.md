@@ -40,10 +40,10 @@ workLog 把和 Agent 聊天时确认的工作整理成任务、待办和进展�
 
 | 组件 | 正式版 | 接下来怎么装 |
 | --- | --- | --- |
-| 通用 CLI／Skill | [v0.8.0](https://github.com/floohubAI/worklog/releases/tag/v0.8.0) | [运行通用安装脚本](#cli-版通用-skill)，适用于 macOS 和 Linux |
-| Codex GUI | [0.5.0](https://github.com/floohubAI/worklog/releases/tag/gui-codex-v0.5.0) | [从仓库 Marketplace 安装](#gui-版codex-桌面端)，也可使用完整包 |
-| DSH 插件 | [0.3.0](https://github.com/floohubAI/worklog/releases/tag/dsh-v0.3.0) | [从 npm 或 GitHub TGZ 安装](#deepseek-harness-桌面插件)，随包提供 CLI／Skill |
-| OpenCode GUI | [0.3.0](https://github.com/floohubAI/worklog/releases/tag/gui-opencode-v0.3.0) | 先安装通用 CLI／Skill，再[从 Git 子目录安装](#opencode-桌面插件) |
+| 通用 CLI／Skill | [v0.8.1](https://github.com/floohubAI/worklog/releases/tag/v0.8.1) | [运行通用安装脚本](#cli-版通用-skill)，适用于 macOS 和 Linux |
+| Codex GUI | [0.5.1](https://github.com/floohubAI/worklog/releases/tag/gui-codex-v0.5.1) | [从仓库 Marketplace 安装](#gui-版codex-桌面端)，也可使用完整包 |
+| DSH 插件 | [0.3.1](https://github.com/floohubAI/worklog/releases/tag/dsh-v0.3.1) | [从 npm 或 GitHub TGZ 安装](#deepseek-harness-桌面插件)，随包提供 CLI／Skill |
+| OpenCode GUI | [0.3.1](https://github.com/floohubAI/worklog/releases/tag/gui-opencode-v0.3.1) | 先安装通用 CLI／Skill，再[从 Git 子目录安装](#opencode-桌面插件) |
 
 ### CLI 版（通用 Skill）
 
@@ -65,14 +65,14 @@ codex plugin marketplace add https://github.com/floohubAI/worklog.git --ref code
 codex plugin add worklog-codex@worklog-codex --json
 ```
 
-安装后重启 Codex，从主侧栏应用列表打开 **workLog Dashboard**，或在项目的本地聊天右侧打开 workLog 项目侧栏。旧 ZIP 安装的迁移步骤和完整包安装入口见用户指南。 [安装与迁移](docs/user-guide.md#在-macos-上安装-codex-gui) · [Codex GUI 0.5.0 完整包](https://github.com/floohubAI/worklog/releases/tag/gui-codex-v0.5.0)
+安装后重启 Codex，从主侧栏应用列表打开 **workLog Dashboard**，或在项目的本地聊天右侧打开 workLog 项目侧栏。旧 ZIP 安装的迁移步骤和完整包安装入口见用户指南。 [安装与迁移](docs/user-guide.md#在-macos-上安装-codex-gui) · [Codex GUI 0.5.1 完整包](https://github.com/floohubAI/worklog/releases/tag/gui-codex-v0.5.1)
 
 ### DeepSeek Harness 桌面插件
 
 退出 DeepSeek Harness 后，可用桌面随附的 `dsh` 从公共 npm 安装。也可下载并校验 GitHub 发布的 TGZ。Discover 显示的版本取决于社区索引的同步情况，安装前请核对。 [安装步骤](docs/user-guide.md#在-deepseek-harness-桌面安装插件)
 
 ```sh
-dsh plugin --profile desktop add worklog-dsh@0.3.0 --registry https://registry.npmjs.org --ignore-scripts
+dsh plugin --profile desktop add worklog-dsh@0.3.1 --registry https://registry.npmjs.org --ignore-scripts
 dsh plugin --profile desktop list
 ```
 
@@ -80,10 +80,10 @@ dsh plugin --profile desktop list
 
 ### OpenCode 桌面插件
 
-先将 CLI／Skill v0.8.0 安装到 `~/.agents/skills/worklog/`，再用桌面随附的 `opencode` 从对应标签安装。 [安装步骤](docs/user-guide.md#在-opencode-桌面安装-gui)
+先将 CLI／Skill v0.8.1 安装到 `~/.agents/skills/worklog/`，再用桌面随附的 `opencode` 从对应标签安装。 [安装步骤](docs/user-guide.md#在-opencode-桌面安装-gui)
 
 ```sh
-opencode plugin add 'github:floohubAI/worklog#gui-opencode-v0.3.0::path:gui/opencode'
+opencode plugin add 'github:floohubAI/worklog#gui-opencode-v0.3.1::path:gui/opencode'
 opencode plugin list
 ```
 

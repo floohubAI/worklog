@@ -1,6 +1,6 @@
 {
   "name": "worklog-opencode-gui",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "workLog Dashboard and project tasks for OpenCode Desktop",
   "repository": {
     "type": "git",

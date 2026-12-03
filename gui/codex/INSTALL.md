@@ -1,10 +1,10 @@
 # 安装 workLog Codex GUI
 
-`gui-codex-v0.5.0` 完整包随附 workLog CLI／Skill `v0.8.0`。在 macOS 上需要 Python 3.9 或以上以及支持插件安装的 Codex 桌面端。 [仓库 Marketplace 安装及迁移](https://github.com/floohubAI/worklog/blob/gui-codex-v0.5.0/gui/codex/README.md#仓库-marketplace)
+`gui-codex-v0.5.1` 完整包随附 workLog CLI／Skill `v0.8.1`。在 macOS 上需要 Python 3.9 或以上以及支持插件安装的 Codex 桌面端。 [仓库 Marketplace 安装及迁移](https://github.com/floohubAI/worklog/blob/gui-codex-v0.5.1/gui/codex/README.md#仓库-marketplace)
 
 ## 本地安装
 
-解压完整包后，在终端进入 `worklog-codex-gui-v0.5.0` 目录运行以下命令。
+解压完整包后，在终端进入 `worklog-codex-gui-v0.5.1` 目录运行以下命令。
 
 ```sh
 python3 -B install.py
@@ -29,4 +29,4 @@ GUI 的本地插件文件保存在 Codex 配置目录的 `worklog/codex/`，默�
 3. 在右侧显示标签页，从「更多工具和快捷方式」打开 **workLog Project Sidebar**。部分宿主版本在「＋ → 更多工具 → 插件和 MCP」下显示 **workLog 项目侧栏**。
 4. 展开任务查看上次交接、待办和全部历史。点击「刷新」读取聊天所对应项目的最新记录。侧栏支持 schema 4。
 
-侧栏可手动检查两个组件的更新。点击「检查更新」，分别查看 Codex GUI 和当前聊天所用 CLI／Skill 的状态。如果当前聊天没有可确认的已加载版本，侧栏会显示「当前使用版本无法确认」。可以在聊天中先请求「查看当前使用的 workLog 版本」，然后在侧栏重新检查。要安装新版本，请打开对应 GitHub Release，手动下载并运行安装包。
+在侧栏点「检查版本」开始检查。有可用新版时，页头显示「更新」，点击查看检查结果。在更新页展开「已安装版本」可查看各安装项，选择「打开更新详情」可以在本机预览和确认安装。 [检查更新与升级](../../docs/user-guide.md#6-检查更新与升级)

@@ -1,6 +1,6 @@
 {
   "name": "worklog-dsh",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "workLog Dashboard, project sidebar and Skill for DeepSeek Harness.",
   "repository": {
     "type": "git",
