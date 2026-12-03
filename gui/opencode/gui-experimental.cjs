@@ -7,10 +7,12 @@ const { homedir } = require("node:os");
 const { isAbsolute, join } = require("node:path");
 
 const guiResourceVersion = 2;
+const updateCheckTool = "run_worklog_update_check";
 const tools = new Set([
-  "read_worklog_codex_handoff", "read_worklog_task_sections", "read_worklog_history",
+  "read_worklog_codex_handoff", "read_worklog_task_sections", "read_worklog_history", "access_worklog_material",
   "read_worklog_completion_options", "read_worklog_blocker_options", "mutate_worklog_task",
   "check_worklog_update",
+  "read_worklog_update_status", updateCheckTool, "set_worklog_update_auto", "open_worklog_update_detail",
 ]);
 const entryTool = { dashboard: "open_worklog_dashboard", project: "open_worklog_codex_panel" };
 const copy = {
@@ -40,10 +42,10 @@ function contract(ctx) {
   });
 }
 
-function python(script, args, request) {
+function python(script, args, request, timeout = 30_000) {
   return new Promise((resolve, reject) => {
     const child = execFile("python3", ["-B", script, ...args], {
-      timeout: 30000,
+      timeout,
       maxBuffer: 16 * 1024 * 1024,
     }, (error, stdout) => {
       try {
@@ -101,7 +103,8 @@ function main(ctx) {
           return JSON.stringify(resultError("invalid_project_path", "Current project directory is unavailable."));
         }
       }
-      return JSON.stringify(await python(script("panel_bridge"), [], request));
+      return JSON.stringify(await python(script("panel_bridge"), [], request,
+        name === updateCheckTool ? 120_000 : undefined));
     },
   });
 }
@@ -117,6 +120,7 @@ function panelView(ctx, bridge, surface, currentSession) {
     client: "opencode", theme: ctx.appearance.mode(), locale: ctx.locale.locale(),
     systemLocale: navigator.languages[0] || navigator.language,
     config, supportsContinue: false, updateComponents: ["cli"],
+    worklogTools: [...tools],
   });
   createEffect(() => {
     const session = currentSession?.();
@@ -166,8 +170,8 @@ function panelView(ctx, bridge, surface, currentSession) {
         return;
       }
       const name = params?.name;
-      const args = params?.arguments ?? {};
-      if (method !== "tools/call" || typeof args !== "object" || Array.isArray(args) || !allowedTool(surface, name, args)) {
+      const args = params?.arguments === undefined ? {} : params.arguments;
+      if (method !== "tools/call" || !args || typeof args !== "object" || Array.isArray(args) || !allowedTool(surface, name, args)) {
         toFrame({ id, error: { code: -32602, message: ctx.t("failure") } });
         return;
       }

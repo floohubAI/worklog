@@ -8,6 +8,7 @@ from pathlib import Path
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
@@ -16,7 +17,7 @@ from uuid import uuid4
 GUI = Path(__file__).resolve().parent
 sys.path[:0] = [str(GUI.parent.parent), str(GUI / "worklog-panel"), str(GUI.parent / "shared")]
 
-from panel_tools import BLOCKERS, HISTORY, MUTATE, SECTIONS
+from panel_tools import BLOCKERS, HANDOFF, HISTORY, MATERIAL, MUTATE, SECTIONS
 from server import CONTINUE, DASHBOARD, TOOL, respond
 from worklog_context import record, record_get
 from worklog_store import connect, initialize, metadata, open_run, project_db, snapshot, task_position, task_row, write_request
@@ -65,13 +66,13 @@ class DashboardTests(unittest.TestCase):
                 })
             return write_request(db, project, command, request)
 
-    def handoff(self, root, source, summary, step):
+    def handoff(self, root, source, summary, step, *, body=None):
         run = self.write(root, "claim", client="codex", session_id=source)["task"]["active_run"]
-        self.write(root, "handoff", run_id=run["run_id"], summary=summary, body_md=summary, next_step=step)
+        self.write(root, "handoff", run_id=run["run_id"], summary=summary, body_md=body or summary, next_step=step)
 
-    def progress(self, root, source, summary, step):
+    def progress(self, root, source, summary, step, *, body=None):
         self.write(root, "record", client="codex", session_id=source, records=[{
-            "kind": "PROGRESS", "summary": summary, "body_md": summary,
+            "kind": "PROGRESS", "summary": summary, "body_md": body or summary,
             "details": {"processed_scope": ["样本"], "impacts": [], "suggested_next_step": step},
         }])
 
@@ -111,6 +112,220 @@ class DashboardTests(unittest.TestCase):
         for folder in (self.root, self.alpha, self.beta, self.alpha):
             self.assertEqual(self.call(DASHBOARD, folder=folder)["projects"], list(views.values()))
         self.assertEqual(self.call(TOOL, folder=self.alpha)["tasks"][0], alpha)
+        self.assertEqual(self.fingerprints(), before)
+
+    def test_history_materials_use_original_text_and_same_number_tasks_stay_isolated(self):
+        address = "https://example.test/依据?lang=zh&mode=1&name=O'Brien#结论"
+        different_query = address.replace("mode=1", "mode=2")
+        different_fragment = address.replace("#结论", "#另一个片段")
+        path = "/合成 资料/报告 第一期.pdf"
+        file_url = "file://localhost/合成%20资料/报告%20第一期.pdf"
+        relative = "../产出/接力 说明.md"
+        progress = "\r\n".join([
+            "🧪 依据" + address + "。",
+            "参阅 `" + path + "`。",
+            "基准目录：`/第一个 目录`",
+            "```markdown",
+            "基准目录：/仅作示例",
+            "```",
+            "[`相对说明`](<" + relative + ">)",
+            "未采用网页：https://excluded.test/unused",
+            "临时草稿：`/合成 资料/临时版.pdf`",
+            different_query,
+            different_fragment,
+            "/别处/报告 第一期.pdf",
+            file_url,
+        ])
+        handoff = "\n".join([f'[原有依据]({address} "网页标题")', path, "基准目录：/第一个 目录", f"`{relative}`"])
+        next_step = "请复查 `/合成 资料/下一步.txt`。"
+        self.progress(self.alpha, "a-progress", "甲进展", "核对", body=progress)
+        self.handoff(self.alpha, "a-handoff", "甲交接", next_step, body=handoff)
+        run = self.write(self.alpha, "claim", client="codex", session_id="a-legacy")["task"]["active_run"]
+        self.write(self.alpha, "checkpoint", run_id=run["run_id"], summary="旧进展",
+                   body_md=f"`{relative}`\n/老项目/材料.docx", next_step="旧条目预留字段")
+        for summary, declarations in (
+            ("第二个基准", "基准目录：/第二个目录"),
+            ("冲突基准", "基准目录：/第一个 目录\n基准目录：/第二个目录"),
+            ("无效基准", "基准目录：相对目录"),
+        ):
+            self.progress(self.alpha, "a-legacy", summary, "核对", body=f"{declarations}\n`{relative}`")
+        self.progress(self.beta, "b-progress", "乙进展", "核对", body="`/另一个项目/乙交付.md`")
+        before = self.fingerprints()
+        self.by_project()
+        for root, own_address in ((self.alpha, address), (self.beta, "/另一个项目/乙交付.md")):
+            with self.subTest(project=root.name):
+                self.call(TOOL, folder=root)
+                task = {"taskId": self.tasks[root]}
+                target = dict(task, projectId=self.keys[root]["project_id"])
+                detail = self.call(SECTIONS, target)
+                self.assertEqual(detail, self.call(SECTIONS, task, folder=root))
+                self.assertIn(own_address, [item["address"] for item in detail["materials"]])
+                if root == self.beta:
+                    self.assertEqual(len(detail["materials"]), 1)
+                    continue
+
+                history = {(item["source"], item["id"]): item for item in detail["history"]}
+                materials = {item["address"]: item for item in detail["materials"] if item["address"] != relative}
+                self.assertEqual(set(materials), {
+                    address, path, file_url, "/别处/报告 第一期.pdf", "/合成 资料/下一步.txt", "/老项目/材料.docx",
+                    different_query, different_fragment,
+                })
+                for key in (address, path):
+                    origins = materials[key]["sources"]
+                    self.assertEqual({(origin["source"], history[origin["source"], origin["recordId"]]["kind"])
+                                      for origin in origins}, {("entry", "HANDOFF"), ("record", "PROGRESS")})
+                    for origin in origins:
+                        args = {key: origin[key] for key in ("source", "recordId")}
+                        original = self.call(HISTORY, target | args)
+                        self.assertEqual(original, self.call(HISTORY, task | args, folder=root))
+                        self.assertEqual(original["body"], handoff if origin["source"] == "entry" else progress)
+                        self.assertEqual(original.get("nextStep"), next_step if origin["source"] == "entry" else None)
+                        self.assertIn(key, original[origin["field"]][origin["start"]:origin["end"]])
+                        if origin["source"] == "record":
+                            self.assertEqual({ref["address"] for ref in original["materials"] if ref["excluded"]},
+                                             {"https://excluded.test/unused", "/合成 资料/临时版.pdf"})
+                        else:
+                            self.assertEqual(original["materials"][-1]["field"], "nextStep")
+                for key in (path, file_url, "/别处/报告 第一期.pdf"):
+                    self.assertEqual(materials[key]["label"], "报告 第一期.pdf")
+                relatives = [item for item in detail["materials"] if item["address"] == relative]
+                self.assertEqual({item["label"] for item in relatives}, {"接力 说明.md"})
+                self.assertCountEqual([(item["baseDirectory"], len(item["sources"])) for item in relatives], [
+                    ("/第一个 目录", 2), ("/第二个目录", 1), (None, 1), (None, 1), (None, 1),
+                ])
+                self.assertTrue(all("body" not in item for item in history.values()))
+                origin = materials[path]["sources"][0]
+                args = {key: origin[key] for key in ("source", "recordId")}
+                self.assertEqual(self.call(HISTORY, {"taskId": self.tasks[self.beta],
+                                                     "projectId": self.keys[self.beta]["project_id"], **args})["state"], "unavailable")
+                self.assertEqual(self.call(SECTIONS, {"taskId": self.tasks[self.alpha],
+                                                       "projectId": self.keys[self.beta]["project_id"]})["state"], "unavailable")
+        self.assertEqual(self.fingerprints(), before)
+
+    def test_history_materials_preserve_wrappers_addresses_and_standalone_evidence(self):
+        cases = [
+            ("docs/report.md", "docs/report.md", "report.md"),
+            ("docs/中文 报告.md", "docs/中文 报告.md", "中文 报告.md"),
+            ("./中文 目录/报告.md", "./中文 目录/报告.md", "报告.md"),
+            ("独立交付.md", "独立交付.md", "独立交付.md"),
+            ("[报告 [最终]](</合成 资料/成品.md>)", "/合成 资料/成品.md", "成品.md"),
+            ("[报告](/tmp/a(b(c)d).pdf)", "/tmp/a(b(c)d).pdf", "a(b(c)d).pdf"),
+            ("[许可证](LICENSE)", "LICENSE", "LICENSE"),
+            ("`LICENSE`", "LICENSE", "LICENSE"),
+            ("https://example.test", "https://example.test", "https://example.test"),
+            ("https://example.test/file!", "https://example.test/file!", "https://example.test/file!"),
+            ("[感叹号](https://example.test/file!)", "https://example.test/file!", "感叹号"),
+            ("https://example.test/资料", "https://example.test/资料", "https://example.test/资料"),
+            ("`/tmp/f.pdf`", "/tmp/f.pdf", "f.pdf"),
+            ("`/tmp/f.pdf `", "/tmp/f.pdf ", "f.pdf "),
+            ("[文件](</tmp/f.pdf >)", "/tmp/f.pdf ", "f.pdf "),
+        ]
+        body = "\n".join([
+            "交付物见 docs/报告.md", "说明：/tmp/report.md", "2026/12/02", "v0.7.1", "代码 `return` 和 `status`",
+            "~~~markdown", "基准目录：`/示例目录`", "~~~",
+            "- " + cases[0][0], "2. " + cases[1][0], *(item[0] for item in cases[2:8]),
+            "/tmp/a.txt " + cases[8][0], cases[9][0], cases[10][0], "「" + cases[11][0] + "」",
+            *(item[0] for item in cases[12:]),
+        ])
+        self.progress(self.alpha, "a-progress", "资料识别边界", "核对", body=body)
+        self.by_project()
+        self.call(TOOL, folder=self.alpha)
+        for folder in (None, self.alpha):
+            with self.subTest(folder=folder):
+                target = {"taskId": self.tasks[self.alpha]}
+                if folder is None:
+                    target["projectId"] = self.keys[self.alpha]["project_id"]
+                detail = self.call(SECTIONS, target, folder=folder)
+                materials = {item["address"]: item for item in detail["materials"]}
+                self.assertEqual(set(materials), {item[1] for item in cases})
+                self.assertEqual(len(materials["https://example.test/file!"]["sources"]), 2)
+                self.assertEqual(len(materials["/tmp/f.pdf "]["sources"]), 2)
+                self.assertIsNone(materials["docs/report.md"]["baseDirectory"])
+                self.assertEqual(materials["docs/中文 报告.md"]["label"], "中文 报告.md")
+                history = next(item for item in detail["history"] if item["summary"] == "资料识别边界")
+                original = self.call(HISTORY, {**target, "source": history["source"], "recordId": history["id"]}, folder=folder)
+                self.assertEqual(original["body"], body)
+                self.assertEqual([
+                    (body[ref["start"]:ref["end"]], ref["address"], ref["label"]) for ref in original["materials"]
+                ], cases)
+
+    def test_material_actions_open_and_copy_from_the_bound_history_span(self):
+        url = "https://example.test/报告?a=1&encoded=%2B#片段"
+        system_url = "https://example.test/%E6%8A%A5%E5%91%8A?a=1&encoded=%2B#%E7%89%87%E6%AE%B5"
+        unbound = "./缺基准 说明.md "
+        missing = self.root / "移动后 缺失.txt "
+        material = self.alpha / "资料 原值.txt"
+        material.write_text("合成内容", encoding="utf-8")
+        file_url = material.as_uri().replace("file:///", "file://localhost/")
+        invalid_paths = (f"{material}/", f"{material}/.", file_url + "/")
+        self.progress(self.alpha, "a-progress", "甲进展", "核对", body="\n".join([
+            f"🧪 {url}", f"`{material}`", file_url, f"`{missing}`", *(f"`{path}`" for path in invalid_paths),
+        ]))
+        self.progress(self.alpha, "a-other", "无基准", "核对", body=f"`{unbound}`")
+        relative = f"./{material.name}"
+        relative_invalid = relative + "/."
+        self.handoff(self.alpha, "a-handoff", "甲交接", f"基准目录：`{self.alpha}`\n`{relative}`\n`{relative_invalid}`",
+                     body=f"交接资料 `{material}`")
+        self.progress(self.beta, "b-progress", "乙进展", "核对", body="https://example.test/b?q=2#end")
+        dashboard_project = self.by_project()[str(self.alpha)]
+        sidebar_project = self.call(TOOL, folder=self.alpha)
+        self.assertTrue(dashboard_project["materialActions"])
+        self.assertTrue(sidebar_project["materialActions"])
+        before = self.fingerprints()
+        with patch("material_actions.sys", SimpleNamespace(platform="darwin")), patch("material_actions.subprocess.run") as run:
+            for folder in (None, self.alpha):
+                with self.subTest(surface="dashboard" if folder is None else "project"):
+                    task = {"taskId": self.tasks[self.alpha]}
+                    if folder is None:
+                        task["projectId"] = self.keys[self.alpha]["project_id"]
+                    materials = {ref["address"]: ref for ref in self.call(SECTIONS, task, folder=folder)["materials"]}
+                    target = {**task, "dataGeneration": self.keys[self.alpha]["data_generation"]}
+                    for address, expected in ((url, system_url), (str(material), str(material)),
+                                              (file_url, str(material)), (relative, os.path.join(self.alpha, relative))):
+                        for origin in materials[address]["sources"]:
+                            args = {**target, **origin, "action": "open"}
+                            self.assertEqual(self.call(MATERIAL, args, folder=folder), {"state": "opened"})
+                            self.assertEqual(run.call_args.args, (["/usr/bin/open", "--", expected],))
+                            self.assertNotIn("shell", run.call_args.kwargs)
+                    entry = sidebar_project["tasks"][0]["handoff"]["id"]
+                    original = self.call(HANDOFF, {**task, "entryId": entry}, folder=folder)
+                    for field, address, expected in (("body", str(material), str(material)),
+                                                     ("nextStep", relative, os.path.join(self.alpha, relative))):
+                        ref = next(ref for ref in original["materials"] if ref["address"] == address)
+                        self.assertEqual(ref["field"], field)
+                        position = {key: ref[key] for key in ("field", "start", "end")}
+                        self.assertEqual(self.call(MATERIAL, {**target, **position, "source": "entry",
+                                                              "recordId": entry, "action": "open"}, folder=folder),
+                                         {"state": "opened"})
+                        self.assertEqual(run.call_args.args, (["/usr/bin/open", "--", expected],))
+                    args = {**target, **materials[str(missing)]["sources"][0], "action": "open"}
+                    valid_calls = run.call_count
+                    self.assertEqual(self.call(MATERIAL, args, folder=folder)["code"], "material_file_unavailable")
+                    for invalid in (*invalid_paths, relative_invalid):
+                        failure = self.call(MATERIAL, {**target, **materials[invalid]["sources"][0], "action": "open"}, folder=folder)
+                        self.assertEqual(failure["code"], "material_file_unavailable", invalid)
+                    self.assertEqual(self.call(MATERIAL, {**target, **materials[unbound]["sources"][0], "action": "open"},
+                                               folder=folder)["code"], "material_base_missing")
+                    for mismatch in ({"field": "nextStep"}, {"start": args["start"] + 1}, {"end": args["end"] + 1},
+                                     {"source": "entry"}, {"recordId": "wrong"}, {"action": "launch"},
+                                     {"taskId": self.tasks[self.beta]}, {"dataGeneration": "stale"},
+                                     {"projectId": self.keys[self.beta]["project_id"]}, {"address": url}):
+                        self.assertEqual(self.call(MATERIAL, {**args, **mismatch}, folder=folder)["state"], "unavailable")
+                    self.assertEqual(run.call_count, valid_calls)
+                    for address in (str(missing), unbound, file_url, *invalid_paths, relative_invalid):
+                        copy = {**target, **materials[address]["sources"][0], "action": "copy-path"}
+                        run.side_effect = subprocess.CalledProcessError(1, "/usr/bin/pbcopy")
+                        self.assertEqual(self.call(MATERIAL, copy, folder=folder)["code"], "material_copy_failed")
+                        run.side_effect = None
+                        self.assertEqual(self.call(MATERIAL, copy, folder=folder), {"state": "copied"})
+                        self.assertEqual(run.call_args.args, (["/usr/bin/pbcopy"],))
+                        self.assertEqual(run.call_args.kwargs["input"], address.encode("utf-8"))
+                        self.assertEqual(run.call_args.kwargs["env"]["LC_ALL"], "en_US.UTF-8")
+                    run.side_effect = subprocess.TimeoutExpired("/usr/bin/open", 5)
+                    website = {**target, **materials[url]["sources"][0], "action": "open"}
+                    self.assertEqual(self.call(MATERIAL, website, folder=folder)["code"], "material_open_failed")
+                    run.side_effect = None
+                    self.assertEqual(self.call(MATERIAL, website, folder=folder), {"state": "opened"})
         self.assertEqual(self.fingerprints(), before)
 
     def test_progress_precedence_handoff_fallback_and_terminal_next_step(self):
@@ -465,8 +680,10 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(self.call(TOOL, folder=self.root)["code"], "not_initialized")
 
     def test_workbench_groups_paused_blockers_and_exposes_archived_details_read_only(self):
+        url = "https://example.test/archived?proof=1#record"
+        body = f"归档历史原文\n{url}"
         proof = self.write(self.alpha, "record", records=[{
-            "kind": "PROGRESS", "summary": "完成依据", "body_md": "归档历史原文",
+            "kind": "PROGRESS", "summary": "完成依据", "body_md": body,
             "details": {"processed_scope": ["样本"], "impacts": []},
         }])["records"][0]["record_id"]
         self.write(self.alpha, "task-complete", completed_scope="已完成",
@@ -508,9 +725,19 @@ class DashboardTests(unittest.TestCase):
         archived = alpha["archivedCompleted"][0]
         self.assertEqual((archived["id"], archived["archived"]), (self.tasks[self.alpha], True))
         args = {"taskId": archived["id"], "projectId": alpha_id}
-        self.assertEqual(self.call(SECTIONS, args)["state"], "ready")
-        self.assertEqual(self.call(HISTORY, {**args, "source": "record", "recordId": proof})["body"], "归档历史原文")
+        sections = self.call(SECTIONS, args)
+        self.assertEqual(sections["state"], "ready")
+        self.assertEqual(self.call(HISTORY, {**args, "source": "record", "recordId": proof})["body"], body)
         self.assertEqual(self.call(TOOL, folder=self.alpha)["tasks"], [])
+        material, = sections["materials"]
+        origin, = material["sources"]
+        action = {**args, **origin, "dataGeneration": alpha["generation"], "action": "open"}
+        with patch("material_actions.sys", SimpleNamespace(platform="darwin")), patch("material_actions.subprocess.run") as run:
+            self.assertEqual(self.call(MATERIAL, action), {"state": "opened"})
+            self.assertEqual(run.call_args.args, (["/usr/bin/open", "--", url],))
+            del action["projectId"]
+            self.assertEqual(self.call(MATERIAL, action, folder=self.alpha)["state"], "unavailable")
+            run.assert_called_once()
         self.assertEqual(self.call(SECTIONS, {"taskId": archived["id"]}, folder=self.alpha)["state"], "unavailable")
         self.assertEqual(self.call(SECTIONS, {**args, "projectId": beta_id})["state"], "unavailable")
         blocked = self.call(SECTIONS, {"taskId": self.tasks[self.beta], "projectId": beta_id})["blockers"]

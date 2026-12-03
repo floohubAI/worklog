@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { copyFile, mkdir, mkdtemp, readFile, realpath, rm, unlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -43,7 +43,17 @@ async function hostWithSkill(t, publicContract, publicMissingAssetReader = false
   await writeSkill(bundled, "v0.7.0", 2);
   if (publicContract !== null) await writeSkill(shared, "v0.7.1", publicContract);
   if (publicMissingAssetReader) await unlink(join(shared, "scripts", "panel_assets.py"));
-  await copyFile(new URL("./host.mjs", import.meta.url), join(temporary, "host.mjs"));
+  const host = await readFile(new URL("./host.mjs", import.meta.url), "utf8");
+  await writeFile(join(temporary, "host.mjs"), host.replace('"node:child_process"', '"./observed-spawn.mjs"'));
+  await writeFile(join(temporary, "observed-spawn.mjs"), `
+import { spawn as childSpawn } from "node:child_process";
+export const processes = [];
+export function spawn(command, args, options) {
+  processes.push({ args, timeout: options.timeout });
+  return childSpawn(command, args, options);
+}
+`);
+  const { processes } = await import(pathToFileURL(join(temporary, "observed-spawn.mjs")));
   await mkdir(join(temporary, "A"));
   await mkdir(join(temporary, "B"));
   const routes = new Map();
@@ -71,13 +81,13 @@ async function hostWithSkill(t, publicContract, publicMissingAssetReader = false
     }));
     return response.json();
   }
-  return { bundled, shared, sessions, call, registeredSkill, events, cleanup,
+  return { bundled, shared, sessions, call, registeredSkill, events, cleanup, processes,
     setWinningSkill(skill) { winningSkill = skill; },
   };
 }
 
 test("DSH 宿主注册包内 Skill，并冻结会话的项目目录", async t => {
-  const { bundled, sessions, call, registeredSkill } = await hostWithSkill(t, null);
+  const { bundled, sessions, call, registeredSkill, processes } = await hostWithSkill(t, null);
   assert.equal(registeredSkill.name, "worklog");
   assert.deepEqual(registeredSkill.resourceBase, { kind: "directory", path: await realpath(bundled) });
 
@@ -88,6 +98,7 @@ test("DSH 宿主注册包内 Skill，并冻结会话的项目目录", async t =>
   assert.equal(dashboard.html, "dashboard");
   assert.equal(dashboard.runtime.reason, "public_missing");
   assert.equal(dashboard.binding.directory, null);
+  for (const assets of [a, dashboard]) assert.ok(assets.worklogTools.includes("access_worklog_material"));
   assert.match(a.binding.directory, /\/A$/);
   assert.match(b.binding.directory, /\/B$/);
   assert.equal((await call("assets", { surface: "project", sessionId: "unknown" })).code, "stale_view");
@@ -99,9 +110,39 @@ test("DSH 宿主注册包内 Skill，并冻结会话的项目目录", async t =>
   const unsafeTool = await call("tool", { ...request, binding: a.binding, name: "shell" });
   assert.equal(unsafeTool.structuredContent.code, "invalid_input");
 
+  const material = { name: "access_worklog_material", arguments: {
+    action: "open", dataGeneration: "generation-A", taskId: "uuid-A",
+    source: "record", recordId: "record-A", field: "body", start: 2, end: 22,
+  } };
+  for (const binding of [a.binding, dashboard.binding]) {
+    const args = binding.surface === "dashboard" ? { ...material.arguments, projectId: "project-A" } : material.arguments;
+    const received = await call("tool", { ...material, arguments: args, binding });
+    assert.deepEqual(received.structuredContent.payload, { client: "dsh", ...binding, name: material.name, arguments: args });
+  }
+  const updateTools = [
+    ["read_worklog_update_status", {}], ["run_worklog_update_check", { trigger: "auto" }],
+    ["run_worklog_update_check", { trigger: "manual" }], ["set_worklog_update_auto", { enabled: false }],
+    ["open_worklog_update_detail", {}],
+  ];
+  for (const { binding, worklogTools } of [a, dashboard]) {
+    for (const [name, args] of updateTools) {
+      assert.ok(worklogTools.includes(name));
+      const received = await call("tool", { name, arguments: args, binding });
+      assert.deepEqual(received.structuredContent.payload, { client: "dsh", ...binding, name, arguments: args });
+      assert.equal(processes.at(-1).timeout, name === "run_worklog_update_check" ? 120_000 : 30_000);
+    }
+    await call("tool", { name: "check_worklog_update", arguments: { component: "cli" }, binding });
+    assert.equal(processes.at(-1).timeout, 30_000);
+  }
   sessions.set("a", sessions.get("b"));
   const moved = await call("tool", { ...request, binding: a.binding });
   assert.equal(moved.structuredContent.code, "stale_view");
+  const movedMaterial = await call("tool", { ...material, binding: a.binding });
+  assert.equal(movedMaterial.structuredContent.code, "stale_view");
+  for (const [name, args] of updateTools) {
+    const movedUpdate = await call("tool", { name, arguments: args, binding: a.binding });
+    assert.equal(movedUpdate.structuredContent.code, "stale_view");
+  }
   const readB = await call("tool", { name: "open_worklog_codex_panel", arguments: {}, binding: b.binding });
   assert.equal(readB.structuredContent.payload.directory, b.binding.directory);
 });
@@ -188,7 +229,8 @@ test("DSH 会话切换不会转移已提交的请求或回执", async () => {
       addEventListener(_, handler) { listeners.add(handler); },
       removeEventListener(_, handler) { listeners.delete(handler); },
     },
-    document: { documentElement: {}, body: {} },
+    document: { documentElement: {}, body: { hasAttribute: () => false } },
+    navigator: { languages: ["zh-CN"] },
     MutationObserver: class { observe() {} disconnect() {} },
     AbortController,
     fetch(path, options) {
@@ -212,10 +254,10 @@ test("DSH 会话切换不会转移已提交的请求或回执", async () => {
   });
   assert.deepEqual([...registeredSlots.keys()].sort(), ["main", "sidebar.panellist", "sidebar.right.pane.tab"]);
 
-  function mount(sessionId) {
+  function mount(sessionId, worklogTools) {
     const replies = [];
     const frame = { postMessage: message => replies.push(message) };
-    const assets = { html: "test", config: { version: 1 },
+    const assets = { html: "test", config: { version: 2 }, worklogTools,
       binding: { surface: "project", sessionId, directory: "/synthetic/" + sessionId } };
     render = { effects: [], assets, frame };
     const { component, props } = registeredSlots.get("sidebar.right.pane.tab")({
@@ -226,14 +268,22 @@ test("DSH 会话切换不会转移已提交的请求或回执", async () => {
     return { frame, replies, cleanup: () => cleanup.forEach(dispose => dispose()) };
   }
 
-  function dispatch(source, id, args) {
+  function dispatch(source, id, args, name = "mutate_worklog_task") {
     return Promise.all([...listeners].map(handler => handler({
       source, origin: "null",
-      data: { jsonrpc: "2.0", id, method: "tools/call", params: { name: "mutate_worklog_task", arguments: args } },
+      data: { jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: args } },
     })));
   }
 
-  const a = mount("a");
+  async function initializedContext(panel) {
+    await Promise.all([...listeners].map(handler => handler({ source: panel.frame, origin: "null",
+      data: { jsonrpc: "2.0", id: 1, method: "ui/initialize" },
+    })));
+    return panel.replies.pop().result.hostContext;
+  }
+
+  const a = mount("a", ["access_worklog_material"]);
+  assert.deepEqual((await initializedContext(a)).worklogTools, ["access_worklog_material"]);
   const args = { command: "task-set-priority", request: { task_id: "uuid-A", expected_revision: 2 } };
   await dispatch({}, 10, args);
   assert.equal(submitted.length, 0);
@@ -243,6 +293,7 @@ test("DSH 会话切换不会转移已提交的请求或回执", async () => {
 
   activeSession = "b";
   const b = mount("b");
+  assert.equal((await initializedContext(b)).worklogTools, undefined);
   await dispatch(a.frame, 12, args);
   assert.equal(submitted.length, 1);
   assert.equal(a.replies[0].result.structuredContent.code, "stale_view");
@@ -256,6 +307,16 @@ test("DSH 会话切换不会转移已提交的请求或回执", async () => {
   assert.equal(b.replies.length, 1);
   assert.equal(b.replies[0].id, 11);
   assert.equal(b.replies[0].result.structuredContent.task.id, "uuid-B");
+  const statusTool = "read_worklog_update_status";
+  await dispatch(b.frame, 13, null, statusTool);
+  assert.equal(b.replies.at(-1).result.structuredContent.code, "invalid_input");
+  assert.equal(submitted.length, 2);
+  const bStatus = dispatch(b.frame, 14, undefined, statusTool);
+  assert.equal(submitted.at(-1).payload.name, statusTool);
+  assert.deepEqual(submitted.at(-1).payload.arguments, {});
+  submitted.at(-1).deliver({ content: [], structuredContent: { state: "ready" } });
+  await bStatus;
+  assert.equal(b.replies.at(-1).id, 14);
   a.cleanup();
   b.cleanup();
 });

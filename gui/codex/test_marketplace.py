@@ -63,9 +63,16 @@ class NativeMarketplaceTests(unittest.TestCase):
         command = [sys.executable, "-B", str(self.skill / "scripts/worklog.py"), "--project", str(project)]
         json.loads(self.run_checked([*command, "init"], payload=json.dumps({"name": "隔离仓库渠道项目"})))
         identity = json.loads(self.run_checked([*command, "identity"]))
-        request = {key: identity[key] for key in ("project_id", "data_generation")}
-        request.update(operation_id="local-marketplace-task", title="从 Marketplace 读回")
-        self.run_checked([*command, "task-create"], payload=json.dumps(request))
+        guards = {key: identity[key] for key in ("project_id", "data_generation")}
+        request = {**guards, "operation_id": "local-marketplace-task", "title": "从 Marketplace 读回"}
+        task = json.loads(self.run_checked([*command, "task-create"], payload=json.dumps(request)))["result"]["task"]
+        missing = project / "已移动 原始资料.txt"
+        self.run_checked([*command, "record"], payload=json.dumps({
+            **guards, "operation_id": "local-marketplace-material", "scope": "TASK", "task_id": task["task_id"],
+            "expected_revision": task["revision"], "expected_context_position": 0, "client": "fixture",
+            "session_id": "codex-marketplace", "records": [{"kind": "PROGRESS", "summary": "合成资料",
+                "body_md": f"🧪 `{missing}`", "details": {"processed_scope": ["fixture"], "impacts": []}}],
+        }))
 
     def local_mcp(self, plugin, project, *requests):
         mcp = json.loads((plugin / ".mcp.json").read_text(encoding="utf-8"))
@@ -127,9 +134,32 @@ class NativeMarketplaceTests(unittest.TestCase):
 
                 sidebar = call("open_worklog_codex_panel", 4)
                 dashboard = call("open_worklog_dashboard", 6)
+                update_status = call("read_worklog_update_status", 30)
+                self.assertEqual(update_status["state"], "ready")
+                version_manifest = self.skill / "scripts/release-version.json"
+                skill_version = json.loads(version_manifest.read_text(encoding="utf-8"))["version"]
+                self.assertIn(skill_version, [item["installed_version"] for item in update_status["installations"]
+                                              if item["component"] == "cli"])
+                self.assertFalse(call("set_worklog_update_auto", 31, {"enabled": False})["auto_enabled"])
+                self.assertEqual(call("run_worklog_update_check", 32, {"trigger": "auto"})["state"], "disabled")
+                saved_settings = call("read_worklog_update_status", 33)
+                self.assertFalse(saved_settings["auto_enabled"])
+                self.assertTrue(call("set_worklog_update_auto", 34, {"enabled": True})["auto_enabled"])
                 group, = dashboard["projects"]
                 task, = sidebar["tasks"]
                 self.assertEqual(group["tasks"][0]["id"], task["id"])
+                for identifier, target in ((10, {"taskId": task["id"]}),
+                                           (20, {"taskId": task["id"], "projectId": group["id"]})):
+                    material, = call("read_worklog_task_sections", identifier, target)["materials"]
+                    self.assertEqual(material["address"], str(project / "已移动 原始资料.txt"))
+                    origin, = material["sources"]
+                    action = {**target, **origin, "action": "open", "dataGeneration": group["generation"]}
+                    missing = call("access_worklog_material", identifier + 1, action)
+                    self.assertEqual(missing["state"], "unavailable")
+                    self.assertEqual(missing["code"], "material_file_unavailable" if sys.platform == "darwin"
+                                     else "material_unsupported_platform")
+                    stale = call("access_worklog_material", identifier + 2, {**action, "dataGeneration": "stale"})
+                    self.assertEqual(stale["code"], "project_mismatch")
                 arguments = {"command": "task-set-priority", "request": {
                     "operation_id": str(uuid4()), "project_id": group["id"], "data_generation": group["generation"],
                     "task_id": task["id"], "expected_revision": task["revision"], "priority": "p1",

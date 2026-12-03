@@ -118,8 +118,12 @@ class BundleInstallTests(unittest.TestCase):
             root = "worklog-codex-gui-v0.3.0/"
             self.assertNotIn(root + "worklog-panel/panel.html", gui.namelist())
             self.assertNotIn(root + "worklog-panel/gui-resource.json", gui.namelist())
+            material_runtime = {name: gui.read(root + "worklog-panel/runtime/" + name)
+                                for name in ("material_actions.py", "materials.py")}
             inner_zip = BytesIO(gui.read(root + "worklog-skill-v0.6.0.zip"))
         with ZipFile(inner_zip) as inner, ZipFile(build_package(self.fixture, candidate_version="v0.6.0")) as standalone:
+            for name, runtime in material_runtime.items():
+                self.assertEqual(runtime, standalone.read("worklog/scripts/" + name))
             for name in ("worklog/gui/panel.html", "worklog/gui-resource.json"):
                 self.assertEqual(sha256(inner.read(name)).digest(), sha256(standalone.read(name)).digest())
 
@@ -167,14 +171,22 @@ class BundleInstallTests(unittest.TestCase):
         def advertised_uris():
             [tools, resources] = request(tools_request, resources_request)
             uris = {entry["name"]: entry["_meta"]["ui"]["resourceUri"]
-                    for entry in tools["result"]["tools"] if entry["name"].startswith("open_worklog_")}
+                    for entry in tools["result"]["tools"] if "resourceUri" in entry["_meta"]["ui"]}
             self.assertEqual(set(uris.values()), {entry["uri"] for entry in resources["result"]["resources"]})
             return uris["open_worklog_codex_panel"], uris["open_worklog_dashboard"]
 
         dashboard_base = "ui://worklog-codex-panel/dashboard"
+
+        def rendered(data, surface):
+            return data.replace(b'data-surface="project"',
+                                f'data-surface="{surface}" data-update-tools="true" data-update-detail="true"'.encode(), 1)
+
+        def dashboard_uri(data):
+            return f"{dashboard_base}/{sha256(data).hexdigest()}-{sha256(rendered(data, 'dashboard')).hexdigest()}"
+
         panel_uri, prior_dashboard = advertised_uris()
         self.assertEqual(panel_uri, "ui://worklog-codex-panel/panel")
-        self.assertEqual(prior_dashboard, f"{dashboard_base}/{sha256(panel.read_bytes()).hexdigest()}")
+        self.assertEqual(prior_dashboard, dashboard_uri(panel.read_bytes()))
         panel.write_bytes(panel.read_bytes() + b"\n<!-- isolated installed source marker -->\n")
         data = panel.read_bytes()
         config = json.loads(config_file.read_bytes())
@@ -182,7 +194,7 @@ class BundleInstallTests(unittest.TestCase):
         config_file.write_text(json.dumps(config), encoding="utf-8")
         current_panel, current_dashboard = advertised_uris()
         self.assertEqual(current_panel, panel_uri)
-        self.assertEqual(current_dashboard, f"{dashboard_base}/{config['panelSha256']}")
+        self.assertEqual(current_dashboard, dashboard_uri(data))
         self.assertNotEqual(prior_dashboard, current_dashboard)
         reads = [{"method": "resources/read", "params": {"uri": uri}}
                  for uri in (panel_uri, current_dashboard, dashboard_base)]
@@ -190,12 +202,14 @@ class BundleInstallTests(unittest.TestCase):
             uri = message["params"]["uri"]
             [content] = response["result"]["contents"]
             self.assertEqual(content["uri"], uri)
-            self.assertEqual(content["text"], data.decode().replace(
-                'data-surface="project"', f'data-surface="{surface}"', 1,
-            ))
-        outdated, = request({"method": "resources/read", "params": {"uri": prior_dashboard}})
-        self.assertEqual(outdated["error"]["code"], -32000)
-        self.assertIn("重新打开 Dashboard", outdated["error"]["message"])
+            self.assertEqual(content["text"], rendered(data, surface).decode())
+        packaged_digest, rendered_digest = current_dashboard.rsplit("/", 1)[1].split("-")
+        stale_uris = (prior_dashboard, f"{dashboard_base}/{packaged_digest}",
+                      f"{dashboard_base}/{'0' * 64}-{rendered_digest}",
+                      f"{dashboard_base}/{packaged_digest}-{'0' * 64}")
+        for outdated in request(*({"method": "resources/read", "params": {"uri": uri}} for uri in stale_uris)):
+            self.assertEqual(outdated["error"]["code"], -32000)
+            self.assertIn("重新打开 Dashboard", outdated["error"]["message"])
 
         self.legacy.parent.mkdir()
         shutil.copytree(self.skill, self.legacy)

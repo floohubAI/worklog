@@ -19,11 +19,11 @@ python3 "$CLI" --version
 
 ## 输入和回执
 
-成功和失败都向 stdout 写一行 UTF-8 JSON。写命令从 stdin 读取一个 UTF-8 JSON 对象。程序退出后再消费输出。成功回执的 `protocol_version` 为 `2.0`。写操作的 `result` 保持对应命令的回执结构。帮助和版本开关输出可读文本。
+成功和失败都向 stdout 写一行 UTF-8 JSON。`init`、任务写命令和项目级 `record` 从 stdin 读取一个 UTF-8 JSON 对象。程序退出后再消费输出。成功回执的 `protocol_version` 为 `2.0`。写操作的 `result` 保持对应命令的回执结构。帮助和版本开关输出可读文本。
 
 | 命令 | 输入或参数 | 成功结果 `result` |
 | --- | --- | --- |
-| `init` | `name` | 项目名称和 CLI 声明的公开只读能力。已有旧库仍需先升级到 schema 4 才能公开读取。 |
+| `init` | `name`。用户明确授权时可传 `--enable-followup`。 | 项目名称和 CLI 声明的公开只读能力。初始化会补写 `AGENTS.md` 并建立同目录绑定。已有旧库仍需先升级到 schema 4 才能公开读取。 |
 | `task-create` | 公共写入字段与 `title`。schema 4 可另传 `priority`。 | 变化回执，含新任务 ID、项目内编号和版本 |
 | `task-get T001` | 任务编号或内部 `task_id` | 返回任务的基础状态、显示状态、归档标记、优先级、接手及记录引用。完成的任务含 `completion`。 |
 | `task-start` | 公共写入字段、`task_id`、`expected_revision` | `result.task` 为 `IN_PROGRESS`。无需接手。 |
@@ -82,6 +82,45 @@ python3 "$CLI" --version
 | `upgrade_required` | 当前 schema 低于命令要求。使用项目授权的一致备份及显式升级流程。 |
 | `cursor_stale` | 公开增量上次读到的编号早于最早接续编号。从新快照开始。本地摘要的分页标记失效时从第一页重新查询。 |
 | `cursor_ahead` | 公开增量上次读到的编号高于当前最新编号。先核对身份与数据历史，确认后用新快照恢复。 |
+
+## 设置本机自动跟进权限
+
+新项目默认关闭自动跟进权限。`init` 在工作根目录添加一段通用 workLog 指令，保留原 `AGENTS.md` 的内容和权限，并建立同目录绑定。已有项目也可先预览，再按用户确认补写指令或授权。管理项目与聊天工作目录分开时，管理项目需要先出现在 `projects list` 中。补写和授权都不会修改任务或历史记录。
+
+```sh
+python3 -B "$CLI" --project "$PROJECT" followup preview --work-dir "$WORK_DIR"
+python3 -B "$CLI" --project "$PROJECT" followup apply --work-dir "$WORK_DIR" \
+  --project-id "$PROJECT_ID" --data-generation "$DATA_GENERATION" --write-instructions --enable
+python3 -B "$CLI" followup status --work-dir "$WORK_DIR"
+```
+
+需要撤销时，使用已确认的项目身份，并重新查看状态。
+
+```sh
+python3 -B "$CLI" --project "$PROJECT" followup disable \
+  --project-id "$PROJECT_ID" --data-generation "$DATA_GENERATION"
+python3 -B "$CLI" followup status --work-dir "$WORK_DIR"
+```
+
+- `preview` 只读，返回规范路径、目标 `AGENTS.md`、项目 ID 和数据代次。指令文件有问题时，回执会显示 `instructions_error`。用预览回执中的两个 ID 填写 `apply` 的参数。
+- `apply` 可以单用 `--write-instructions` 补写共享指令并保存目录绑定，也可以单用 `--enable` 给当前用户授权。管理项目和工作目录相同且共享指令已就绪时，单独授权也会保存同目录绑定。用户确认两项操作时可以同时传入两个开关。
+- `status` 使用确切的聊天工作根目录，返回有效的 `result.project` 和当前许可。显式传入 `--project` 时，CLI 会核对解析结果是否与指定的管理项目一致。只有绑定有效、指令就绪且本机已授权时，`result.can_write` 才为 `true`。读取状态不会创建本机配置。绑定和授权保存在当前用户的 `~/.local/share/worklog/followup.sqlite3`，三端共用。
+- `disable` 根据管理项目和两个已确认的 ID 撤销本机授权。撤销立即反映到 `status`，共享指令和绑定会保留。
+- `followup_setup_failed` 的 `error.details.failed_step`、`reason` 和 `steps` 会说明是否已写入指令及本机步骤的失败原因。按回执修复后重试同一操作，已完成的文件不会重写。新项目登记失败仍通过 `projects register` 修复，然后可以重试初始化补齐指令和绑定。
+
+## 从普通聊天自动保存任务记录
+
+使用 `followup status --work-dir <聊天工作根>` 查询目录绑定。`result.can_write` 为 `true` 时，从 `result.project` 取得管理根和项目身份。用管理根读取 `context --task <任务 UUID>`，按原 `record` 格式构造 JSON 请求。
+
+```sh
+python3 -B "$CLI" --project "$PROJECT" record --automatic --work-dir "$WORK_DIR" < request.json
+```
+
+- 必须显式传入管理项目路径和聊天工作根目录。请求使用 `scope: "TASK"`、当前项目 ID、数据代次和任务 UUID，并携带最新 `expected_revision` 和 `expected_context_position`。任务已有接手时，写入须来自该接手的客户端和会话，请求需要附上当前 `run_id`。
+- 自动记录支持 schema 4 的 `TODO`、`IN_PROGRESS` 或 `PAUSED` 任务，记录类型为 `PROGRESS`、`TODO` 和 `BLOCKER`。保存阶段验收结果后，任务的基础状态和接手不变。人工 `record` 仍可按原授权和规则使用。
+- 请求的 `client` 和 `session_id` 必须与 CLI 继承的唯一原生会话标识完全匹配。Codex 使用 `codex` 和 `CODEX_THREAD_ID`，OpenCode 使用 `opencode` 和 `OPENCODE_SESSION_ID`，DeepSeek Harness 使用 `dsh` 和 `DSH_SESSION_ID`。标识缺失、有多个标识或与请求不符时，返回 `invalid_followup_source`。
+- 每次写入时重新核对绑定、共享指令和本机授权，取得项目事务后再检查一次。缺少有效绑定或授权时，`followup_not_authorized` 的 `error.details.reason` 会说明原因。目标管理路径和有效绑定不一致时返回 `project_mismatch`。项目记录提交后才释放本机配置的写锁，因此撤销提交后的请求会被拒绝。
+- 回执格式沿用 `record`。权限仍有效时，使用相同操作 ID 重试同一条自动请求会返回原回执。操作 ID 已用于其他请求或人工记录时返回 `operation_conflict`。用 `record-get` 读取记录原文及保存的 `client`、`session_id`。
 
 ## Skill 可执行的流程
 

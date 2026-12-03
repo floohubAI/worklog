@@ -56,7 +56,7 @@
   .wordmark { font-weight: 650; }
   #project-name { padding-inline-start: 12px; border-inline-start: 1px solid var(--line); }
   .header-actions { margin-inline-start: auto; display: flex; gap: 7px; flex-wrap: wrap; }
-  [data-surface="dashboard"] #check-updates, [data-surface="project"] #project-picker { display: none; }
+  [data-surface="project"] #project-picker { display: none; }
   main { padding: 12px var(--gutter); }
   [data-surface="dashboard"] main { max-width: 1060px; margin-inline: auto; }
   body:has(#tasks-view:not([hidden])) { display: flex; flex-direction: column; height: 100dvh; }
@@ -336,16 +336,30 @@
   .session-items { margin: 0; padding-inline-start: 14px; }
   .source-session { overflow-wrap: anywhere; }
   .history-entry > .original { margin: 0 0 8px; }
+  .material-list { list-style: none; margin: 0; padding: 0; }
+  .material-item { padding-block: 5px; overflow-wrap: anywhere; }
+  .material-item + .material-item { border-top: 1px solid var(--line); }
+  .material-label { font-weight: 600; }
+  .material-address { display: block; }
+  .material-sources { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 5px; }
+  .material-label, .material-reference, .material-selected { max-width: 100%; overflow-wrap: anywhere; white-space: pre-wrap; }
+  .material-open { padding: 0; color: var(--accent); text-align: start; }
+  .material-open:not([aria-disabled]):hover { text-decoration: underline; }
+  .material-open[aria-disabled], .material-copy[aria-disabled] { cursor: default; opacity: .6; }
+  .material-reference[data-current] { outline: 1px solid var(--accent); outline-offset: 2px; }
+  .material-feedback { margin-block: 4px; }
+  .material-original-path { display: block; width: 100%; color: var(--text); background: var(--surface); border: 1px solid var(--line); }
   .text-button { color: var(--accent); display: inline-flex; align-items: center; gap: 4px; padding: 3px 4px; border-radius: 4px; font-size: 12px; font-weight: 600; }
   .text-button:not(:disabled):hover { background: var(--surface); }
-  .release-link { color: var(--accent); font-size: 12px; }
-  .release-address { user-select: all; }
-  #updates-view { border-bottom: 1px solid var(--line); padding-bottom: 12px; margin-bottom: 12px; }
-  .update-component h2 { font-size: 14px; }
-  .update-component + .update-component { margin-top: 10px; }
-  .update-component dl { margin: 3px 0; display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 8px; }
-  .update-component dt { color: var(--muted); font-size: 12px; }
-  .update-component dd { margin: 0; }
+  #updates-view { flex: none; border-bottom: 1px solid var(--line); padding-bottom: 8px; margin-bottom: 8px; }
+  .update-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 3px 12px; }
+  .update-controls label { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; }
+  .update-component { padding-top: 5px; }
+  .update-component h2 { font-size: 12px; }
+  .update-component dl { margin: 2px 0; display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: 11.5px; }
+  .update-component dl > div { display: flex; flex-wrap: wrap; gap: 0 4px; }
+  .update-component dt { color: var(--muted); }
+  .update-component dd { margin: 0; font-variant-numeric: tabular-nums; }
   .tasks-empty { padding-block: 8px; }
   .tasks-empty .text-button { margin-block-start: 3px; }
   .guide-empty { max-width: 34rem; margin-inline: auto; }
@@ -541,11 +555,20 @@
     <button type="button" id="refresh" class="text-button" aria-label="刷新任务列表" disabled>
       <svg class="icon" aria-hidden="true"><use href="#icon-refresh"/></svg>刷新
     </button>
-    <button type="button" id="check-updates" class="text-button" disabled>检查更新</button>
+    <button type="button" id="check-updates" class="text-button" hidden>检查更新</button>
   </div>
 </header>
 <main>
-  <section id="updates-view" aria-label="更新检查结果" hidden></section>
+  <section id="updates-view" aria-label="更新检查结果" hidden>
+    <div class="update-controls">
+      <label id="update-auto-control"><input type="checkbox" id="update-auto" disabled><span>自动检查更新</span></label>
+      <button type="button" id="open-update-detail" class="text-button" hidden>打开更新详情</button>
+      <p id="update-feedback" class="meta" role="status" hidden></p>
+    </div>
+    <p id="update-detail-feedback" class="meta" role="status" hidden></p>
+    <p id="update-empty" class="meta" hidden>暂未识别到已安装的 workLog 组件。</p>
+    <div id="update-results"></div>
+  </section>
   <p id="refresh-status" class="meta" role="status"></p>
   <p id="panel-status" role="status">正在读取 workLog 任务…</p>
   <section id="empty-worklog" class="guide-empty" hidden></section>
@@ -732,6 +755,16 @@
               </details>
             </div>
           </details>
+          <details class="task-section materials-section" hidden>
+            <summary class="section-toggle">
+              <svg class="icon" aria-hidden="true"><use href="#icon-file"/></svg>
+              <span class="section-heading">资料汇总<span class="meta materials-count"></span></span>
+              <svg class="icon icon-chevron" aria-hidden="true"><use href="#icon-chevron"/></svg>
+            </summary>
+            <div class="section-content">
+              <ul class="material-list" aria-label="任务资料"></ul>
+            </div>
+          </details>
           <details class="task-section history-section">
             <summary class="section-toggle">
               <svg class="icon" aria-hidden="true"><use href="#icon-history"/></svg>
@@ -789,18 +822,14 @@
 <template id="update-template">
   <section class="update-component">
     <h2 class="update-name"></h2>
-    <p class="empty update-pending" role="status"></p>
-    <div class="update-result" hidden>
-      <dl>
-        <dt>当前使用版本</dt><dd class="installed-version"></dd>
-        <dt>最新正式版</dt><dd class="latest-version"></dd>
-        <dt>更新状态</dt><dd class="update-status"></dd>
-      </dl>
-      <p class="empty update-error" role="status" hidden></p>
-      <a class="release-link" target="_blank" rel="noopener noreferrer" hidden>查看 GitHub Release</a>
-      <p class="empty release-address" role="status" hidden></p>
-      <button type="button" class="update-retry text-button" hidden>重试</button>
-    </div>
+    <dl>
+      <div><dt>当前使用版本</dt><dd class="installed-version"></dd></div>
+      <div><dt>目标版本</dt><dd class="target-version"></dd></div>
+      <div><dt>更新状态</dt><dd class="update-status"></dd></div>
+      <div><dt>最近一次成功检查</dt><dd><time class="update-success"></time></dd></div>
+      <div class="update-previous" hidden><dt>上次成功结果</dt><dd></dd></div>
+    </dl>
+    <p class="meta update-error" hidden></p>
   </section>
 </template>
 <script>
@@ -838,6 +867,10 @@
     "刷新": "Refresh",
     "检查更新": "Check for updates",
     "更新检查结果": "Update check results",
+    "自动检查更新": "Check for updates automatically",
+    "打开更新详情": "Open update details",
+    "本机的 workLog 更新详情不可用。": "workLog update details are unavailable on this device.",
+    "暂未识别到已安装的 workLog 组件。": "No installed workLog components were detected.",
     "正在读取 workLog 任务…": "Loading workLog tasks…",
     "重试读取任务": "Retry loading tasks",
     "任务列表": "Tasks",
@@ -874,12 +907,17 @@
     "全部历史": "All history",
     "暂无历史记录": "No history",
     "历史记录，时间倒序": "History, newest first",
+    "资料汇总": "Materials",
+    "任务资料": "Task materials",
+    "基准目录": "Base directory",
+    "查看原文 ": "View original text ",
     "参与会话": "Participating chats",
     "已被替换": "Superseded",
     "当前使用版本": "Installed version",
-    "最新正式版": "Latest release",
+    "目标版本": "Target version",
     "更新状态": "Update status",
-    "查看 GitHub Release": "View GitHub Release",
+    "最近一次成功检查": "Last successful check",
+    "上次成功结果": "Last successful result",
     "未完成": "Open",
     "全部": "All",
     "待开始": "To do",
@@ -902,8 +940,14 @@
     "已处置": "Disposed",
     "已失效": "Inactive",
     "有可用更新": "Update available",
-    "已是最新正式版": "Up to date",
-    "高于最新正式版": "Newer than the latest release",
+    "当前渠道暂无新版": "Up to date on this channel",
+    "固定版本或 Git 引用": "Pinned version or Git ref",
+    "当前安装固定在指定版本或 Git 引用。": "This installation is pinned to a version or Git ref.",
+    "需要手动核对": "Manual review needed",
+    "等待首次检查": "Waiting for the first check",
+    "上次检查失败": "Last check failed",
+    "已是最新正式版": "Latest stable release",
+    "高于最新正式版": "Newer than the latest stable release",
     "无法判断": "Unknown",
     "尚未收到 workLog 数据。请尝试重新打开面板。": "No workLog data received. Try reopening the panel.",
     "添加第一个项目": "Add your first project",
@@ -1019,13 +1063,19 @@
     "已解除所选阻塞。": "Selected blocker resolved.",
     "已保存任务状态。": "Task status saved.",
     "任务写入失败。": "Task could not be saved.",
-    "重试检查 ": "Retry update check for ",
+    "正在读取更新状态…": "Reading update status…",
     "正在检查更新…": "Checking for updates…",
-    "当前使用版本无法确认": "Installed version could not be verified",
-    "无法识别": "Unrecognized",
-    "暂无可确认的正式版": "No confirmed release",
-    "检查更新失败。": "Could not check for updates.",
-    "Codex 无法直接打开此链接。可复制地址 ": "The host could not open this link. Copy the address: ",
+    "已检查更新。": "Checked for updates.",
+    "部分组件的最近一次检查失败。": "The most recent check failed for some components.",
+    "所有组件的最近一次检查失败。": "The most recent check failed for every component.",
+    "正在保存自动检查设置…": "Saving the automatic check setting…",
+    "无法确认版本": "Unknown version",
+    "暂无目标": "No target",
+    "尚未成功检查": "No successful check yet",
+    "无法读取更新状态，请重试。": "Could not read update status. Try again.",
+    "检查更新失败，请重试。": "Could not check for updates. Try again.",
+    "无法保存自动检查设置，请重试。": "Could not save the automatic check setting. Try again.",
+    "无法读取安装渠道的更新信息。": "Could not read update information from the installation channel.",
     "无法连接 Codex 面板。请尝试重新打开面板。": "Could not connect to the host. Try reopening the panel.",
     "请补齐必填项并核对输入后重试。": "Check the required fields and try again.",
     "所选完成依据已失效或不属于这项任务。请刷新后重新选择。": "The selected completion evidence is unavailable for this task. Refresh and select it again.",
@@ -1066,14 +1116,27 @@
     "这项任务已归档，请刷新任务列表。": "This task is archived. Refresh the task list.",
     "这条交接已变化或不可用，请刷新任务列表后再试。": "This handoff has changed or is unavailable. Refresh the task list and try again.",
     "这条历史记录不可用，请刷新任务列表后再试。": "This history entry is unavailable. Refresh the task list and try again.",
+    "这条资料的位置已变化，请刷新任务列表后再试。": "This material's location has changed. Refresh the task list and try again.",
+    "文件地址不可用。": "The file address is unavailable.",
+    "相对路径缺少可用的基准目录。": "There is no usable base directory for this relative path.",
+    "此文件已移动、缺失或无法访问。": "This file was moved, is missing, or cannot be accessed.",
+    "只能复制本地文件的原路径。": "Only original paths to local files can be copied.",
+    "当前系统不支持此资料操作。": "This material action is unavailable on this operating system.",
+    "系统未能打开这条资料，请重试。": "The system could not open this material. Try again.",
+    "无法复制原路径，可以手动选中并复制。": "Could not copy the original path. You can select and copy it manually.",
+    "正在打开资料…": "Opening material…",
+    "未收到资料操作回执。请核对系统中的操作结果后重试。": "No response confirmed the material action. Check the result on your system before trying again.",
+    "已发送打开请求。": "Open request sent.",
+    "原路径": "Original path",
+    "复制原路径": "Copy original path",
+    "正在复制原路径…": "Copying the original path…",
+    "已复制原路径。": "Original path copied.",
     "数据库身份与 workLog 项目登记不一致。请核对项目登记。": "The database identity differs from the workLog registry. Verify the project registration.",
     "找不到登记的项目目录。请恢复目录或修正项目登记后刷新。": "The registered project directory is missing. Restore it or correct the registration and refresh.",
     "无法读取 workLog 项目登记。请检查登记文件的格式和读取权限后刷新。": "Could not read the workLog registry. Check its format and permissions, then refresh.",
     "workLog 数据库读取失败。请检查数据库是否可读、格式是否完整，再刷新。": "Could not read the workLog database. Check its format and permissions, then refresh.",
     "无法访问当前项目的 workLog 文件。请检查文件和读取权限，再刷新。": "Could not access this project's workLog files. Verify the files and permissions, then refresh.",
     "workLog 项目数据或登记格式无法读取。请检查项目后再刷新。": "The workLog data or registry format could not be read. Check the project and refresh.",
-    "GitHub Releases 返回了无法读取的数据。": "GitHub Releases returned unreadable data.",
-    "GitHub Releases 上暂无该组件的正式版本。": "GitHub Releases has no stable release for this component yet.",
     "请求无效。": "Invalid request.",
     "工具名称或参数无效。": "Invalid tool or arguments.",
     "项目侧栏只可操作当前会话关联的项目。": "The Project Sidebar can only change the project attached to this chat.",
@@ -1083,7 +1146,6 @@
   const localeSource = {};
   let panelLanguage = "en";
   let supportsContinue = true;
-  let updateComponents = ["codex", "cli"];
   const t = (key) => panelLanguage === "en" && Object.hasOwn(english, key) ? english[key] : key;
 
   function panelMessage(result) {
@@ -1093,15 +1155,6 @@
         + result.supportedSchemas.join(", ") + '.';
     }
     return t(result.message);
-  }
-
-  function updateError(error) {
-    if (!error || panelLanguage !== "en") return error;
-    const status = /^GitHub Releases 请求失败（HTTP (\d+)）。$/.exec(error);
-    if (status) return "GitHub Releases request failed (HTTP " + status[1] + ").";
-    if (/^无法连接 GitHub Releases/.test(error)) return "Could not connect to GitHub Releases.";
-    if (/^读取 GitHub Releases 失败/.test(error)) return "Could not read GitHub Releases.";
-    return t(error);
   }
 
   function chooseLanguage(hostLocale, systemLocale) {
@@ -1147,9 +1200,6 @@
       }
     }
     supportsContinue = localeSource.supportsContinue !== false;
-    if (Array.isArray(localeSource.updateComponents)) {
-      updateComponents = ["codex", "cli"].filter(component => localeSource.updateComponents.includes(component));
-    }
     return changed;
   }
 
@@ -1165,6 +1215,13 @@
   const retryProject = byId("retry-project");
   const checkUpdates = byId("check-updates");
   const updatesView = byId("updates-view");
+  const updateAuto = byId("update-auto");
+  const updateAutoControl = byId("update-auto-control");
+  const updateFeedback = byId("update-feedback");
+  const openUpdateDetail = byId("open-update-detail");
+  const updateDetailFeedback = byId("update-detail-feedback");
+  const updateEmpty = byId("update-empty");
+  const updateResults = byId("update-results");
   const updateTemplate = byId("update-template");
   const historyTemplate = byId("history-template");
   const refreshStatus = byId("refresh-status");
@@ -1700,9 +1757,13 @@
   };
   const updateStatuses = {
     update_available: "有可用更新",
-    up_to_date: "已是最新正式版",
+    up_to_date: "当前渠道暂无新版",
+    locked: "固定版本或 Git 引用",
+    manual: "需要手动核对",
+    pending: "等待首次检查",
+    failed: "上次检查失败",
+    legacy_latest: "已是最新正式版",
     ahead: "高于最新正式版",
-    unknown: "无法判断",
   };
   const compactTime = new Intl.DateTimeFormat("en", {hour: "2-digit", minute: "2-digit", hourCycle: "h23"});
 
@@ -1805,26 +1866,128 @@
     const response = await callHost("tools/call", { name, arguments: args }, wait);
     if (response?.result?.structuredContent) {
       const data = response.result.structuredContent;
-      return data.message || data.error ? {...data, message: panelMessage(data), error: updateError(data.error)} : data;
+      return data.message ? {...data, message: panelMessage(data)} : data;
     }
-    return { state: "unavailable", retryable: true, message: response ? t("Codex 未能返回此项结果，请重试。") : t("请求超时，请重试。") };
+    return { state: "unavailable", retryable: true, code: response ? "missing_result" : "request_timeout",
+      message: response ? t("Codex 未能返回此项结果，请重试。") : t("请求超时，请重试。") };
   }
 
-  function originalLoader(original, request, emptyMessage) {
+  function hostAllowsMaterialActions() {
+    return !["dsh", "opencode"].includes(localeSource.client)
+      || (Array.isArray(localeSource.worklogTools) && localeSource.worklogTools.includes("access_worklog_material"));
+  }
+
+  function supportsMaterialActions(project) {
+    return project.materialActions === true && hostAllowsMaterialActions();
+  }
+
+  function materialActions(project, task, container) {
+    const feedback = element("div", "", "material-feedback");
+    const selectedName = element("strong", "", "material-selected");
+    const status = element("p", "", "meta material-status");
+    status.setAttribute("role", "status");
+    const copy = button(t("复制原路径"), "text-button material-copy");
+    const path = element("input", "", "material-original-path");
+    path.type = "text";
+    path.readOnly = true;
+    path.setAttribute("aria-label", t("原路径"));
+    feedback.append(selectedName, status, copy, path);
+    feedback.hidden = true;
+    container.prepend(feedback);
+    const controls = [copy];
+    let pending = false;
+    let selected;
+
+    async function run(action) {
+      if (pending || !selected) return;
+      const { reference, material, origin: { source, recordId, field, start, end } } = selected;
+      pending = true;
+      feedback.hidden = false;
+      selectedName.textContent = material.label;
+      copy.setAttribute("aria-label", t("复制原路径") + " · " + material.label);
+      path.hidden = true;
+      const copying = action === "copy-path";
+      if (!copying) copy.hidden = true;
+      for (const control of controls) control.setAttribute("aria-disabled", "true");
+      status.textContent = t(copying ? "正在复制原路径…" : "正在打开资料…");
+      try {
+        const result = await callTool("access_worklog_material", {
+          ...taskTarget(project, task), dataGeneration: project.generation,
+          action, source, recordId, field, start, end,
+        }, 35_000);
+        const succeeded = result.state === (copying ? "copied" : "opened");
+        if (succeeded) status.textContent = t(copying ? "已复制原路径。" : "已发送打开请求。");
+        else if (["request_timeout", "missing_result"].includes(result.code)) {
+          status.textContent = t("未收到资料操作回执。请核对系统中的操作结果后重试。");
+        } else status.textContent = result.message || t(copying ? "无法复制原路径，可以手动选中并复制。" : "系统未能打开这条资料，请重试。");
+        copy.hidden = !copying && (succeeded || material.kind === "web");
+        if (!succeeded && copying) {
+          path.value = material.address;
+          path.hidden = false;
+          if (document.activeElement === copy) {
+            path.focus();
+            path.select();
+          }
+        } else if (!succeeded && document.activeElement === reference) {
+          if (copy.hidden) feedback.scrollIntoView({ block: "nearest" });
+          else copy.focus();
+        }
+      } finally {
+        for (const control of controls) control.removeAttribute("aria-disabled");
+        pending = false;
+      }
+    }
+
+    copy.addEventListener("click", () => { void run("copy-path"); });
+    return (material, origin, className) => {
+      const reference = button(material.label, className + " material-open");
+      reference.title = material.address;
+      controls.push(reference);
+      reference.addEventListener("click", () => {
+        if (pending) return;
+        selected = { reference, material, origin };
+        void run("open");
+      });
+      return reference;
+    };
+  }
+
+  function renderOriginalText(container, value, refs, field, materialButton, origin) {
+    const positions = refs.filter(ref => ref.field === field);
+    if (!positions.length) {
+      container.textContent = value;
+      return;
+    }
+    const chars = Array.from(value);
+    const fragment = document.createDocumentFragment();
+    let offset = 0;
+    for (const ref of positions) {
+      const { start, end } = ref;
+      if (!Number.isInteger(start) || !Number.isInteger(end) || start < offset || end <= start || end > chars.length) continue;
+      const reference = materialButton ? materialButton(ref, { ...origin, field, start, end }, "material-reference")
+        : element("span", ref.label, "material-reference");
+      reference.title = ref.address;
+      if (!materialButton) reference.tabIndex = -1;
+      Object.assign(reference.dataset, { field, start, end });
+      fragment.append(chars.slice(offset, start).join(""), reference);
+      offset = end;
+    }
+    fragment.append(chars.slice(offset).join(""));
+    container.replaceChildren(fragment);
+  }
+
+  function originalLoader(original, project, task, origin, request, emptyMessage, onReady) {
     const status = original.querySelector(".original-state");
     const text = original.querySelector(".original-text");
     const next = original.querySelector(".original-next");
     const retry = original.querySelector(".original-retry");
-    let loading = false;
+    let pending;
     let loaded = false;
-    async function load() {
-      if (loaded || loading) return;
-      loading = true;
+    async function read() {
       status.hidden = false;
       status.textContent = t("正在读取原文…");
       retry.hidden = true;
       const result = await request();
-      loading = false;
       if (result?.state !== "ready" || typeof result.body !== "string") {
         status.textContent = result?.message || t("无法读取原文。");
         retry.hidden = false;
@@ -1832,10 +1995,17 @@
       }
       loaded = true;
       status.hidden = true;
-      text.textContent = result.body || emptyMessage;
+      const refs = Array.isArray(result.materials) ? result.materials : [];
+      const materialButton = refs.length && supportsMaterialActions(project) ? materialActions(project, task, original) : null;
+      renderOriginalText(text, result.body || emptyMessage, refs, "body", materialButton, origin);
       text.hidden = false;
-      next.querySelector("p").textContent = result.nextStep || "";
+      renderOriginalText(next.querySelector("p"), result.nextStep || "", refs, "nextStep", materialButton, origin);
       next.hidden = !result.nextStep;
+      onReady?.();
+    }
+    function load() {
+      if (loaded) onReady?.();
+      else if (!pending) pending = read().finally(() => { pending = null; });
     }
     retry.addEventListener("click", () => { void load(); });
     return load;
@@ -1859,7 +2029,40 @@
     return entry;
   }
 
-  function renderHistory(project, task, record) {
+  const historyKey = (source, id) => source + "/" + id;
+
+  function renderMaterial(project, task, material, history, showSource) {
+    const item = element("li", "", "material-item");
+    if (material.address !== material.label) item.append(element("span", material.address, "meta material-address"));
+    if (material.baseDirectory) {
+      item.append(element("span", t("基准目录") + " · " + material.baseDirectory, "meta material-address"));
+    }
+    const sources = element("div", "", "material-sources");
+    const seen = new Set();
+    let firstOrigin;
+    for (const origin of material.sources) {
+      const key = historyKey(origin.source, origin.recordId);
+      const target = history.get(key);
+      if (!target || seen.has(key)) continue;
+      seen.add(key);
+      firstOrigin ??= origin;
+      const { record } = target;
+      const kind = historyKinds[record.kind]?.[0] || record.kind;
+      const source = button(t(kind) + " · " + formatTime(record.at), "text-button material-source");
+      source.title = t("查看原文 ") + record.summary;
+      source.setAttribute("aria-label", source.title);
+      source.addEventListener("click", () => showSource(target, origin));
+      sources.append(source);
+    }
+    item.append(sources);
+    const label = firstOrigin && supportsMaterialActions(project) ? materialActions(project, task, item)(material, firstOrigin, "material-label")
+      : element("span", material.label, "material-label");
+    label.title = material.address;
+    item.prepend(label);
+    return item;
+  }
+
+  function renderHistory(project, task, record, onReady) {
     const entry = historyTemplate.content.firstElementChild.cloneNode(true);
     const details = entry.querySelector("details");
     const [label, mark] = historyKinds[record.kind] || [record.kind, "file"];
@@ -1876,11 +2079,12 @@
     sourceNode.textContent = source;
     if (record.sessionId) sourceNode.append(element("code", " · " + record.sessionId, "source-session"));
     entry.querySelector(".history-superseded").hidden = !record.superseded;
-    const load = originalLoader(entry.querySelector(".original"), () => callTool("read_worklog_history", {
-      ...taskTarget(project, task), source: record.source, recordId: record.id,
-    }), t("这条历史记录没有原文。"));
+    const origin = { source: record.source, recordId: record.id };
+    const load = originalLoader(entry.querySelector(".original"), project, task, origin,
+      () => callTool("read_worklog_history", { ...taskTarget(project, task), ...origin }),
+      t("这条历史记录没有原文。"), () => onReady(details));
     details.addEventListener("toggle", () => { if (details.open) void load(); });
-    return entry;
+    return { entry, details, load, record };
   }
 
   function renderItems(container, items, render) {
@@ -1928,7 +2132,39 @@
       row.querySelector(".processed-section").hidden = processed.length === 0;
       renderItems(row.querySelector(".open-todos"), open, renderTodo);
       renderItems(row.querySelector(".processed-todos"), processed, renderTodo);
-      renderItems(row.querySelector(".history-entries"), result.history, (record) => renderHistory(project, task, record));
+      const history = new Map();
+      const historySection = row.querySelector(".history-section");
+      let selectedSource;
+      function focusSource(details) {
+        if (selectedSource?.details !== details) return;
+        const { origin } = selectedSource;
+        selectedSource = null;
+        if (!details.isConnected || row.querySelector(".task-detail").hidden || !historySection.open || !details.open) return;
+        const reference = [...details.querySelectorAll(".material-reference")].find(({dataset}) =>
+          dataset.field === origin.field && Number(dataset.start) === origin.start && Number(dataset.end) === origin.end);
+        historySection.querySelector(".material-reference[data-current]")?.removeAttribute("data-current");
+        reference?.setAttribute("data-current", "");
+        const destination = reference || details.querySelector("summary");
+        destination.focus({ preventScroll: true });
+        destination.scrollIntoView({ block: "nearest" });
+      }
+      renderItems(row.querySelector(".history-entries"), result.history, record => {
+        const rendered = renderHistory(project, task, record, focusSource);
+        history.set(historyKey(record.source, record.id), rendered);
+        return rendered.entry;
+      });
+      const materials = Array.isArray(result.materials) ? result.materials : [];
+      const materialsSection = row.querySelector(".materials-section");
+      materialsSection.hidden = !materials.length;
+      materialsSection.open = Boolean(materials.length);
+      row.querySelector(".materials-count").textContent = materials.length + t(" 项");
+      renderItems(row.querySelector(".material-list"), materials, material => renderMaterial(project, task, material, history,
+        ({ details, load }, origin) => {
+          selectedSource = { details, origin };
+          historySection.open = true;
+          if (details.open) load();
+          else details.open = true;
+        }));
       const sessions = result.sessions || [];
       row.querySelector(".sessions-section").hidden = sessions.length === 0;
       row.querySelector(".sessions-count").textContent = sessions.length + t(" 条");
@@ -2069,7 +2305,7 @@
       const original = find(".handoff .original");
       original.id = "handoff-original-" + index;
       originalToggle.setAttribute("aria-controls", original.id);
-      const loadOriginal = originalLoader(original, () =>
+      const loadOriginal = originalLoader(original, project, task, { source: "entry", recordId: handoffEntry.id }, () =>
         callTool("read_worklog_codex_handoff", { ...taskTarget(project, task), entryId: handoffEntry.id }),
         t("这条交接没有记录原文。"));
       originalToggle.addEventListener("click", () => {
@@ -2334,7 +2570,10 @@
     return ok;
   }
 
-  refresh.addEventListener("click", () => { void refreshProject(); });
+  refresh.addEventListener("click", () => {
+    void refreshProject();
+    if (updateMode === "shared") void readUpdateStatus(updateBusy ? null : ++updateRevision);
+  });
   retryProject.addEventListener("click", async () => {
     if (await refreshProject() && !projectName.hidden) projectName.focus();
   });
@@ -2815,71 +3054,180 @@
     }
   });
 
-  function createUpdateRow(component, title) {
+  const updateTools = {
+    status: "read_worklog_update_status",
+    check: "run_worklog_update_check",
+    auto: "set_worklog_update_auto",
+  };
+  const legacyUpdateTool = "check_worklog_update";
+  const updateDetailTool = "open_worklog_update_detail";
+  const updateDetailUnavailable = "本机的 workLog 更新详情不可用。";
+  const updateNames = { codex: "Codex GUI", cli: "CLI／Skill", dsh: "DSH", opencode: "OpenCode" };
+  let updateMode = "";
+  let updateRevision = 0;
+  let updateBusy = false;
+  let updateAutoEnabled = null;
+  let pendingUpdateAuto = null;
+  let updateRows = null;
+  let updateMessage = "";
+  let updateDetailSupported = false;
+  let updateDetailAvailable = null;
+  let updateDetailOpenFailed = false;
+  let openingUpdateDetail = false;
+
+  function createUpdateRow(installation) {
     const row = updateTemplate.content.firstElementChild.cloneNode(true);
     const find = (selector) => row.querySelector(selector);
-    const pending = find(".update-pending");
-    const resultView = find(".update-result");
-    const link = find(".release-link");
-    const address = find(".release-address");
-    const retry = find(".update-retry");
-    find(".update-name").textContent = title;
-    retry.setAttribute("aria-label", t("重试检查 ") + title);
-    let loading = false;
-    async function run() {
-      if (loading) return;
-      loading = true;
-      pending.hidden = false;
-      pending.textContent = t("正在检查更新…");
-      resultView.hidden = true;
-      link.hidden = true;
-      address.hidden = true;
-      const result = await callTool("check_worklog_update", { component }, 25000);
-      loading = false;
-      pending.hidden = true;
-      resultView.hidden = false;
-      find(".installed-version").textContent = result?.installed_version
-        || (component === "cli" ? t("当前使用版本无法确认") : t("无法识别"));
-      find(".latest-version").textContent = result?.latest_version || t("暂无可确认的正式版");
-      find(".update-status").textContent = t(updateStatuses[result?.status] || "无法判断");
-      const error = result?.state === "ready" ? result.error : result?.message || t("检查更新失败。");
-      find(".update-error").hidden = !error;
-      find(".update-error").textContent = error || "";
-      retry.hidden = !error;
-      const releaseUrl = result?.release_url;
-      if (typeof releaseUrl === "string" && /^https:\/\/github\.com\/(?:LaudasMe|floohubAI)\/worklog\/releases\/tag\/[A-Za-z0-9.-]+$/i.test(releaseUrl)) {
-        link.href = releaseUrl;
-        link.hidden = false;
-      }
+    find(".update-name").textContent = updateNames[installation.component] || installation.component;
+    find(".installed-version").textContent = installation.installed_version || t("无法确认版本");
+    find(".target-version").textContent = installation.target_version || t("暂无目标");
+    find(".update-status").textContent = t(updateStatuses[installation.status] || "无法判断");
+    const success = find(".update-success");
+    success.textContent = formatTime(installation.last_success_at) || t("尚未成功检查");
+    if (installation.last_success_at) success.dateTime = installation.last_success_at;
+    success.closest("div").hidden = updateMode === "legacy";
+    const previous = find(".update-previous");
+    if (installation.status === "failed" && Object.hasOwn(updateStatuses, installation.last_success_status)) {
+      previous.querySelector("dd").textContent = t(updateStatuses[installation.last_success_status]);
+      previous.hidden = false;
     }
-    link.addEventListener("click", async (event) => {
-      event.preventDefault();
-      const response = await callHost("ui/open-link", { url: link.href });
-      if (!openedLink(response)) {
-        address.textContent = t("Codex 无法直接打开此链接。可复制地址 ") + link.href;
-        address.hidden = false;
-      }
-    });
-    retry.addEventListener("click", () => { void run(); });
-    return { row, run };
+    const error = find(".update-error");
+    const reason = installation.message || "";
+    const httpStatus = /^查询安装渠道失败（HTTP (\d{3})）。$/.exec(reason);
+    error.textContent = panelLanguage === "en" && httpStatus
+      ? "Installation channel request failed (HTTP " + httpStatus[1] + ")." : t(reason);
+    error.hidden = !reason;
+    return row;
   }
 
-  checkUpdates.addEventListener("click", async () => {
-    const updates = updateComponents.map(component =>
-      createUpdateRow(component, component === "codex" ? "Codex GUI" : "CLI／Skill"));
-    updatesView.replaceChildren(...updates.map(({row}) => row));
-    updatesView.hidden = false;
-    checkUpdates.disabled = true;
-    await Promise.all(updates.map(({ run }) => run()));
-    checkUpdates.disabled = false;
+  function renderUpdateStatus() {
+    checkUpdates.disabled = updateBusy;
+    updateAuto.checked = (pendingUpdateAuto ?? updateAutoEnabled) === true;
+    updateAuto.disabled = updateBusy || updateAutoEnabled === null;
+    updateFeedback.textContent = t(updateMessage);
+    updateFeedback.hidden = !updateMessage;
+    updateEmpty.hidden = updateRows?.length !== 0;
+    updateResults.replaceChildren(...(updateRows || []).map(createUpdateRow));
+    openUpdateDetail.hidden = !updateDetailSupported;
+    openUpdateDetail.disabled = openingUpdateDetail;
+    const unavailable = updateDetailSupported && (updateDetailOpenFailed || updateDetailAvailable === false);
+    updateDetailFeedback.hidden = !unavailable;
+    updateDetailFeedback.textContent = unavailable ? t(updateDetailUnavailable) : "";
+  }
+
+  function acceptUpdateResult(result) {
+    if (typeof result.auto_enabled === "boolean") updateAutoEnabled = result.auto_enabled;
+    if (typeof result.detail_available === "boolean") updateDetailAvailable = result.detail_available;
+    if (result.state !== "disabled" && Array.isArray(result.installations)) updateRows = result.installations;
+  }
+
+  async function checkForUpdates(trigger, revision) {
+    updateMessage = "正在检查更新…";
+    renderUpdateStatus();
+    const legacy = updateMode === "legacy";
+    const result = legacy ? await callTool(legacyUpdateTool, {component: "cli"}, 25_000)
+      : await callTool(updateTools.check, { trigger }, 125_000);
+    // Automatic results may arrive after a user has checked or changed the setting.
+    if (revision !== updateRevision) return;
+    if (legacy && result.state === "ready") {
+      updateRows = [{
+        component: "cli", installed_version: result.installed_version, target_version: result.latest_version,
+        status: result.error ? "failed" : result.status === "up_to_date" ? "legacy_latest" : result.status,
+        message: result.error,
+      }];
+    } else acceptUpdateResult(result);
+    updateBusy = false;
+    const failed = result.state !== "disabled" && updateRows?.filter(row => row.status === "failed").length;
+    updateMessage = result.state === "unavailable" ? result.message || "检查更新失败，请重试。"
+      : failed ? (failed === updateRows.length ? "所有组件的最近一次检查失败。" : "部分组件的最近一次检查失败。")
+        : trigger === "manual" ? "已检查更新。" : "";
+    renderUpdateStatus();
+  }
+
+  async function readUpdateStatus(revision, checkDue = false) {
+    // A refresh during a user action may read the cache but must not supersede that action.
+    if (revision !== null) {
+      updateMessage = "正在读取更新状态…";
+      renderUpdateStatus();
+    }
+    const result = await callTool(updateTools.status, {}, 25000);
+    if (revision !== updateRevision) return;
+    acceptUpdateResult(result);
+    updateBusy = false;
+    updateMessage = result.state === "unavailable" ? result.message || "无法读取更新状态，请重试。" : "";
+    renderUpdateStatus();
+    if (checkDue && result.state === "ready" && updateAutoEnabled
+        && updateRows?.some(row => Date.parse(row.next_auto_check_at) <= Date.now())) {
+      void checkForUpdates("auto", revision);
+    }
+  }
+
+  checkUpdates.addEventListener("click", () => {
+    if (!updateMode || updateBusy) return;
+    updateBusy = true;
+    void checkForUpdates("manual", ++updateRevision);
   });
 
+  openUpdateDetail.addEventListener("click", async () => {
+    if (!updateDetailSupported || openingUpdateDetail) return;
+    openingUpdateDetail = true;
+    renderUpdateStatus();
+    const result = await callTool(updateDetailTool, {}, 10000);
+    openingUpdateDetail = false;
+    updateDetailOpenFailed = result.state !== "opened";
+    if (!updateDetailOpenFailed) updateDetailAvailable = true;
+    renderUpdateStatus();
+  });
+
+  updateAuto.addEventListener("change", async () => {
+    if (updateMode !== "shared" || updateBusy) return;
+    const enabled = updateAuto.checked;
+    const revision = ++updateRevision;
+    updateBusy = true;
+    pendingUpdateAuto = enabled;
+    updateMessage = "正在保存自动检查设置…";
+    renderUpdateStatus();
+    const result = await callTool(updateTools.auto, { enabled });
+    if (revision !== updateRevision) return;
+    pendingUpdateAuto = null;
+    if (result.state === "ready") {
+      acceptUpdateResult(result);
+      await readUpdateStatus(revision, true);
+    } else {
+      acceptUpdateResult(result);
+      updateBusy = false;
+      updateMessage = result.message || "无法保存自动检查设置，请重试。";
+      renderUpdateStatus();
+    }
+  });
 
   function applyHostContext(context) {
     applyTheme(context?.theme);
+    const previousMaterialSupport = hostAllowsMaterialActions();
     const changed = localize(context);
-    checkUpdates.hidden = !updateComponents.length;
-    if (!changed) return;
+    const tools = Array.isArray(localeSource.worklogTools) ? localeSource.worklogTools : [];
+    const sharedUpdates = document.documentElement.dataset.updateTools === "true"
+      || Object.values(updateTools).every(tool => tools.includes(tool));
+    const mode = sharedUpdates ? "shared" : tools.includes(legacyUpdateTool) ? "legacy" : "";
+    updateDetailSupported = mode === "shared" && (document.documentElement.dataset.updateDetail === "true"
+      || tools.includes(updateDetailTool));
+    checkUpdates.hidden = updatesView.hidden = !mode;
+    updateAutoControl.hidden = mode !== "shared";
+    if (mode !== updateMode) {
+      updateMode = mode;
+      updateRevision += 1;
+      updateBusy = false;
+      pendingUpdateAuto = updateAutoEnabled = null;
+      updateRows = null;
+      updateMessage = "";
+      updateDetailAvailable = null;
+      updateDetailOpenFailed = false;
+      if (mode === "shared") void readUpdateStatus(updateRevision, true);
+      else renderUpdateStatus();
+    } else if (mode) {
+      renderUpdateStatus();
+    }
+    if (!changed && previousMaterialSupport === hostAllowsMaterialActions()) return;
     if (dashboard) projectName.textContent = t("项目总览");
     if (!emptyWorklog.hidden) {
       emptyWorklog.replaceChildren();
@@ -2901,7 +3249,6 @@
       if (message.result) {
         post({ method: "ui/notifications/initialized" });
         refresh.disabled = false;
-        checkUpdates.disabled = false;
         applyHostContext(message.result.hostContext);
       } else if (message.error) {
         window.clearTimeout(timeout);

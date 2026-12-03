@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import sqlite3
 
+from materials import collect_materials, history_materials
 from worklog_projects import read_registry, registry_path
 from worklog_store import (
     SCHEMA_VERSION, TERMINAL_TASK_STATES, WorklogError, connect,
@@ -133,6 +134,7 @@ def project_view(root, expected_id=None, *, dashboard=False):
             "state": "ready",
             "id": project["project_id"],
             "generation": project["data_generation"],
+            "materialActions": True,
             "projectName": project["name"],
             "path": str(root),
             "writable": os.access(database, os.W_OK) and os.access(database.parent, os.W_OK | os.X_OK),
@@ -247,7 +249,9 @@ def read_handoff(cwd, task_id, entry_id, expected_project, *, exact=False, archi
             raise PanelError("这条交接已变化或不可用，请刷新任务列表后再试。")
         row = db.execute("SELECT body_md FROM entries WHERE task_id = ? AND entry_id = ? AND kind = 'HANDOFF'",
                          (task_id, entry_id)).fetchone()
-        return {"state": "ready", "body": row["body_md"], "nextStep": handoff["next_step"]}
+        body, next_step = row["body_md"], handoff["next_step"]
+        return {"state": "ready", "body": body, "nextStep": next_step,
+                "materials": history_materials(body, next_step)}
 
 
 TASK_STATUS_LABELS = {
@@ -343,7 +347,10 @@ def todos_view(db, task, changes):
     return {"open": open_items, "processed": processed_items}
 
 
-def history_view(db, task_id, changes):
+HISTORY_RECORDS = "(task_id = ? OR related_task_id = ?) AND kind IN ('PROGRESS', 'DECISION', 'BLOCKER')"
+
+
+def history_view(db, task_id, status_history):
     history = [{
         "id": row["entry_id"], "kind": row["kind"], "source": "entry",
         "summary": row["summary"], "at": row["recorded_at"], "client": row["client"],
@@ -351,7 +358,7 @@ def history_view(db, task_id, changes):
     } for row in entry_refs(db, task_id)]
     rows = db.execute(
         "SELECT record_id, kind, scope, summary, recorded_at, client, session_id, superseded_by FROM context_index"
-        " WHERE (task_id = ? OR related_task_id = ?) AND kind IN ('PROGRESS', 'DECISION', 'BLOCKER')",
+        " WHERE " + HISTORY_RECORDS,
         (task_id, task_id),
     )
     history.extend({
@@ -359,8 +366,20 @@ def history_view(db, task_id, changes):
         "summary": row["summary"], "at": row["recorded_at"], "client": row["client"],
         "sessionId": row["session_id"], "projectRecord": row["scope"] == "PROJECT", "superseded": row["superseded_by"] is not None,
     } for row in rows)
-    history.extend(item for item, _ in status_events(changes))
+    history.extend(item for item, _ in status_history)
     return sorted(history, key=lambda item: item["at"], reverse=True)
+
+
+def history_contents(db, task_id, status_history):
+    rows = db.execute(
+        "SELECT 'entry', entry_id, body_md, CASE WHEN kind = 'HANDOFF' THEN next_step END"
+        " FROM entries WHERE task_id = ?"
+        " UNION ALL SELECT 'record', record_id, body_md, NULL FROM context_records WHERE " + HISTORY_RECORDS,
+        (task_id, task_id, task_id),
+    )
+    contents = {(source, record_id): (body, next_step) for source, record_id, body, next_step in rows}
+    contents.update({("change", item["id"]): (body, None) for item, body in status_history})
+    return contents
 
 
 def participating_sessions(db, task_id):
@@ -378,6 +397,8 @@ def participating_sessions(db, task_id):
 def task_sections(cwd, task_id, expected_project, *, exact=False, archived_completed=False):
     with task_reader(cwd, task_id, expected_project, exact=exact, archived_completed=archived_completed) as (db, task):
         changes = list(task_changes(db, task_id))
+        status_history = list(status_events(changes))
+        history = history_view(db, task_id, status_history)
         blockers = []
         for blocker in effective_blockers(db, task_id):
             details = json.loads(blocker["details_json"])
@@ -386,7 +407,8 @@ def task_sections(cwd, task_id, expected_project, *, exact=False, archived_compl
         return {
             "state": "ready",
             "todos": todos_view(db, task, changes),
-            "history": history_view(db, task_id, changes),
+            "history": history,
+            "materials": collect_materials(history, history_contents(db, task_id, status_history)),
             "blockers": blockers,
             "sessions": participating_sessions(db, task_id),
         }
@@ -394,27 +416,29 @@ def task_sections(cwd, task_id, expected_project, *, exact=False, archived_compl
 
 def read_history(cwd, task_id, source, record_id, expected_project, *, exact=False, archived_completed=False):
     with task_reader(cwd, task_id, expected_project, exact=exact, archived_completed=archived_completed) as (db, _):
+        result = None
         if source == "entry":
             row = db.execute(
                 "SELECT body_md, kind, next_step FROM entries WHERE task_id = ? AND entry_id = ?",
                 (task_id, record_id),
             ).fetchone()
             if row:
-                return {"state": "ready", "body": row["body_md"],
-                        "nextStep": row["next_step"] if row["kind"] == "HANDOFF" else None}
+                result = {"body": row["body_md"], "nextStep": row["next_step"] if row["kind"] == "HANDOFF" else None}
         elif source == "record":
             row = db.execute(
-                "SELECT body_md FROM context_records WHERE (task_id = ? OR related_task_id = ?)"
-                " AND record_id = ? AND kind IN ('PROGRESS', 'DECISION', 'BLOCKER')",
+                "SELECT body_md FROM context_records WHERE " + HISTORY_RECORDS + " AND record_id = ?",
                 (task_id, task_id, record_id),
             ).fetchone()
             if row:
-                return {"state": "ready", "body": row["body_md"]}
+                result = {"body": row["body_md"]}
         elif source == "change":
             for item, body in status_events(task_changes(db, task_id)):
                 if item["id"] == record_id:
-                    return {"state": "ready", "body": body}
-        raise PanelError("这条历史记录不可用，请刷新任务列表后再试。")
+                    result = {"body": body}
+                    break
+        if result is None:
+            raise PanelError("这条历史记录不可用，请刷新任务列表后再试。")
+        return {"state": "ready", **result, "materials": history_materials(result["body"], result.get("nextStep"))}
 
 
 def unavailable(error):

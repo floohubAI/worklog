@@ -1,6 +1,6 @@
 ---
 name: worklog
-description: Use workLog to find tasks, follow tasks across Codex chats, read and save records, change task state or priority, manage projects, hand off to another client, report the loaded CLI and Skill release version, or manually check for workLog updates. Applies to T001-style tasks and requests to 查询摘要、读取上下文、开始任务、继续任务、跟进任务、记录结果、标记完成、接手、交接、查询 workLog 版本或检查更新.
+description: Use workLog to find tasks, follow work in chats, read and save records, change task state or priority, manage projects, set up local follow-up, hand off to another client, and check the loaded release. Load this Skill when the work directory's AGENTS.md has workLog follow-up instructions, including in ordinary Codex, OpenCode and DeepSeek Harness chats. Applies to T001-style tasks and requests to 查询摘要、读取上下文、开始任务、继续任务、跟进任务、记录结果、标记完成、接手、交接、为已有项目设置自动跟进、查询 workLog 版本或检查更新.
 ---
 
 # workLog
@@ -16,7 +16,7 @@ Use the absolute directory of the `SKILL.md` loaded for this chat. In Codex, use
 The first time you use workLog in a chat, run `release-version` by itself with the loaded Skill's CLI. If the user is asking for the release version, use that result for the reply. Continue the requested work once the command returns.
 
 - In Codex, run `env WORKLOG_CODEX_SKILL=1 python3 -B "<skill directory>/scripts/worklog.py" release-version`. Use this form for the first confirmation and later version queries, so the Codex sidebar can recognize this Skill invocation in the current chat.
-- In OpenCode, run `python3 -B "<skill directory>/scripts/worklog.py" release-version`.
+- In OpenCode and DeepSeek Harness, run `python3 -B "<skill directory>/scripts/worklog.py" release-version`.
 - For a manual update check in either host, run `python3 -B "<skill directory>/scripts/worklog.py" check-update` as a separate command.
 
 - For a version query, report `result.release_version` and `protocol_version` separately. If the release version is missing or the loaded CLI lacks the release command, report 「无法识别」. The `--version` flag reports the CLI protocol.
@@ -27,6 +27,15 @@ The first time you use workLog in a chat, run `release-version` by itself with t
 
 - Use the supplied project root if the user gives one. When asked to work on the current project and the session starts at its root, use the current directory. For another confirmed project, put `--project <root>` before the command.
 - A bare task number with multiple possible projects requires a question. Ask which project to use and end the turn before querying any project's identity, task, snapshot or records. If a project selector is canceled or remains unanswered, return the question as plain text and finish the turn. Query several projects only on a request to read each of them, using their separately confirmed roots.
+
+## Automatically follow up in ordinary chats
+
+- When the exact chat work root has the shared workLog instructions in `AGENTS.md`, load the installed Skill and use its bundled CLI. Before replying about newly produced work, run `followup status --work-dir <chat-work-root>`. Automatic follow-up requires `result.can_write: true`. Use the bound management path and identity in `result.project`. If the user specified a project, verify that it matches the binding. A discussion, a read-only request, or another report of an already saved result creates no record. A read-only workLog request in a bound directory can use the bound path even when automatic writes are disabled.
+- Read the native environment variables `CODEX_THREAD_ID`, `OPENCODE_SESSION_ID` and `DSH_SESSION_ID` in the current chat's CLI environment. Exactly one must have a value. Use its exact value as `session_id` with `client` set to `codex`, `opencode` or `dsh`, respectively. Let the CLI inherit the native value. Do not set or override these variables or substitute a generated, copied or user-supplied ID. Continue the ordinary chat without an automatic record when permission or a reliable host session is unavailable.
+- Use the work performed and the saved task scope to identify an existing, open task. When no task number or UUID is known, look for candidates using `--project <management-root> summaries --type task --view pending`. If attribution is still unclear, ask which task should receive the result and wait for an answer. When the user names the task, recheck the current project permission and save the result with that permission. Keep results for different tasks in separate requests.
+- Read `context --task <number or UUID>` with the bound path to find the task, then recheck the current context by UUID before saving. Compare the verified result, concrete TODO or actual blocker with saved records and read the original where needed. Check schema 4, project ID, data generation, task UUID, base state and active run. Include the latest revision and context position. With a current run, include its `run_id` only when the real client and session own it. An active run owned elsewhere requires the existing explicit handoff or replacement flow before another session can write.
+- Before reporting the result, save new task-scoped `PROGRESS`, `TODO` or `BLOCKER` through `--project <management-root> record --automatic --work-dir <chat-work-root>`. Use the normal JSON fields and evidence rules. If the receipt is uncertain, keep the exact command, request and operation ID for retry. On a conflict, reread state and check for the saved result before building a new request. Use the automatic entry point whenever local follow-up is the authorization for the write. An explicitly authorized manual write still follows the existing rules below.
+- Save a verified phase acceptance as progress. Changing the task lifecycle or taking over a run requires the user's explicit instruction. Completing the entire task requires the user's explicit confirmation and the existing completion checks.
 
 ## Follow tasks in the current Codex chat
 
@@ -51,6 +60,13 @@ The first time you use workLog in a chat, run `release-version` by itself with t
 - When explicitly asked to list saved projects, use `projects list`. The CLI checks each stored path against its project ID and reports paths that need attention.
 - New projects are registered automatically. On `project_registration_failed`, the database is already available. Use `--project <confirmed-root> projects register` to retry after addressing the error. When the stored ID belongs to a different project, show both identities and follow the user's explicit move or removal instruction before retrying.
 - For explicit registration, moves, removal, or upgrades from the shared registry, read the installed command reference. Confirm a single project for backup and upgrade. Use both its path and project ID so the CLI can recheck the selected database.
+
+## Set up or revoke local follow-up permission
+
+- When asked to prepare an existing project, run the read-only `followup preview` with the explicit management project and exact session work directory. Show the canonical directories, `AGENTS.md` path, project ID, data generation and any instruction file problem in `instructions_error`. For a separate work directory, verify the management project in `projects list` and follow the existing registration workflow if needed.
+- Confirm which of the two changes the user wants. Use `followup apply --write-instructions` to add the shared instructions and bind the work directory. Use `--enable` to grant local project permission. Combine the flags when the user confirms both. Pass the path and both IDs from the preview. See [the follow-up commands](references/commands.md#local-follow-up-setup).
+- Use `followup status --work-dir <exact session work root>` to show the effective target and permission. Use `followup disable` from the confirmed management project with both IDs to revoke permission, then read status again. The shared instructions stay available for other users.
+- `init` adds the instructions and binds the project directory. Pass `--enable-followup` only with an explicit request to grant local permission. If setup fails, read `error.details.failed_step` and retry the confirmed operation after the cause is fixed. The original database and completed file step remain available.
 
 ## Read
 

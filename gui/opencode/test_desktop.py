@@ -2,11 +2,14 @@
 """用 macOS OpenCode Desktop 和候选插件执行隔离验收。"""
 
 import argparse
+from contextlib import nullcontext
 from hashlib import sha256
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
 import plistlib
+from select import select
 import shutil
 import signal
 import socket
@@ -14,8 +17,9 @@ import subprocess
 import sys
 import tarfile
 from tempfile import TemporaryDirectory
+from threading import Thread
 from time import monotonic, sleep
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, quote, urlsplit
 from uuid import uuid4
 from zipfile import ZipFile
 
@@ -35,7 +39,7 @@ def run(command, *, env, cwd, request=None):
     return result.stdout
 
 
-def seed_projects(workspace, home, cli):
+def seed_projects(workspace, home, cli, material_server=None):
     fixtures = []
     env = {**os.environ, "HOME": str(home)}
     for suffix in ("a", "b"):
@@ -51,14 +55,153 @@ def seed_projects(workspace, home, cli):
         guards = {key: identity[key] for key in ("project_id", "data_generation")}
         task = call("task-create", request={**guards, "operation_id": str(uuid4()), "title": f"{name} T001"})["result"]["task"]
         context = call("context", "--task", task["task_id"])["result"]["task"]
+        material = {}
+        body = "Fixture saved progress"
+        if material_server:
+            origin = f"http://127.0.0.1:{material_server.server_port}"
+            sample = project / "验收 原值.html"
+            marker = f"S02 system receipt {suffix}"
+            sample.write_text(f'''<!doctype html><meta charset="utf-8"><title>workLog material acceptance</title>
+<p id="fixture">{marker}</p><script>
+const query = new URLSearchParams({{path: decodeURIComponent(location.pathname), body: document.querySelector('#fixture').textContent}});
+location.replace('{origin}/file-receipt?' + query);
+</script>''', encoding="utf-8")
+            url = f"{origin}/{suffix}/网页%20样本?a=%2B&b=2#片段"
+            missing = project / "已移动 原始资料.txt "
+            missing.write_text("S02 moved fixture", encoding="utf-8")
+            missing.rename(project / "移动后的资料.txt")
+            no_base = "./缺少基准 示例.md "
+            (project / no_base.removeprefix("./")).write_text("同名合成文件", encoding="utf-8")
+            material = {"file": str(sample), "body": marker, "fileUrl": sample.as_uri(), "relative": f"./{sample.name}",
+                        "url": url, "receivedUrl": quote(url, safe=":/?#=&%"), "missing": str(missing), "noBase": no_base}
+            body = f"🧪 `{sample}`\n[参考网页]({url})\n{sample.as_uri()}\n`{missing}`\n`{no_base}`"
         call("record", request={**guards, "operation_id": str(uuid4()), "scope": "TASK", "task_id": task["task_id"],
                                "expected_revision": context["revision"], "expected_context_position": context["context_position"],
                                "client": "fixture", "session_id": "desktop-assistance", "records": [{
-                                   "kind": "PROGRESS", "summary": "Fixture验收依据", "body_md": "Fixture saved progress",
+                                   "kind": "PROGRESS", "summary": "Fixture验收依据", "body_md": body,
                                    "details": {"processed_scope": ["fixture"], "impacts": []},
                                }]})
-        fixtures.append({**guards, "directory": str(project), "task": task})
+        if material:
+            claim = call("claim", request={**guards, "operation_id": str(uuid4()), "task_id": task["task_id"],
+                         "expected_revision": task["revision"], "client": "fixture", "session_id": "desktop-material"})["result"]["task"]
+            call("handoff", request={**guards, "operation_id": str(uuid4()), "task_id": task["task_id"],
+                 "expected_revision": claim["revision"], "run_id": claim["active_run"]["run_id"], "summary": "合成交接",
+                 "body_md": f"`{sample}`", "next_step": f"基准目录：`{project}`\n`{material['relative']}`"})
+        fixtures.append({**guards, "directory": str(project), "task": task, "material": material})
     write_json(workspace / "fixtures.json", fixtures)
+
+
+class BrowserReceipt(BaseHTTPRequestHandler):
+    def do_GET(self):
+        target = urlsplit(self.path)
+        if target.path == "/file-receipt":
+            query = parse_qs(target.query)
+            record = {key: query.get(key, [""])[0] for key in ("path", "body")}
+            with (self.server.workspace / "file-receipts.jsonl").open("a", encoding="utf-8") as output:
+                output.write(json.dumps(record) + "\n")
+            body = b'''<!doctype html><title>workLog file received</title>
+<p>Synthetic workLog file received.</p>
+<script>if (history.length === 1) window.close();</script>'''
+        else:
+            body = b'''<!doctype html><title>workLog material acceptance</title>
+<p>Synthetic workLog material acceptance</p><script>
+fetch('/receipt', {method: 'POST', body: location.href}).then(() => { if (history.length === 1) window.close(); });
+</script>'''
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_POST(self):
+        address = self.rfile.read(int(self.headers.get("Content-Length", 0))).decode("utf-8")
+        with (self.server.workspace / "browser-receipts.jsonl").open("a", encoding="utf-8") as output:
+            output.write(json.dumps(address) + "\n")
+        self.send_response(204)
+        self.end_headers()
+
+    def log_message(self, *_):
+        pass
+
+
+def clipboard_snapshot(workspace):
+    executable = workspace / "clipboard"
+    source = workspace / "clipboard.swift"
+    source.write_text('''import AppKit
+struct ClipboardState: Codable {
+    let change: Int
+    let owned: Bool
+}
+
+let board = NSPasteboard.general
+let args = CommandLine.arguments
+let stateFile = URL(fileURLWithPath: args[2])
+func readState() throws -> ClipboardState {
+    try JSONDecoder().decode(ClipboardState.self, from: Data(contentsOf: stateFile))
+}
+func saveState(_ change: Int, owned: Bool) throws {
+    try JSONEncoder().encode(ClipboardState(change: change, owned: owned)).write(to: stateFile, options: .atomic)
+}
+func fail() -> Never {
+    FileHandle.standardError.write(Data("Clipboard changed or the synthetic copy could not be verified.\\n".utf8))
+    exit(1)
+}
+
+switch args[1] {
+case "snapshot":
+    let initialChange = board.changeCount
+    let original: [NSPasteboardItem] = board.pasteboardItems?.map { source in
+        let saved = NSPasteboardItem()
+        for type in source.types {
+            guard let data = source.data(forType: type), saved.setData(data, forType: type) else { fail() }
+        }
+        return saved
+    } ?? []
+    guard board.changeCount == initialChange else { fail() }
+    try saveState(initialChange, owned: false)
+    print("ready")
+    fflush(stdout)
+    _ = readLine()
+    let state = try readState()
+    if board.changeCount != state.change {
+        print("unverified-change")
+    } else if state.owned {
+        board.clearContents()
+        if !original.isEmpty && !board.writeObjects(original as [any NSPasteboardWriting]) { exit(1) }
+        print("restored")
+    } else {
+        print("untouched")
+    }
+case "guard":
+    let state = try readState()
+    guard board.changeCount == state.change else { fail() }
+    print(state.change)
+case "confirm":
+    let state = try readState()
+    let expected = args[4]
+    let change = state.change + 1
+    guard Int(args[3]) == state.change, board.changeCount == change,
+          let value = board.string(forType: .string), Data(value.utf8) == Data(expected.utf8),
+          board.changeCount == change else { fail() }
+    try saveState(change, owned: true)
+    print(String(decoding: try JSONEncoder().encode(expected), as: UTF8.self))
+default:
+    fail()
+}
+''', encoding="utf-8")
+    subprocess.run(["/usr/bin/xcrun", "swiftc", "-module-cache-path", str(workspace / "swift-cache"),
+                    str(source), "-o", str(executable)], check=True, timeout=60)
+    return subprocess.Popen([executable, "snapshot", workspace / "clipboard-state.json"], text=True,
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+
+
+def restore_clipboard(clipboard):
+    try:
+        output, _ = clipboard.communicate("restore\n" if clipboard.poll() is None else None, timeout=5)
+    except subprocess.TimeoutExpired:
+        clipboard.kill()
+        clipboard.communicate()
+        return "restore-timeout"
+    return "restore-failed" if clipboard.returncode else output.strip()
 
 
 def install_package(plugin_tar, target):
@@ -87,7 +230,7 @@ def stop_service(profile, cli, port, env, cwd):
     run([str(cli), "service", "stop"], env=env, cwd=cwd)
 
 
-def desktop_evidence(workspace, profile, cli, app, env):
+def desktop_evidence(workspace, profile, cli, app, env, *, timeout=95):
     with socket.socket() as socket_reservation:
         socket_reservation.bind(("127.0.0.1", 0))
         port = socket_reservation.getsockname()[1]
@@ -97,7 +240,7 @@ def desktop_evidence(workspace, profile, cli, app, env):
         instance = subprocess.Popen([str(app)], env=env, cwd=workspace, stdout=log, stderr=subprocess.STDOUT,
                                     start_new_session=True)
         try:
-            deadline = monotonic() + 95
+            deadline = monotonic() + timeout
             while monotonic() < deadline and instance.poll() is None:
                 event_file = workspace / "probe.jsonl"
                 if event_file.is_file():
@@ -164,10 +307,11 @@ def verify_uninstall(cli, git_source, config, workspace, home, profile, label, e
             "cached_packages": cached_packages, "preserved_files": len(files)}
 
 
-def verify(skill_zip, plugin_tar, git_source, legacy_plugin, app_bundle, evidence_path):
+def verify(skill_zip, plugin_tar, git_source, legacy_plugin, app_bundle, evidence_path, *, materials_only=False):
     app = app_bundle / "Contents/MacOS/OpenCode"
     cli = app_bundle / "Contents/Resources/opencode-cli"
-    with TemporaryDirectory(prefix="worklog-opencode-desktop-") as temporary:
+    with TemporaryDirectory(prefix="worklog-opencode-desktop-") as temporary, \
+            ThreadingHTTPServer(("127.0.0.1", 0), BrowserReceipt) if materials_only else nullcontext() as material_server:
         workspace = Path(temporary).resolve()
         home = workspace / "home"
         skill = home / ".agents/skills/worklog"
@@ -178,7 +322,11 @@ def verify(skill_zip, plugin_tar, git_source, legacy_plugin, app_bundle, evidenc
         shutil.copyfile(HERE / "test_desktop_probe.cjs", probe / "index.cjs")
         write_json(probe / "package.json", {"name": "worklog-opencode-test-probe", "version": "0.0.0",
                                            "exports": {"./gui-experimental": "./index.cjs"}})
-        seed_projects(workspace, home, skill / "scripts/worklog.py")
+        if material_server:
+            material_server.workspace = workspace
+            for name in ("browser-receipts.jsonl", "file-receipts.jsonl"):
+                (workspace / name).touch()
+        seed_projects(workspace, home, skill / "scripts/worklog.py", material_server)
         profile = workspace / "desktop-profile"
         env = {**os.environ, "OPENCODE_DESKTOP_TEST_ROOT": str(profile),
                "OPENCODE_DISABLE_AUTOUPDATE": "true", "OPENCODE_DISABLE_EXTERNAL_SKILLS": "true"}
@@ -191,6 +339,8 @@ def verify(skill_zip, plugin_tar, git_source, legacy_plugin, app_bundle, evidenc
         env["OPENCODE_CONFIG"] = str(config)
         version = run([str(cli), "--version"], env=env, cwd=workspace).strip()
         options = {"workspace": str(workspace)}
+        if materials_only:
+            options["materials"] = True
         registrations = [{"package": probe.as_uri(), "options": options}]
         if (skill / "scripts/worklog_schedule.py").is_file():
             options["scheduleLabel"] = run(
@@ -212,16 +362,46 @@ def verify(skill_zip, plugin_tar, git_source, legacy_plugin, app_bundle, evidenc
         else:
             package = install_package(plugin_tar, workspace / "installed")
             write_json(config, {"update": "disable", "plugins": [*registrations, package.as_uri()]})
+        databases = sorted(workspace.glob("project-*/.worklog/worklog.sqlite3"))
+        before = {file.parent.parent.name: sha256(file.read_bytes()).hexdigest() for file in databases}
+        clipboard = material_thread = None
+        events, passed = [], False
         try:
-            events = desktop_evidence(workspace, profile, cli, app, env)
+            if material_server:
+                material_thread = Thread(target=material_server.serve_forever, daemon=True)
+                material_thread.start()
+                clipboard = clipboard_snapshot(workspace)
+                if not select([clipboard.stdout], [], [], 5)[0] or clipboard.stdout.readline() != "ready\n":
+                    raise RuntimeError("未能准备合成资料的剪贴板验收。")
+            events = desktop_evidence(workspace, profile, cli, app, env, timeout=300 if materials_only else 95)
             passed = bool(events and events[-1]["phase"] == "done")
+            if materials_only:
+                after = {file.parent.parent.name: sha256(file.read_bytes()).hexdigest() for file in databases}
+                events.append({"phase": "material-databases", "before": before, "after": after})
+                passed = passed and before == after
+                if not passed:
+                    events.append({"phase": "desktop-log", "tail": (workspace / "desktop.log").read_text()[-2000:]})
             if passed and git_source and "scheduleLabel" in options:
                 events.append(verify_uninstall(
                     cli, git_source, config, workspace, home, profile, options["scheduleLabel"], env,
                 ))
+        except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+            if not materials_only:
+                raise
+            events.append({"phase": "error", "message": str(error)})
+            passed = False
         finally:
-            if "scheduleLabel" in options:
-                stop_schedule(home, options["scheduleLabel"])
+            try:
+                if clipboard:
+                    clipboard_state = restore_clipboard(clipboard)
+                    restored = clipboard_state in {"restored", "untouched"}
+                    events.append({"phase": "material-clipboard-cleanup", "state": clipboard_state, "successful": restored})
+                    passed = passed and restored
+            finally:
+                if material_thread is not None:
+                    material_server.shutdown()
+                if "scheduleLabel" in options:
+                    stop_schedule(home, options["scheduleLabel"])
     evidence = {
         "opencode_cli": version, "git_source": git_source,
         "plugin_sha256": sha256(plugin_tar.read_bytes()).hexdigest() if plugin_tar else None,
@@ -245,11 +425,13 @@ def main():
     parser.add_argument("--legacy-plugin", type=Path, help="从已解包 TGZ 的配置迁移到 --git-source。")
     parser.add_argument("--evidence", required=True, type=Path)
     parser.add_argument("--app", type=Path, default=Path("/Applications/OpenCode.app"))
+    parser.add_argument("--materials-only", action="store_true", help="只验收合成项目中的资料操作。")
     args = parser.parse_args()
     if args.legacy_plugin and not args.git_source:
         parser.error("--legacy-plugin 需要 --git-source。")
     verify(args.skill.resolve(), args.plugin.resolve() if args.plugin else None, args.git_source,
-           args.legacy_plugin.resolve() if args.legacy_plugin else None, args.app.resolve(), args.evidence.resolve())
+           args.legacy_plugin.resolve() if args.legacy_plugin else None, args.app.resolve(), args.evidence.resolve(),
+           materials_only=args.materials_only)
 
 
 if __name__ == "__main__":

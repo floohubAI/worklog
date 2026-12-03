@@ -24,10 +24,11 @@ PLUGIN_FILES = (
 RUNTIME_FILES = (
     "worklog_context.py", "worklog_projects.py", "worklog_release.py",
     "worklog_store.py", "worklog_summaries.py", "worklog_weekly.py", "worklog_schedule.py",
+    "worklog_update.py", "worklog_update_native.py", "worklog_update_sources.py",
 )
 
 
-def build_full_package(output_dir, *, candidate_version=None, candidate_cli_version=None):
+def build_full_package(output_dir, *, candidate_version=None, candidate_cli_version=None, macos_update_app=None):
     plugin = EXAMPLE / "worklog-panel"
     version = json.loads((plugin / "release-version.json").read_text(encoding="utf-8"))
     plugin_manifest = json.loads((plugin / ".codex-plugin/plugin.json").read_text(encoding="utf-8"))
@@ -49,7 +50,8 @@ def build_full_package(output_dir, *, candidate_version=None, candidate_cli_vers
     output_dir.mkdir(parents=True, exist_ok=True)
     output = output_dir / f"{archive_root}-full.zip"
     with TemporaryDirectory(prefix=".worklog-codex-build-", dir=output_dir) as temporary:
-        package = build_package(Path(temporary), candidate_version=candidate_cli_version)
+        package = build_package(Path(temporary), candidate_version=candidate_cli_version,
+                                macos_update_app=macos_update_app)
         if package.name != f"worklog-skill-{version['bundled_cli_version']}.zip":
             raise ValueError("随包 CLI／Skill 版本与 Codex GUI 发布清单不一致。")
         sources = {
@@ -62,7 +64,8 @@ def build_full_package(output_dir, *, candidate_version=None, candidate_cli_vers
         sources.update({f"worklog-panel/runtime/{name}": REPO / name for name in RUNTIME_FILES})
         sources.update({
             f"worklog-panel/runtime/{name}": REPO / "gui/shared" / name
-            for name in ("panel_assets.py", "panel_tools.py", "project_panel.py", "task_actions.py")
+            for name in ("material_actions.py", "materials.py", "panel_assets.py", "panel_tools.py",
+                         "project_panel.py", "task_actions.py")
         })
         payload = {name: source.read_bytes() for name, source in sources.items()}
         if candidate_version is not None:
@@ -93,11 +96,11 @@ def build_full_package(output_dir, *, candidate_version=None, candidate_cli_vers
     return output
 
 
-def build_release_assets(output_dir):
+def build_release_assets(output_dir, *, macos_update_app=None):
     output_dir.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(prefix=".worklog-codex-release-", dir=output_dir) as temporary:
         staging = Path(temporary)
-        archive = build_full_package(staging)
+        archive = build_full_package(staging, macos_update_app=macos_update_app)
         version = archive.name.removeprefix("worklog-codex-gui-").removesuffix("-full.zip")
         digest = sha256(archive.read_bytes()).hexdigest()
 
@@ -120,7 +123,7 @@ def build_release_assets(output_dir):
         return tuple(asset.replace(output_dir / asset.name) for asset in (archive, launcher, checksums))
 
 
-def build_marketplace(output_dir, *, candidate_version=None, candidate_cli_version=None):
+def build_marketplace(output_dir, *, candidate_version=None, candidate_cli_version=None, macos_update_app=None):
     """Stage a Git marketplace root without replacing the installed ZIP channel."""
     output_dir.mkdir(parents=True, exist_ok=True)
     destination = output_dir / "codex-marketplace"
@@ -129,7 +132,7 @@ def build_marketplace(output_dir, *, candidate_version=None, candidate_cli_versi
     with TemporaryDirectory(prefix=".worklog-codex-marketplace-", dir=output_dir) as temporary:
         staging = Path(temporary)
         bundle = build_full_package(staging, candidate_version=candidate_version,
-                                    candidate_cli_version=candidate_cli_version)
+                                    candidate_cli_version=candidate_cli_version, macos_update_app=macos_update_app)
         root = staging / "source"
         catalog_path = root / ".agents/plugins/marketplace.json"
         catalog_path.parent.mkdir(parents=True)
@@ -174,6 +177,7 @@ def main():
     variant.add_argument("--release-assets", action="store_true", help="同时生成下载脚本和 SHA-256 校验文件。")
     parser.add_argument("--marketplace", action="store_true", help="生成可提交到 Git 分支的 Codex Marketplace 目录。")
     parser.add_argument("--candidate-cli-version", help="随包的本机 CLI／Skill 候选版本（vX.Y.Z）")
+    parser.add_argument("--macos-update-app", type=Path, help="将预编译的更新详情 App 加入随包 Skill。")
     args = parser.parse_args()
     if args.candidate_cli_version and not args.candidate_version:
         parser.error("--candidate-cli-version 需要同时指定 --candidate-version")
@@ -181,14 +185,16 @@ def main():
         parser.error("--release-assets 和 --marketplace 不能同时使用")
     output_dir = args.output_dir.resolve()
     if args.release_assets:
-        for asset in build_release_assets(output_dir):
+        for asset in build_release_assets(output_dir, macos_update_app=args.macos_update_app):
             print(asset)
     elif args.marketplace:
         print(build_marketplace(output_dir, candidate_version=args.candidate_version,
-                                candidate_cli_version=args.candidate_cli_version))
+                                candidate_cli_version=args.candidate_cli_version,
+                                macos_update_app=args.macos_update_app))
     else:
         print(build_full_package(output_dir, candidate_version=args.candidate_version,
-                                 candidate_cli_version=args.candidate_cli_version))
+                                 candidate_cli_version=args.candidate_cli_version,
+                                 macos_update_app=args.macos_update_app))
 
 
 if __name__ == "__main__":

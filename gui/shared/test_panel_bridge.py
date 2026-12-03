@@ -123,6 +123,82 @@ class PanelBridgeTests(unittest.TestCase):
         self.assertEqual(self.card("dsh", self.a), a)
         self.assertEqual(self.card("opencode", self.b), b)
 
+    def test_packaged_bridge_binds_material_requests_to_surface_project_and_span(self):
+        for client, project, other in (("dsh", self.a, self.b), ("opencode", self.b, self.a)):
+            task = self.ready(self.write(client, "dashboard", project, "task-create", title=client))["task"]
+            task = self.ready(self.write(client, "project", project, "task-start", task))["task"]
+            address = f"https://example.test/{client}?a=1&b=%2B#fragment"
+            self.cli(project[0], "record", request={
+                "operation_id": str(uuid4()), **project[1], "scope": "TASK", "task_id": task["id"],
+                "expected_revision": task["revision"], "expected_context_position": self.task(project, task["id"])["context_position"],
+                "records": [{"kind": "PROGRESS", "summary": "Material fixture", "body_md": f"🧪 {address}",
+                             "details": {"processed_scope": ["Checks"], "impacts": []}}],
+            })
+            for surface in ("dashboard", "project"):
+                with self.subTest(client=client, surface=surface):
+                    bound = {"taskId": task["id"]}
+                    if surface == "dashboard":
+                        bound["projectId"] = project[1]["project_id"]
+                    detail = self.ready(self.bridge(client, surface, "read_worklog_task_sections", bound, project))
+                    material, = detail["materials"]
+                    self.assertEqual(material["address"], address)
+                    args = {**bound, **material["sources"][0], "dataGeneration": project[1]["data_generation"],
+                            "action": "copy-path"}
+                    for changes, code in (({}, "material_invalid_action"),
+                                          ({"dataGeneration": other[1]["data_generation"]}, "project_mismatch"),
+                                          ({"start": args["start"] + 1}, "material_mismatch"),
+                                          ({"action": "other"}, "invalid_input"),
+                                          ({"projectId": other[1]["project_id"]}, "project_mismatch")):
+                        failure = self.bridge(client, surface, "access_worklog_material", {**args, **changes}, project)
+                        self.assertEqual((failure["state"], failure["code"]), ("unavailable", code))
+                    self.assertEqual(self.bridge(client, surface, "access_worklog_material", args, project)["code"],
+                                     "material_invalid_action")
+
+    def test_packaged_update_tools_share_settings_and_strict_arguments_across_clients_and_surfaces(self):
+        status, check, setting = (
+            "read_worklog_update_status", "run_worklog_update_check", "set_worklog_update_auto",
+        )
+        detail = "open_worklog_update_detail"
+        # A local CLI without Skill metadata is discovered as an unknown channel.
+        # Manual checks can classify it without querying a live release.
+        (self.scripts.parent / "SKILL.md").unlink()
+        initial = self.ready(self.bridge("dsh", "dashboard", status, {}))
+        self.assertTrue(initial["auto_enabled"])
+        self.assertFalse(initial["detail_available"])
+        row, = initial["installations"]
+        self.assertEqual((row["component"], row["status"]), ("cli", "pending"))
+        version = json.loads((self.scripts / "release-version.json").read_text())["version"]
+        self.assertEqual(row["installed_version"], version)
+        self.assertIsNotNone(row["next_auto_check_at"])
+        self.assertNotIn("evidence", row)
+        self.assertNotIn(str(self.home), json.dumps(initial))
+
+        self.assertFalse(self.ready(self.bridge("dsh", "project", setting, {"enabled": False}, self.a))["auto_enabled"])
+        self.assertEqual(self.bridge("opencode", "dashboard", check, {"trigger": "auto"})["state"], "disabled")
+        manual = self.bridge("opencode", "project", check, {"trigger": "manual"}, self.b)
+        self.assertEqual((manual["state"], manual["auto_enabled"]), ("checked", False))
+        checked, = manual["installations"]
+        self.assertEqual((checked["installation_id"], checked["status"]), (row["installation_id"], "manual"))
+        self.assertIsNotNone(checked["last_success_at"])
+        self.assertEqual(checked["last_success_status"], "manual")
+        self.assertIsNone(checked["next_auto_check_at"])
+        self.assertEqual(self.ready(self.bridge("dsh", "dashboard", status, {}))["installations"], [checked])
+
+        for client, surface, project in (("dsh", "project", self.a), ("opencode", "dashboard", None)):
+            unavailable = self.bridge(client, surface, detail, {}, project)
+            self.assertEqual((unavailable["state"], unavailable["code"]), ("unavailable", "update_detail_unavailable"))
+            for name, args in (
+                (status, None), (status, {"directory": str(self.home)}), (check, {}), (check, {"trigger": "weekly"}),
+                (check, {"trigger": "manual", "path": str(self.home)}), (setting, {"enabled": 1}),
+                (setting, {"enabled": "false"}), (setting, {"enabled": True, "projectId": "local"}),
+                (detail, {"url": "https://example.invalid"}), (detail, {"command": "open"}),
+            ):
+                with self.subTest(client=client, surface=surface, name=name, args=args):
+                    self.assertEqual(self.bridge(client, surface, name, args, project)["code"], "invalid_input")
+        self.assertTrue(self.ready(self.bridge("opencode", "dashboard", setting, {"enabled": True}))["auto_enabled"])
+        after = self.ready(self.bridge("dsh", "project", status, {}, self.a))
+        self.assertTrue(after["auto_enabled"])
+        self.assertEqual(after["installations"][0]["last_success_at"], checked["last_success_at"])
 
 if __name__ == "__main__":
     unittest.main()

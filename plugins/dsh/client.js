@@ -17,7 +17,7 @@ window.__ModuleLoader__.load({
       return response.json();
     }
 
-    function hostContext(config) {
+    function hostContext({ config, worklogTools }) {
       return {
         client: "dsh",
         locale: document.documentElement.lang || undefined,
@@ -26,6 +26,7 @@ window.__ModuleLoader__.load({
         config,
         supportsContinue: false,
         updateComponents: ["cli"],
+        worklogTools,
       };
     }
 
@@ -69,6 +70,9 @@ window.__ModuleLoader__.load({
 
         async function tool(name, args) {
           if (!isCurrent()) return staleView();
+          if (!args || typeof args !== "object" || Array.isArray(args)) {
+            return unavailable("invalid_input", "workLog 面板请求无效。");
+          }
           try {
             // 读取及写入均使用当前 iframe 的绑定。会话切换后，已提交的请求可以保存到原项目。
             return await send("/tool", { binding: assets.binding, name, arguments: args });
@@ -92,11 +96,12 @@ window.__ModuleLoader__.load({
           if (message.method === "ui/initialize") {
             reply({
               protocolVersion: "2026-01-26", hostInfo: { name: "DeepSeek Harness", version: "0.2.2-rc.5" },
-              hostCapabilities: { openLinks: {} }, hostContext: hostContext(assets.config),
+              hostCapabilities: { openLinks: {} }, hostContext: hostContext(assets),
             });
           } else if (message.method === "tools/call") {
             const admitted = isCurrent();
-            const result = await tool(message.params?.name, message.params?.arguments ?? {});
+            const result = await tool(message.params?.name,
+              message.params?.arguments === undefined ? {} : message.params.arguments);
             // 送回尚未提交请求的失效回执。已提交的旧请求由原项目读回，当前页面忽略其回执。
             if (!admitted || isCurrent()) reply(result);
           } else if (message.method === "ui/open-link" && isCurrent()) {
@@ -115,7 +120,7 @@ window.__ModuleLoader__.load({
         const observer = new MutationObserver(() => {
           const target = currentWindow();
           if (target && isCurrent()) post(target, {
-            method: "ui/notifications/host-context-changed", params: hostContext(assets.config),
+            method: "ui/notifications/host-context-changed", params: hostContext(assets),
           });
         });
         observer.observe(document.documentElement, { attributes: true, attributeFilter: ["lang"] });

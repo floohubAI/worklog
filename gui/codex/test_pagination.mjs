@@ -20,7 +20,7 @@ const task = (project, number, status) => ({
 const series = (id, first, count, status) => Array.from({ length: count }, (_, i) => task(id, first + i, status));
 const project = (id, projectName, tasks) => ({
   state: "ready", id, projectName, tasks, writable: true, path: "/fixtures/" + id,
-  generation: "generation-" + id,
+  generation: "generation-" + id, materialActions: true,
 });
 const projectA = project("A", "甲项目", [
   task("A", 26, "TODO"), ...series("A", 1, 25, "IN_PROGRESS"),
@@ -50,6 +50,57 @@ const weeks = weekBounds.map((period, index) => ({
   },
 }));
 const weekly = {latest: weeks[5].snapshot, weeks};
+
+const materialFixture = prefix => {
+  const recordId = "same-origin-id";
+  const path = `/合成 ${prefix}/报告 ${prefix}.pdf`;
+  const fileUrl = `file:///合成%20${prefix}/副本%20${prefix}.pdf`;
+  const web = `https://example.test/${prefix}?a=1#原值`;
+  const relative = "../报告/说明.md";
+  const base = `/合成 ${prefix}`;
+  const excluded = `/临时 ${prefix}/草稿  版.pdf`;
+  const body = `🧪 原文 \`${path}\`\n[参考网页](${web})\n${fileUrl}\n${"合成原文\n".repeat(25)}基准目录：${base}\n[相对说明](${relative})\n临时草稿：\`${excluded}\`\n<img src=x>`;
+  const handoff = "交接原文\n" + path;
+  const nextStep = "交接时的下一步\n" + relative;
+  const record = (source, kind, summary) => ({id: recordId, source, kind, summary: `${prefix} ${summary}`, at: "2026-11-24T05:00:00Z"});
+  const history = [record("record", "PROGRESS", "进展"), record("entry", "HANDOFF", "交接")];
+  const ref = (text, raw, address, label, kind, baseDirectory = null, excluded = false) => {
+    const start = Array.from(text.slice(0, text.indexOf(raw))).length;
+    return {field: "body", start, end: start + Array.from(raw).length, address, label, kind, baseDirectory, excluded};
+  };
+  const entryRef = ref(handoff, path, path, `报告 ${prefix}.pdf`, "absolute-path");
+  const nextRef = { ...ref(nextStep, relative, relative, "说明.md", "relative-path", base), field: "nextStep" };
+  const recordRefs = [
+    ref(body, `\`${path}\``, path, entryRef.label, "absolute-path"),
+    ref(body, `[参考网页](${web})`, web, "参考网页", "web"),
+    ref(body, fileUrl, fileUrl, `副本 ${prefix}.pdf`, "file-url"),
+    ref(body, `[相对说明](${relative})`, relative, "说明.md", "relative-path", base),
+    ref(body, `\`${excluded}\``, excluded, "草稿  版.pdf", "absolute-path", null, true),
+  ];
+  const origin = (source, {field, start, end}) => ({source, recordId, field, start, end});
+  const materials = recordRefs.filter(ref => !ref.excluded).map(({address, label, kind, baseDirectory, ...position}, index) => ({
+    address, label, kind, baseDirectory,
+    sources: [origin("record", position), ...(index === 0 ? [origin("entry", entryRef)] : [])],
+  }));
+  return {history, materials, handoff: {id: recordId, summary: `${prefix} 交接`, at: history[1].at}, originals: {
+    ["record/" + recordId]: {state: "ready", body, materials: recordRefs},
+    ["entry/" + recordId]: {state: "ready", body: handoff, nextStep, materials: [entryRef, nextRef]},
+  }};
+};
+const materialFixtures = {A1: materialFixture("A"), B1: materialFixture("B"), A56: materialFixture("A"), A2: {
+  history: [{id: "old", source: "entry", kind: "PROGRESS", summary: "旧宿主历史"}],
+  originals: {"entry/old": {state: "ready", body: "旧宿主返回 `原始路径` <strong>纯文本</strong>"}},
+}};
+const updateFixture = [
+  {component: "codex", installed_version: "gui-codex-v0.1.0", target_version: "gui-codex-v0.2.0",
+    status: "update_available", last_success_at: "2026-12-01T12:00:00Z", last_success_status: "update_available",
+    next_auto_check_at: "2000-01-01T00:00:00Z"},
+  {component: "dsh", installed_version: "1.0.0", status: "locked",
+    message: "当前安装固定在指定版本或 Git 引用。", last_success_at: "2026-11-30T06:00:00Z", last_success_status: "locked"},
+  {component: "opencode", installed_version: "<strong>0.2.1</strong>", status: "manual"},
+  {component: "cli", installed_version: "v0.6.0", status: "pending"},
+];
+
 const source = readFileSync(panelPath, "utf8");
 const directory = mkdtempSync(join(tmpdir(), "worklog-pagination-"));
 writeFileSync(join(directory, "project.html"), source);
@@ -62,8 +113,34 @@ writeFileSync(join(directory, "host.html"), [
   'const hostContext = {theme: dashboard ? "light" : "dark", locale: language.get("host") ?? (language.has("system") ? undefined : "zh-CN"), systemLocale: language.get("system")};',
   'const projects = ' + JSON.stringify(fixture) + ';',
   'const weekly = ' + JSON.stringify(weekly) + ';',
+  'const materialFixtures = ' + JSON.stringify(materialFixtures) + ';',
+  'hostContext.client = language.get("materialClient");',
+  'if (language.has("materialTool")) hostContext.worklogTools = ["access_worklog_material"];',
+  'const updateScenario = language.get("updates");',
+  'const updateTools = ["read_worklog_update_status", "run_worklog_update_check", "set_worklog_update_auto", "open_worklog_update_detail"];',
+  'if (updateScenario) hostContext.worklogTools = updateScenario === "legacy" ? ["check_worklog_update"] : updateTools;',
+  'let updateEnabled = updateScenario !== "disabled";',
+  'let updateRows = ' + JSON.stringify(updateFixture) + ';',
+  'if (updateScenario === "empty") updateRows = [];',
+  'if (updateScenario === "first") updateRows = [{...updateRows[3], next_auto_check_at: updateRows[0].next_auto_check_at}];',
+  'if (updateScenario === "fresh") updateRows[0].next_auto_check_at = "2099-01-01T00:00:00Z";',
+  'let updateCheckMode, updateSettingFailure, updateStatusHold, updateSettingHold;',
+  'let updateDetailAvailable = !language.has("nativeUnavailable");',
+  'let updateDetailLaunchFails = language.has("nativeLaunchFailure");',
+  'let resumeUpdateAuto, resumeUpdateStatus, resumeUpdateSetting;',
+  'const updateCalls = [];',
+  'const updateSnapshot = (state) => ({state, auto_enabled: updateEnabled, detail_available: updateDetailAvailable, installations: structuredClone(updateRows)});',
+  'for (const project of projects) {',
+  '  if (language.has("oldMaterialBackend")) delete project.materialActions;',
+  '  if (language.has("materials")) for (const task of project.tasks || []) task.handoff = materialFixtures[task.id]?.handoff;',
+  '}',
+  'const historyCalls = [];',
+  'const materialCalls = [];',
+  'let historyMode, resumeHistory;',
+  'let materialFailure, materialHold, resumeMaterial;',
   'const frame = document.getElementById("frame");',
-  'const view = () => dashboard ? {state: "ready", projects, readAt:"2026-11-30T06:00:00Z", weekly} : projects[0];',
+  'const currentProject = () => projects[language.get("projectId") === "B" ? 2 : 0];',
+  'const view = () => dashboard ? {state: "ready", projects, readAt:"2026-11-30T06:00:00Z", weekly} : currentProject();',
   'const post = (message) => frame.contentWindow.postMessage({jsonrpc: "2.0", ...message}, "*");',
   'window.addEventListener("message", ({data: message}) => {',
   '  if (message.method === "ui/initialize") {',
@@ -73,25 +150,102 @@ writeFileSync(join(directory, "host.html"), [
   '  } else if (message.method === "tools/call") {',
   '    const {name, arguments: args} = message.params;',
   '    let result;',
-  '    if (name.startsWith("open_worklog_")) result = view();',
+  '    if (name === "open_worklog_dashboard" || name === "open_worklog_codex_panel") result = view();',
   '    else if (name === "mutate_worklog_task" && args.command === "task-create") {',
-  '      const project = dashboard ? projects.find((item) => item.id === args.projectId) : projects[0];',
+  '      const project = dashboard ? projects.find((item) => item.id === args.projectId) : currentProject();',
   '      if (args.request.project_id !== project.id || args.request.data_generation !== project.generation) throw new Error("Wrong project identity");',
   '      const task = {id: "new", number: "T999", title: args.request.title, status: "TODO", lifecycle: "TODO", revision: 1};',
   '      project.tasks.push(task);',
   '      result = {state: "ready", task};',
   '    } else if (name === "mutate_worklog_task" && args.command === "task-set-priority") {',
-  '      const project = dashboard ? projects.find((item) => item.id === args.projectId) : projects[0];',
+  '      const project = dashboard ? projects.find((item) => item.id === args.projectId) : currentProject();',
   '      const task = project.tasks.find((item) => item.id === args.request.task_id);',
   '      if (args.request.project_id !== project.id || args.request.data_generation !== project.generation || task.revision !== args.request.expected_revision) throw new Error("Wrong write guards");',
   '      task.priority = args.request.priority;',
   '      task.revision += 1;',
   '      result = {state: "ready", task};',
   '    } else if (name === "read_worklog_task_sections") {',
-  '      const project = dashboard ? projects.find((item) => item.id === args.projectId) : projects[0];',
+  '      const project = dashboard ? projects.find((item) => item.id === args.projectId) : currentProject();',
   '      const task = [...project.tasks,...(project.archivedCompleted || [])].find(item => item.id === args.taskId);',
   '      result = {state:"ready", todos:{open:[],processed:[]},history:[],sessions:[],blockers:task?.blocked ? [{summary:"阻塞样本",blockedWork:"待联验",unblockCondition:"真实输出"}] : []};',
-  '    } else throw new Error("Unexpected tool: " + name);',
+  '      const materials = language.has("materials") && materialFixtures[task?.id];',
+  '      if (materials) { result.history = materials.history; result.materials = materials.materials; }',
+    '    } else if (name === "read_worklog_codex_handoff") {',
+    '      result = materialFixtures[args.taskId]?.originals["entry/" + args.entryId];',
+    '    } else if (name === "read_worklog_history") {',
+  '      const project = dashboard ? projects.find(item => item.id === args.projectId) : currentProject();',
+  '      if ((!dashboard && args.projectId) || !project.tasks.some(task => task.id === args.taskId)) throw new Error("Wrong history task identity");',
+  '      historyCalls.push([project.id, args.taskId, args.source, args.recordId]);',
+  '      result = materialFixtures[args.taskId].originals[args.source + "/" + args.recordId];',
+  '      if (historyMode === "hold") {',
+  '        historyMode = null;',
+  '        resumeHistory = () => post({id: message.id, result: {structuredContent: result}});',
+  '        return;',
+  '      }',
+  '      if (historyMode === "fail") {',
+  '        historyMode = null;',
+  '        result = {state: "unavailable", message: "合成原文读取失败"};',
+  '      }',
+  '    } else if (name === "access_worklog_material") {',
+  '      const project = dashboard ? projects.find(item => item.id === args.projectId) : currentProject();',
+  '      const original = materialFixtures[args.taskId]?.originals[args.source + "/" + args.recordId];',
+  '      const ref = original?.materials.find(ref => ref.field === args.field && ref.start === args.start && ref.end === args.end);',
+    '      if ((!dashboard && args.projectId) || ![...project.tasks, ...(dashboard ? project.archivedCompleted || [] : [])].some(task => task.id === args.taskId) ||',
+  '          project.generation !== args.dataGeneration || !ref || Object.hasOwn(args, "address")) throw new Error("Wrong material identity");',
+  '      materialCalls.push([project.id, args.action, args.source, args.field, ref.address]);',
+  '      result = materialFailure ? {state: "unavailable", message: materialFailure} : {state: args.action === "open" ? "opened" : "copied"};',
+  '      materialFailure = null;',
+    '      if (materialHold) {',
+    '        materialHold = false;',
+    '        resumeMaterial = () => post({id: message.id, result: {structuredContent: result}});',
+    '        return;',
+    '      }',
+    '    } else if (updateTools.includes(name) || name === "check_worklog_update") {',
+    '      updateCalls.push([name, args]);',
+    '      const reply = (value) => post({id: message.id, result: {structuredContent: value}});',
+    '      if (name === "check_worklog_update") {',
+    '        result = {state: "ready", installed_version: "v0.6.0", latest_version: "v0.7.0", status: "update_available",',
+    '          release_url: "https://github.com/floohubAI/worklog/releases/tag/v0.7.0"};',
+    '      } else if (name === updateTools[0]) {',
+    '        result = updateSnapshot("ready");',
+    '        if (updateScenario === "recover" && updateCalls.length === 1) {',
+    '          result = {state: "unavailable", message: "无法读取更新状态，请重试。"};',
+    '        }',
+    '        if (updateStatusHold || (updateScenario === "hold" && !resumeUpdateStatus)) {',
+    '          updateStatusHold = false;',
+    '          resumeUpdateStatus = () => reply(result);',
+    '          return;',
+    '        }',
+    '      } else if (name === updateTools[3]) {',
+    '        result = {state: updateDetailAvailable && !updateDetailLaunchFails ? "opened" : "unavailable"};',
+    '      } else if (name === updateTools[2]) {',
+    '        if (updateSettingFailure) result = {state: "unavailable", message: "无法保存自动检查设置，请重试。"};',
+    '        else { updateEnabled = args.enabled; result = {state: "ready", auto_enabled: updateEnabled}; }',
+    '        if (updateSettingHold) {',
+    '          updateSettingHold = false;',
+    '          resumeUpdateSetting = () => reply(result);',
+    '          return;',
+    '        }',
+    '      } else if (args.trigger === "auto") {',
+    '        result = updateSnapshot("checked");',
+    '        result.installations[0].target_version = "gui-codex-v9.0.0";',
+    '        resumeUpdateAuto = (override) => reply(override || result);',
+    '        return;',
+    '      } else if (updateCheckMode === "error") {',
+    '        result = {state: "unavailable", message: "检查更新失败，请重试。"};',
+    '      } else {',
+    '        if (updateCheckMode === "failed") {',
+    '          updateRows[0].status = "failed";',
+    '          updateRows[0].message = "查询安装渠道失败（HTTP 503）。";',
+    '        } else if (updateCheckMode === "allFailed") {',
+    '          for (const row of updateRows) { row.status = "failed"; row.message = "无法读取安装渠道的更新信息。"; }',
+    '        } else {',
+    '          updateRows[0].target_version = "gui-codex-v0.3.0";',
+    '          updateRows[0].last_success_at = "2026-12-02T12:00:00Z";',
+    '        }',
+    '        result = updateSnapshot("checked");',
+    '      }',
+    '    } else throw new Error("Unexpected tool: " + name);',
   '    post({id: message.id, result: {structuredContent: result}});',
   '  }',
   '});',
@@ -183,7 +337,8 @@ try {
     await call("Page.navigate", { url: pathToFileURL(join(directory, "host.html")).href + "?" + surface });
     const dashboard = surface.startsWith("dashboard");
     const view = dashboard ? "#dashboard-workbench" : "#tasks-view";
-    await wait(() => evaluate("Boolean(document.querySelector('iframe')?.contentDocument?.querySelector("
+    await wait(() => evaluate("location.search === " + JSON.stringify("?" + surface)
+      + " && Boolean(document.querySelector('iframe')?.contentDocument?.querySelector("
       + JSON.stringify(view + ":not([hidden])") + "))"), surface);
     if (dashboard && openTasks) await click("#tab-board");
   };
@@ -604,8 +759,366 @@ try {
         left === positions[0][0] && top > positions[i][1]), "narrow attention cards use one column");
     }
   }
+  for (const surface of ["dashboard", "project"]) {
+    for (const project of ["A", "B"]) {
+      if (surface === "project" || project === "A") {
+        await load(surface + "&materials=1&projectId=" + project, surface === "dashboard" ? 1060 : 320, 650);
+      }
+      if (surface === "dashboard") await selectProject(project);
+      const row = `.task[data-key="${project}/${project}1"]`;
+      const material = row + " .material-item";
+      const source = material + ":first-child .material-source";
+      const current = row + " .material-reference[data-current]";
+      const previousActions = await evaluate("materialCalls.length");
+      await wait(() => inside("Boolean(" + query(row) + ")"), surface + " " + project + " T001");
+      assert.equal(await text(row + " .task-number"), "T001");
+      await click(row + " .task-toggle");
+      await wait(() => inside("!" + query(row + " .materials-section") + ".hidden"), project + " materials");
+      assert.deepEqual(await inside(`[...document.querySelectorAll('${material} .material-label')].map(node => node.textContent)`),
+        [`报告 ${project}.pdf`, "参考网页", `副本 ${project}.pdf`, "说明.md"]);
+      assert.equal(await inside(query(row + " .materials-section") + ".nextElementSibling.classList.contains('history-section')"), true);
+      assert.equal(await inside(query(row + " .history-section") + ".open"), false);
+      const previousReads = await evaluate("historyCalls.length");
+      await click(source + ":first-child");
+      await wait(() => inside("document.activeElement === " + query(current)), "progress material focus");
+      assert.equal(await text(current), `报告 ${project}.pdf`);
+      assert.equal(await inside(query(current) + ".title"), `/合成 ${project}/报告 ${project}.pdf`);
+      const progress = row + " .history-entries > li:first-child .history-entry";
+      const original = row + " .history-entries > li:first-child .original-text";
+      assert.match(await text(original), /^🧪 原文 报告 [AB]\.pdf\n参考网页\n副本 [AB]\.pdf/);
+      assert.match(await text(original), /临时草稿：草稿  版\.pdf\n<img src=x>$/);
+      assert.equal(await inside(`Boolean(${query(original)}.querySelector('img'))`), false);
+      assert.equal(await inside(`Boolean(${query(progress)}?.open)`), true);
+      await click(material + ":nth-child(3) .material-source");
+      await wait(async () => (await text(current)) === `副本 ${project}.pdf`, "file URL material focus");
+      assert.equal(await inside(query(current) + ".title"), `file:///合成%20${project}/副本%20${project}.pdf`);
+      await click(material + ":nth-child(4) .material-source");
+      await wait(async () => (await text(current)) === "说明.md", "relative material focus");
+      assert.equal(await inside(query(current) + ".title"), "../报告/说明.md");
+      await click(source + ":last-child");
+      const handoff = row + " .history-entries > li:nth-child(2) .history-entry";
+      await wait(() => inside(query(handoff) + ".contains(document.activeElement)"), "handoff material focus");
+      assert.equal(await text(handoff + " .original-text"), `交接原文\n报告 ${project}.pdf`);
+      assert.deepEqual(await evaluate(`historyCalls.slice(${previousReads})`), [
+        [project, project + "1", "record", "same-origin-id"], [project, project + "1", "entry", "same-origin-id"],
+      ]);
+      assert.equal(await evaluate("materialCalls.length"), previousActions, "viewing materials never opens them");
+      await click(handoff + " .material-reference");
+      await wait(async () => (await text(handoff + " .material-status")) === "已发送打开请求。", "open handoff material");
+      await click(original + " .material-reference:nth-of-type(2)");
+      await wait(async () => (await text(progress + " .material-status")) === "已发送打开请求。", "open history URL");
+      const firstMaterial = material + ":first-child";
+      await evaluate('materialFailure = "此文件已移动、缺失或无法访问。"');
+      await click(firstMaterial + " .material-label");
+      const copy = firstMaterial + " .material-copy";
+      await wait(() => inside("!" + query(copy) + ".hidden"), "unavailable file offers original path");
+      const summaryStatus = firstMaterial + " .material-status";
+      assert.equal(await text(summaryStatus), "此文件已移动、缺失或无法访问。");
+      assert.equal(await inside("Boolean(" + query(source) + ")"), true);
+      await evaluate('materialFailure = "无法复制原路径，可以手动选中并复制。"');
+      await click(copy);
+      const originalPath = firstMaterial + " .material-original-path";
+      await wait(() => inside("!" + query(originalPath) + ".hidden"), "manual copy fallback");
+      const path = `/合成 ${project}/报告 ${project}.pdf`;
+      assert.equal(await inside(query(originalPath) + ".value"), path);
+      await click(copy);
+      await wait(async () => (await text(summaryStatus)) === "已复制原路径。", "copy retry");
+      assert.equal(await inside(query(originalPath) + ".hidden"), true);
+      await click(firstMaterial + " .material-label");
+      await wait(async () => (await text(summaryStatus)) === "已发送打开请求。", "open retry");
+      assert.deepEqual(await evaluate(`materialCalls.slice(${previousActions})`), [
+        [project, "open", "entry", "body", path],
+        [project, "open", "record", "body", `https://example.test/${project}?a=1#原值`],
+        [project, "open", "record", "body", path],
+        [project, "copy-path", "record", "body", path],
+        [project, "copy-path", "record", "body", path],
+        [project, "open", "record", "body", path],
+      ]);
+    }
+  }
+
+  const materialTask = '.task[data-key="A/A1"]';
+  const progressHistory = materialTask + " .history-entries > li:first-child .history-entry";
+  const materialSource = materialTask + " .material-item:first-child .material-source:first-child";
+  const focusedReference = progressHistory + " .material-reference[data-current]";
+  for (const [capability, enabled] of [["oldMaterialBackend", false], ["materialClient=dsh", false],
+    ["materialClient=opencode", false], ["materialClient=dsh&materialTool&oldMaterialBackend", false],
+    ["materialClient=dsh&materialTool", true], ["materialClient=opencode&materialTool", true]]) {
+    await load("project&materials=1&" + capability, 320, 650);
+    await click(materialTask + " .task-toggle");
+    await wait(() => inside("Boolean(" + query(materialSource) + ")"), capability + " material sources");
+    assert.equal(await inside(query(materialTask + " .material-label") + ".tagName"), enabled ? "BUTTON" : "SPAN", capability);
+    await click(materialSource);
+    await wait(() => inside("document.activeElement === " + query(focusedReference)), capability + " source remains focusable");
+    assert.equal(await inside(query(focusedReference) + ".tagName"), enabled ? "BUTTON" : "SPAN", capability);
+    assert.equal(await evaluate("materialCalls.length"), 0);
+  }
+
+  const directHandoff = materialTask + " .handoff";
+  await click(directHandoff + " .original-toggle");
+  const handoffBody = directHandoff + ' .material-reference[data-field="body"]';
+  const handoffNext = directHandoff + ' .material-reference[data-field="nextStep"]';
+  await wait(() => inside("Boolean(" + query(handoffNext) + ")"), "direct handoff body and next step");
+  await click(handoffBody);
+  await wait(async () => (await text(directHandoff + " .material-status")) === "已发送打开请求。", "direct handoff body opens");
+  await click(handoffNext);
+  await wait(() => evaluate("materialCalls.length === 2"), "direct handoff next step opens");
+  assert.deepEqual(await evaluate("materialCalls"), [
+    ["A", "open", "entry", "body", "/合成 A/报告 A.pdf"],
+    ["A", "open", "entry", "nextStep", "../报告/说明.md"],
+  ]);
+
+  const historyPath = "/临时 A/草稿  版.pdf";
+  const longRef = progressHistory + " .material-reference[title=" + JSON.stringify(historyPath) + "]";
+  const historyCopy = progressHistory + " .material-copy";
+  const historyInput = progressHistory + " .material-original-path";
+  const historyStatus = progressHistory + " .material-status";
+  assert.equal(await text(longRef), "草稿  版.pdf");
+  assert.equal(await inside("getComputedStyle(" + query(longRef) + ").whiteSpace"), "pre-wrap");
+  await inside(`(() => {
+    const setTimer = window.setTimeout.bind(window);
+    window.setTimeout = (callback, delay, ...args) => {
+      window.materialDelay = delay;
+      return setTimer(callback, delay, ...args);
+    };
+  })()`);
+  await evaluate('materialHold = true; materialFailure = "此文件已移动、缺失或无法访问。"');
+  await inside(query(longRef) + ".focus()");
+  await click(longRef);
+  await wait(() => evaluate("Boolean(resumeMaterial)"), "held material response");
+  assert.equal(await inside("window.materialDelay"), 35_000);
+  assert.equal(await inside("document.activeElement === " + query(longRef)), true);
+  assert.equal(await inside(query(focusedReference) + '.getAttribute("aria-disabled")'), "true");
+  await click(focusedReference);
+  assert.equal(await evaluate("materialCalls.length"), 3);
+  await evaluate("resumeMaterial()");
+  await wait(() => inside("document.activeElement === " + query(historyCopy)), "failure copy reachable from long original");
+  assert.equal(await text(historyStatus), "此文件已移动、缺失或无法访问。");
+  assert.equal(await text(progressHistory + " .material-selected"), "草稿  版.pdf");
+  assert.equal(await inside(query(focusedReference) + '.hasAttribute("aria-disabled")'), false);
+  await evaluate('materialFailure = "无法复制原路径，可以手动选中并复制。"');
+  await click(historyCopy);
+  await wait(() => inside("document.activeElement === " + query(historyInput)), "manual history copy is focused");
+  assert.deepEqual(await inside(`(() => { const input = ${query(historyInput)}; return [input.value, input.selectionStart, input.selectionEnd]; })()`),
+    [historyPath, 0, historyPath.length]);
+  assert.deepEqual(await evaluate("materialCalls.slice(2)"), [
+    ["A", "open", "record", "body", historyPath], ["A", "copy-path", "record", "body", historyPath],
+  ]);
+
+  await load("dashboard&materials=1", 1060, 650, false);
+  await click('#dashboard-project-rows tr:first-child [data-category="done"]');
+  const archivedMaterial = '.task[data-key="A/A56"]';
+  await click(archivedMaterial + " .task-toggle");
+  await wait(() => inside("Boolean(" + query(archivedMaterial + " .material-label") + ")"), "archived material actions");
+  await click(archivedMaterial + " .material-label");
+  await wait(async () => (await text(archivedMaterial + " .material-status")) === "已发送打开请求。", "archived Dashboard opens material");
+
+  async function selectDelayedSource(mode, scenario) {
+    await load("project&materials=1&scenario=" + scenario, 320, 650);
+    await click(materialTask + " .task-toggle");
+    await wait(() => inside("Boolean(" + query(materialSource) + ")"), "materials for " + scenario);
+    await evaluate("historyMode = " + JSON.stringify(mode));
+    await click(materialSource);
+  }
+  for (const [scenario, toggle] of [
+    ["close-task", materialTask + " .task-toggle"],
+    ["close-history", materialTask + " .history-section > summary"],
+    ["close-record", progressHistory + " > summary"],
+  ]) {
+    await selectDelayedSource("hold", scenario);
+    await wait(() => evaluate("Boolean(resumeHistory)"), "held history response");
+    await click(toggle);
+    await evaluate("resumeHistory()");
+    await wait(() => inside("!" + query(progressHistory + " .original-text") + ".hidden"), "delayed original text");
+    assert.equal(await inside("Boolean(" + query(focusedReference) + ")"), false, scenario);
+    assert.equal(await inside(query(progressHistory) + ".contains(document.activeElement)"), false, scenario);
+  }
+  await selectDelayedSource("fail", "retry");
+  const retryHistory = progressHistory + " .original-retry";
+  await wait(() => inside("!" + query(retryHistory) + ".hidden"), "failed original text");
+  await click(retryHistory);
+  await wait(() => inside("document.activeElement === " + query(focusedReference)), "source focus after retry");
+  assert.equal(await text(focusedReference), "报告 A.pdf");
+
+  await load("project&materials=1", 320, 650);
+  const legacy = '.task[data-key="A/A2"]';
+  await click(legacy + " .task-toggle");
+  await wait(() => inside("!" + query(legacy + " .task-sections") + ".hidden"), "old host task details");
+  assert.equal(await inside(query(legacy + " .materials-section") + ".hidden"), true);
+  await click(legacy + " .history-section summary");
+  await click(legacy + " .history-entry summary");
+  const legacyOriginal = legacy + " .history-entry .original-text";
+  await wait(() => inside("!" + query(legacyOriginal) + ".hidden"), "old host history text");
+  assert.equal(await text(legacyOriginal), "旧宿主返回 `原始路径` <strong>纯文本</strong>");
+  assert.equal(await inside(query("#check-updates") + ".hidden"), true);
+
+  const targetVersion = "#update-results .target-version";
+  const firstUpdateStatus = "#update-results .update-status";
+  const lastSuccess = "#update-results .update-success";
+  const waitForAuto = () => wait(() => evaluate("Boolean(resumeUpdateAuto)"), "pending automatic update check");
+  const waitForFeedback = (message) => wait(async () => (await text("#update-feedback")) === message, message);
+  const checked = () => inside(query("#update-auto") + ".checked");
+  await load("dashboard&updates=due", 1060, 650, false);
+  await waitForAuto();
+  assert.equal(await text("#update-results .installed-version"), "gui-codex-v0.1.0");
+  assert.equal(await text(targetVersion), "gui-codex-v0.2.0");
+  assert.equal(await text(firstUpdateStatus), "有可用更新");
+  assert.deepEqual(await inside("[...document.querySelectorAll('#update-results .update-status')].map(el => el.textContent)"),
+    ["有可用更新", "固定版本或 Git 引用", "需要手动核对", "等待首次检查"]);
+  assert.equal(await text("#update-results .update-component:nth-child(2) .update-error"), "当前安装固定在指定版本或 Git 引用。");
+  assert.deepEqual(await inside("[...document.querySelectorAll('#update-results .update-success')].slice(0, 2).map(el => el.dateTime)"),
+    ["2026-12-01T12:00:00Z", "2026-11-30T06:00:00Z"]);
+  assert.equal(await text(lastSuccess), await inside('formatTime("2026-12-01T12:00:00Z")'));
+  assert.equal(await inside("document.querySelectorAll('#updates-view a, #updates-view strong').length"), 0);
+  assert.deepEqual(await evaluate("updateCalls"), [
+    ["read_worklog_update_status", {}], ["run_worklog_update_check", {trigger: "auto"}],
+  ]);
+  await inside(`(() => {
+    const setTimer = window.setTimeout.bind(window);
+    window.setTimeout = (callback, delay, ...args) => {
+      window.updateDelay = delay;
+      return setTimer(callback, delay, ...args);
+    };
+  })()`);
+  await click("#check-updates");
+  await waitForFeedback("已检查更新。");
+  assert.equal(await inside("window.updateDelay"), 125_000);
+  const previousSuccess = await text(lastSuccess);
+  assert.equal(await inside(query(lastSuccess) + ".dateTime"), "2026-12-02T12:00:00Z");
+  await evaluate("resumeUpdateAuto()");
+  await evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
+  assert.equal(await text(targetVersion), "gui-codex-v0.3.0");
+  await evaluate('updateCheckMode = "failed"');
+  await click("#check-updates");
+  await waitForFeedback("部分组件的最近一次检查失败。");
+  assert.equal(await text(firstUpdateStatus), "上次检查失败");
+  assert.equal(await text("#update-results .update-error"), "查询安装渠道失败（HTTP 503）。");
+  assert.equal(await text(targetVersion), "gui-codex-v0.3.0");
+  assert.equal(await text(lastSuccess), previousSuccess);
+  assert.equal(await text("#update-results .update-previous dd"), "有可用更新");
+  await evaluate('updateCheckMode = "allFailed"');
+  await click("#check-updates");
+  await waitForFeedback("所有组件的最近一次检查失败。");
+  await evaluate('updateCheckMode = "error"');
+  await click("#check-updates");
+  await waitForFeedback("检查更新失败，请重试。");
+  assert.equal(await text(targetVersion), "gui-codex-v0.3.0");
+
+  await load("project&updates=hold", 320, 650);
+  assert.ok((await rowKeys()).length);
+  await waitForFeedback("正在读取更新状态…");
+  await evaluate("resumeUpdateStatus()");
+  await waitForAuto();
+  assert.equal(await text(targetVersion), "gui-codex-v0.2.0");
+  assert.equal(await checked(), true);
+  await evaluate("updateSettingHold = true");
+  await click("#update-auto");
+  await waitForFeedback("正在保存自动检查设置…");
+  assert.equal(await checked(), false);
+  assert.equal(await inside(query("#update-auto") + ".disabled"), true);
+  await wait(() => evaluate("Boolean(resumeUpdateSetting)"), "pending automatic setting save");
+  await evaluate("resumeUpdateSetting()");
+  await wait(() => inside("!" + query("#update-auto") + ".disabled"), "automatic setting updated");
+  assert.deepEqual(await evaluate("updateCalls.slice(2)"), [
+    ["set_worklog_update_auto", {enabled: false}], ["read_worklog_update_status", {}],
+  ]);
+  assert.equal(await checked(), false);
+  await evaluate("resumeUpdateAuto()");
+  await evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
+  assert.equal(await checked(), false);
+  assert.equal(await text(targetVersion), "gui-codex-v0.2.0");
+  await evaluate("updateStatusHold = true");
+  await click("#refresh");
+  await wait(() => evaluate("updateCalls.length === 5"), "refresh read status");
+  await wait(() => inside("!" + query("#refresh") + ".disabled"), "tasks refresh while status is suspended");
+  await click("#check-updates");
+  await waitForFeedback("已检查更新。");
+  assert.equal(await checked(), false);
+  assert.equal(await text(targetVersion), "gui-codex-v0.3.0");
+  await evaluate("resumeUpdateStatus()");
+  await evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
+  assert.equal(await text(targetVersion), "gui-codex-v0.3.0");
+  await evaluate("updateSettingFailure = true");
+  await click("#update-auto");
+  await waitForFeedback("无法保存自动检查设置，请重试。");
+  assert.equal(await checked(), false);
+
+  for (const scenario of ["empty", "disabled", "fresh"]) {
+    await load("dashboard&updates=" + scenario, 1060, 650, false);
+    await wait(() => inside("!" + query("#update-auto") + ".disabled"), "loaded update setting");
+    assert.equal(await inside(query("#update-empty") + ".hidden"), scenario !== "empty");
+    assert.deepEqual(await evaluate("updateCalls"), [["read_worklog_update_status", {}]]);
+  }
+  await load("project&updates=first", 320, 650);
+  await waitForAuto();
+  assert.equal(await text(firstUpdateStatus), "等待首次检查");
+  await evaluate(`resumeUpdateAuto({state: "checked", auto_enabled: true, installations: [{
+    component: "cli", installed_version: "v0.6.0", target_version: "v0.7.0",
+    status: "update_available", last_success_at: "2026-12-02T12:00:00Z"
+  }]})`);
+  await wait(async () => (await text(firstUpdateStatus)) === "有可用更新", "automatic first result displayed");
+  assert.equal(await text(targetVersion), "v0.7.0");
+
+  await load("dashboard&updates=due&receipt=disabled", 1060, 650, false);
+  await waitForAuto();
+  await evaluate('resumeUpdateAuto({state: "disabled", auto_enabled: false, installations: []})');
+  await wait(async () => !(await checked()), "setting from disabled automatic receipt");
+  assert.equal(await text(targetVersion), "gui-codex-v0.2.0");
+
+  await load("dashboard&updates=recover", 1060, 650, false);
+  await waitForFeedback("无法读取更新状态，请重试。");
+  await click("#refresh");
+  await wait(() => inside(query(targetVersion) + '?.textContent === "gui-codex-v0.2.0"'), "status recovery after refresh");
+  assert.deepEqual(await evaluate("updateCalls"), [
+    ["read_worklog_update_status", {}], ["read_worklog_update_status", {}],
+  ]);
+
+  for (const surface of ["dashboard", "project"]) {
+    const detail = "#open-update-detail";
+    const feedback = "#update-detail-feedback";
+    await load(surface + "&updates=fresh&nativeUnavailable", 650, 650, false);
+    await wait(() => inside("!" + query(feedback) + ".hidden"), "native component unavailable");
+    assert.equal(await inside(query(detail) + ".hidden"), false);
+    assert.equal(await text(firstUpdateStatus), "有可用更新");
+    await load(surface + "&updates=fresh&nativeLaunchFailure", 650, 650, false);
+    const versions = ".installed-version, .target-version";
+    const shownVersions = () => inside(`Array.from(document.querySelectorAll("${versions}"), el => el.textContent)`);
+    await wait(async () => (await shownVersions()).length > 0, "native component present and versions loaded");
+    assert.equal(await inside(query(feedback) + ".hidden"), true);
+    const expectedVersions = await shownVersions();
+    await click(detail);
+    const detailCalls = 'updateCalls.filter(([name]) => name === "open_worklog_update_detail")';
+    await wait(() => inside("!" + query(feedback) + ".hidden"), "installed native component failed to open");
+    assert.equal(await text(feedback), "本机的 workLog 更新详情不可用。");
+    assert.deepEqual(await shownVersions(), expectedVersions);
+    await evaluate("updateDetailLaunchFails = false");
+    await click(detail);
+    await wait(() => inside(query(feedback) + ".hidden"), "native detail opens");
+    assert.deepEqual(await evaluate(detailCalls), [
+      ["open_worklog_update_detail", {}], ["open_worklog_update_detail", {}],
+    ]);
+    assert.deepEqual(await shownVersions(), expectedVersions);
+    assert.equal(await text(firstUpdateStatus), "有可用更新");
+  }
+
+  for (const [surface, client] of [["dashboard", "dsh"], ["project", "opencode"]]) {
+    await load(surface + "&updates=legacy&materialClient=" + client, 1060, 650, false);
+    assert.deepEqual(await evaluate("updateCalls"), []);
+    assert.equal(await inside(query("#update-auto-control") + ".hidden"), true);
+    assert.equal(await inside(query("#open-update-detail") + ".hidden"), true);
+    await click("#check-updates");
+    await waitForFeedback("已检查更新。");
+    assert.deepEqual(await evaluate("updateCalls"), [["check_worklog_update", {component: "cli"}]]);
+    assert.equal(await text("#update-results .installed-version"), "v0.6.0");
+    assert.equal(await text(targetVersion), "v0.7.0");
+    assert.equal(await text(firstUpdateStatus), "有可用更新");
+    assert.equal(await inside("document.querySelectorAll('#updates-view a').length"), 0);
+    await click("#refresh");
+    await wait(() => inside("!" + query("#refresh") + ".disabled"), "legacy task refresh");
+    assert.deepEqual(await evaluate("updateCalls"), [["check_worklog_update", {component: "cli"}]]);
+  }
   assert.deepEqual(exceptions, []);
-  console.log("PASS Dashboard 与项目侧栏 Chromium 工作台、周报、归档和阻塞下钻、响应式需关注、原有分页与筛选。");
+  console.log("PASS Dashboard 与项目侧栏 Chromium 更新检查、资料打开、原路径复制、回源、工作台、周报、归档和阻塞下钻、分页与筛选。");
 } finally {
   clearTimeout(timeout);
   browser.kill();

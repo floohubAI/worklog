@@ -13,6 +13,7 @@ if __name__ == "__main__":
     sys.dont_write_bytecode = True
 
 from worklog_context import context, record, record_get
+import worklog_followup
 
 from worklog_store import (
     CAPABILITIES, PROTOCOL_VERSION, TASK_LIFECYCLE_WRITES, TASK_PRIORITIES, WorklogError,
@@ -35,6 +36,8 @@ EXIT_CODES = {
     "task_state_conflict": 4, "invalid_evidence": 4, "task_blocked": 4,
     "todo_disposition_required": 4,
     "project_not_registered": 3, "invalid_registry": 4, "project_registration_failed": 4,
+    "followup_setup_failed": 4, "invalid_followup_config": 4, "invalid_followup_instructions": 4,
+    "invalid_followup_source": 4, "followup_not_authorized": 4,
     "database_busy": 5,
 }
 
@@ -46,13 +49,27 @@ class Parser(argparse.ArgumentParser):
 
 def arguments(argv):
     parser = Parser(description=__doc__)
-    parser.add_argument("--project", default=".", help="existing project directory (default: current directory)")
+    parser.add_argument("--project", help="existing project directory (default: current directory)")
     parser.add_argument("--version", action="version", version=f"workLog CLI protocol {PROTOCOL_VERSION}")
     parser.add_argument("--protocol-version", choices=(PROTOCOL_VERSION,),
                         help=f"explicitly select the public read protocol (default: {PROTOCOL_VERSION})")
     commands = parser.add_subparsers(dest="command", required=True)
-    for command in ("init", *WRITES, "identity", "snapshot"):
+    for command in (*WRITES, "identity", "snapshot"):
         commands.add_parser(command)
+    record_command = commands.choices["record"]
+    record_command.add_argument("--automatic", action="store_true", help="use local automatic follow-up permission")
+    record_command.add_argument("--work-dir", help="exact session work root for automatic follow-up")
+    init = commands.add_parser("init")
+    init.add_argument("--enable-followup", action="store_true", help="authorize local automatic follow-up")
+    followup = commands.add_parser("followup").add_subparsers(dest="followup_command", required=True)
+    for name in ("preview", "apply", "status"):
+        followup.add_parser(name).add_argument("--work-dir", required=True)
+    followup.add_parser("disable")
+    for name in ("apply", "disable"):
+        followup.choices[name].add_argument("--project-id", required=True)
+        followup.choices[name].add_argument("--data-generation", required=True)
+    followup.choices["apply"].add_argument("--write-instructions", action="store_true")
+    followup.choices["apply"].add_argument("--enable", action="store_true")
     commands.add_parser("release-version", help="read the installed CLI and Skill release version")
     commands.add_parser("weekly-settings", help="read effective Dashboard weekly snapshot settings")
     commands.add_parser("check-update", help="check GitHub Releases for a CLI and Skill update")
@@ -92,6 +109,17 @@ def arguments(argv):
     args = parser.parse_args(argv)
     if args.protocol_version is not None and args.command not in CAPABILITIES:
         parser.error("Protocol 2.0 is available only for public read commands.")
+    if args.command == "followup":
+        if args.followup_command != "status" and not args.project:
+            parser.error("Select --project explicitly before the followup command.")
+        return args
+    if args.command == "record":
+        if args.automatic and (not args.project or not args.work_dir):
+            parser.error("Select --project and --work-dir explicitly for automatic records.")
+        if not args.automatic and args.work_dir is not None:
+            parser.error("Use --work-dir with --automatic.")
+    if args.project is None:
+        args.project = "."
     return args
 
 
@@ -149,9 +177,24 @@ def execute(args):
         if args.projects_command == "move":
             return None, move_project(args.previous_project, args.project, args.project_id)
         return None, remove_project(args.project, args.project_id)
+    if command == "followup":
+        if args.followup_command == "status":
+            return worklog_followup.status(args.work_dir, project_path=args.project)
+        if args.followup_command == "preview":
+            return worklog_followup.preview(args.project, args.work_dir)
+        if args.followup_command == "disable":
+            return worklog_followup.disable(args.project, args.project_id, args.data_generation)
+        return worklog_followup.apply(args.project, args.work_dir, args.project_id, args.data_generation,
+                                     write_instructions=args.write_instructions, enable=args.enable)
+    if command == "record" and args.automatic:
+        return worklog_followup.automatic_record(args.project, args.work_dir, request_json())
     path = project_db(args.project)
     if command == "init":
-        return initialize(path, request_json(), on_create=register_new_project)
+        project, result = initialize(path, request_json(), on_create=register_new_project)
+        root = str(path.parent.parent)
+        worklog_followup.apply(root, root, project["project_id"], project["data_generation"],
+                              write_instructions=True, enable=args.enable_followup)
+        return project, result
     if not path.is_file():
         raise WorklogError("not_initialized", "No workLog database at the supplied project location.")
     if command == "backup":

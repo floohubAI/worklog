@@ -3,10 +3,13 @@
 from argparse import Namespace
 from contextlib import closing
 import hashlib
+from io import BytesIO
 import json
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
+from threading import Event
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 from uuid import uuid4
@@ -20,7 +23,7 @@ from worklog_store import (
     WorklogError, connect, initialize, metadata, project_db, read_request, task_position, task_row,
 )
 from project_panel import PanelError, read_handoff, read_history, task_sections, view_project
-from server import respond
+from server import main, respond
 
 
 class ProjectPanelTests(unittest.TestCase):
@@ -250,6 +253,133 @@ class ProjectPanelTests(unittest.TestCase):
                 self.assertEqual(call("cli", "other-chat")["state"], "unavailable")
                 self.assertEqual([args.args for args in skill.call_args_list], [("test-chat",), ("test-chat",)])
                 read.assert_not_called()
+
+    def test_shared_update_tools_are_app_only_and_global_or_thread_bound(self):
+        status, check, setting = (
+            "read_worklog_update_status", "run_worklog_update_check", "set_worklog_update_auto",
+        )
+        global_panel, thread_panel = {}, {"threadId": "chat-a"}
+        thread = {"threadId": "chat-a"}
+        detail = "open_worklog_update_detail"
+
+        def call(panel, name, arguments, meta=None):
+            params = {"name": name, "arguments": arguments}
+            if meta is not None:
+                params["_meta"] = meta
+            result = respond({"id": 2, "method": "tools/call", "params": params}, panel)
+            return result.get("result", {}).get("structuredContent", result.get("error"))
+
+        toc = respond({"id": 1, "method": "tools/list"}, global_panel)["result"]["tools"]
+        advertised = {tool["name"]: tool for tool in toc}
+        for name in (status, check, setting, detail, "check_worklog_update"):
+            self.assertEqual(advertised[name]["_meta"]["ui"]["visibility"], ["app"])
+            self.assertFalse(advertised[name]["inputSchema"]["additionalProperties"])
+        with patch("panel_tools.open_detail", return_value={"state": "opened"}) as open_native:
+            self.assertEqual(call(global_panel, detail, {}), {"state": "opened"})
+            self.assertEqual(call(thread_panel, detail, {}, thread), {"state": "opened"})
+            self.assertEqual(call(thread_panel, detail, {}, {"threadId": "chat-b"})["state"], "unavailable")
+            for field in ("path", "url", "command"):
+                failure = call(global_panel, detail, {field: "/synthetic"})
+                self.assertEqual(failure["code"], "invalid_input")
+            self.assertEqual(open_native.call_count, 2)
+        snapshot = {"state": "ready", "auto_enabled": False, "installations": [{
+            "installation_id": "dsh:fixture", "component": "dsh", "installed_version": "1.0.0",
+            "fingerprint": "private", "evidence": {"installed_path": "/synthetic/private"},
+            "target": {"version": "2.0.0", "asset_url": "https://example.invalid/private"},
+            "status": "failed", "message": "查询安装渠道失败（HTTP 503）。",
+            "last_success": {"at": "2026-12-01T00:00:00Z", "status": "update_available", "id": "private"},
+            "next_auto_check_at": "2026-12-02T00:30:00Z",
+        }]}
+        with patch("panel_tools.worklog_update.status", return_value=snapshot) as read, \
+                patch("panel_tools.worklog_update.check", side_effect=[
+                    {**snapshot, "state": "checked"}, OSError("Cannot read /synthetic/private"),
+                ]) as run, patch("panel_tools.worklog_update.set_auto",
+                                 return_value={"state": "ready", "auto_enabled": True}) as save:
+            global_status = call(global_panel, status, {})
+            self.assertEqual(call(thread_panel, status, {}, thread), global_status)
+            for meta in (None, {"threadId": "chat-b"}):
+                self.assertEqual(call(thread_panel, status, {}, meta)["state"], "unavailable")
+            self.assertEqual(call(global_panel, check, {"trigger": "manual"})["state"], "checked")
+            failed = call(thread_panel, check, {"trigger": "auto"}, thread)
+            self.assertEqual(failed["code"], "update_unavailable")
+            self.assertEqual(failed["installations"], global_status["installations"])
+            self.assertNotIn("private", json.dumps(failed))
+            row, = failed["installations"]
+            self.assertEqual(row, {
+                "installation_id": "dsh:fixture", "component": "dsh", "installed_version": "1.0.0",
+                "target_version": "2.0.0", "status": "failed", "message": "查询安装渠道失败（HTTP 503）。",
+                "last_success_at": "2026-12-01T00:00:00Z", "last_success_status": "update_available",
+                "next_auto_check_at": "2026-12-02T00:30:00Z",
+            })
+            self.assertTrue(call(thread_panel, setting, {"enabled": True}, thread)["auto_enabled"])
+            for name, args in ((status, {"path": "/synthetic"}), (check, {"trigger": "auto", "home": "/synthetic"}),
+                               (setting, {"enabled": 1}), (setting, {"enabled": "true"})):
+                self.assertEqual(call(global_panel, name, args)["code"], -32602)
+            self.assertEqual(read.call_count, 3)
+            self.assertEqual([args.args for args in run.call_args_list], [("manual",), ("auto",)])
+            save.assert_called_once_with(True)
+
+    def test_stdio_delivers_status_and_tasks_while_both_check_workers_wait(self):
+        entered = {trigger: Event() for trigger in ("auto", "manual")}
+        detail_entered = Event()
+        sent = {request_id: Event() for request_id in (3, 4)}
+        release = Event()
+        snapshot = {"state": "ready", "auto_enabled": True, "installations": []}
+
+        def suspended_check(trigger):
+            entered[trigger].set()
+            self.assertTrue(release.wait(10), "test did not release the suspended query")
+            return {**snapshot, "state": "checked"}
+
+        def suspended_open():
+            detail_entered.set()
+            self.assertTrue(release.wait(10), "test did not release the native open request")
+            return {"state": "opened"}
+
+        def request(request_id, name, arguments):
+            return json.dumps({"jsonrpc": "2.0", "id": request_id, "method": "tools/call",
+                               "params": {"name": name, "arguments": arguments,
+                                          "_meta": {"threadId": "test-chat"}}}).encode() + b"\n"
+
+        def requests():
+            try:
+                yield request(1, "run_worklog_update_check", {"trigger": "auto"})
+                yield request(2, "run_worklog_update_check", {"trigger": "manual"})
+                for event in entered.values():
+                    self.assertTrue(event.wait(5), "check workers did not enter controlled calls")
+                yield request(5, "open_worklog_update_detail", {})
+                self.assertTrue(detail_entered.wait(5), "detail open waited behind a suspended query")
+                yield request(3, "read_worklog_update_status", {})
+                yield request(4, "open_worklog_codex_panel", {})
+                for event in sent.values():
+                    self.assertTrue(event.wait(5), "status or task response waited behind a suspended query")
+            finally:
+                release.set()
+
+        class ResponseStream(BytesIO):
+            def write(self, payload):
+                count = super().write(payload)
+                request_id = json.loads(payload)["id"]
+                if request_id in sent:
+                    sent[request_id].set()
+                return count
+
+        output = ResponseStream()
+        with patch("server.sys.stdin", SimpleNamespace(buffer=requests())), \
+                patch("server.sys.stdout", SimpleNamespace(buffer=output)), \
+                patch("panel_tools.worklog_update.status", return_value=snapshot), \
+                patch("panel_tools.installed_app", return_value=None), \
+                patch("panel_tools.worklog_update.check", side_effect=suspended_check), \
+                patch("panel_tools.open_detail", side_effect=suspended_open), \
+                patch("server.view_project", return_value=({"state": "ready", "tasks": [{"id": "task-a"}]}, "project-a")):
+            main()
+        replies = [json.loads(line) for line in output.getvalue().splitlines()]
+        self.assertEqual({item["id"] for item in replies[:2]}, {3, 4})
+        results = {item["id"]: item["result"]["structuredContent"] for item in replies}
+        self.assertEqual(results[3], {**snapshot, "detail_available": False})
+        self.assertEqual(results[4]["tasks"], [{"id": "task-a"}])
+        self.assertEqual(results[5], {"state": "opened"})
+        self.assertEqual((results[1]["state"], results[2]["state"]), ("checked", "checked"))
 
 
 if __name__ == "__main__":

@@ -6,8 +6,8 @@ from pathlib import Path
 import sys
 
 from panel_tools import (
-    READ_ERRORS, TASK_TOOLS, PanelError, adapter_result,
-    run_task_tool, valid_arguments,
+    READ_ERRORS, TASK_TOOLS, UPDATE_TOOLS, PanelError, adapter_result,
+    run_task_tool, run_update_tool, valid_arguments,
 )
 from project_panel import dashboard_target, locate_project, open_project, project_key, view_dashboard, view_project
 from worklog_release import check_update, read_release_version
@@ -55,6 +55,8 @@ def call(request):
             manifest = Path(__file__).with_name("release-version.json")
             data = {"state": "ready", "component": "cli",
                     **check_update("cli", read_release_version(manifest))}
+        elif name in UPDATE_TOOLS and valid_arguments(UPDATE_TOOLS[name], arguments):
+            data = run_update_tool(UPDATE_TOOLS[name], arguments)
         else:
             tool = TASK_TOOLS.get(name)
             if tool is None or not valid_arguments(tool, arguments):

@@ -9,6 +9,7 @@ const token = (ctx) => Ipc.define({ id: `${ctx.id}.probe`, methods: {
   schedule: { output: Schema.String },
   evaluate: { input: Schema.String, output: Schema.String },
   pointer: { input: Schema.String },
+  materialReceipt: { input: Schema.String, output: Schema.String },
   task: { input: Schema.String, output: Schema.String },
   lock: {}, unlock: {},
   asset: { input: Schema.String, output: Schema.String },
@@ -64,19 +65,21 @@ function main(ctx) {
       return "null";
     },
     async pointer(payload, caller) {
-      const { selector, host } = JSON.parse(payload);
+      const { selector, host, surface } = JSON.parse(payload);
       const window = ctx.windows.get(caller.window);
       const web = window?.webContents;
       if (!web) throw new Error("验收窗口不可用");
+      if (ctx.options.materials) web.setBackgroundThrottling?.(false);
       let target = web.mainFrame;
       if (!host) {
         for (const item of web.mainFrame.framesInSubtree) {
           if (item.url === "about:srcdoc"
-            && await item.executeJavaScript("document.documentElement.dataset.surface") === "dashboard") {
+            && await item.executeJavaScript("document.documentElement.dataset.surface") === surface) {
             target = item;
             break;
           }
         }
+        if (target === web.mainFrame) throw new Error("验收资料所在 iframe 不可用");
       }
       const inner = await target.executeJavaScript(`(() => {
         const element = document.querySelector(${JSON.stringify(selector)});
@@ -85,11 +88,12 @@ function main(ctx) {
         const box = element.getBoundingClientRect();
         return { x: box.left + box.width / 2, y: box.top + box.height / 2, width: innerWidth, height: innerHeight };
       })()`);
-      if (!inner) throw new Error("找不到 Dashboard 鼠标测试目标");
+      if (!inner) throw new Error(`找不到鼠标测试目标 ${selector}`);
       let point = { x: inner.x, y: inner.y };
       if (!host) {
         const outer = await web.mainFrame.executeJavaScript(`(() => {
-          const frame = document.querySelector('iframe[title="workLog Dashboard"]');
+          const frame = [...document.querySelectorAll('iframe')].find(frame =>
+            frame.srcdoc.includes(${JSON.stringify(`data-surface="${surface}"`)}) && frame.getBoundingClientRect().width);
           if (!frame) return null;
           const box = frame.getBoundingClientRect();
           return { left: box.left, top: box.top, width: box.width, height: box.height };
@@ -103,7 +107,7 @@ function main(ctx) {
       const hit = await web.mainFrame.executeJavaScript(
         `document.elementFromPoint(${point.x}, ${point.y})?.tagName`,
       );
-      record(JSON.stringify({ phase: "dashboard-pointer-target", selector, hit }));
+      record(JSON.stringify({ phase: "pointer-target", surface, selector, hit }));
       web.debugger.attach("1.3");
       try {
         await web.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseMoved", ...point });
@@ -112,6 +116,23 @@ function main(ctx) {
       } finally {
         web.debugger.detach();
       }
+    },
+    materialReceipt(payload) {
+      if (!ctx.options.materials) throw new Error("资料验收未启用");
+      const { kind, clipboardBefore, expected } = JSON.parse(payload);
+      if (kind === "clipboard") {
+        const executable = join(root, "clipboard");
+        const state = join(root, "clipboard-state.json");
+        const options = { encoding: "utf8", timeout: 5000 };
+        if (clipboardBefore === undefined) return execFileSync(executable, ["guard", state], options);
+        if (!fixtures.some(({ material }) => [material.missing, material.noBase].includes(expected))) {
+          throw new Error("剪贴板回读只允许合成失败路径");
+        }
+        return execFileSync(executable, ["confirm", state, String(clipboardBefore), expected], options);
+      }
+      const name = kind === "file" ? "file-receipts.jsonl" : "browser-receipts.jsonl";
+      const text = readFileSync(join(root, name), "utf8");
+      return JSON.stringify(text.slice(0, text.lastIndexOf("\n") + 1).trim().split("\n").filter(Boolean).map(JSON.parse));
     },
     lock() {
       return new Promise((resolve, reject) => {
@@ -160,7 +181,7 @@ function setup(ctx) {
   const frame = async (code) => JSON.parse(await probe.evaluate(JSON.stringify({ surface,
     script: `(()=>{const q=(s)=>document.querySelector(s);return (${code});})()`,
   })));
-  const mouse = (selector, host = false) => probe.pointer(JSON.stringify({ selector, host }));
+  const mouse = (selector, host = false) => probe.pointer(JSON.stringify({ selector, host, surface }));
   const click = async (selector) => {
     if (surface === "dashboard") {
       await until(() => frame(`!!q(${JSON.stringify(selector)})`), selector);
@@ -177,6 +198,100 @@ function setup(ctx) {
   const showLabel=(label)=>[...document.querySelectorAll('button,[role="button"]')].find((button)=>
     [button.getAttribute("aria-label"),button.getAttribute("title"),button.textContent.trim()].includes(label)
       && button.getBoundingClientRect().width>0 && button.getBoundingClientRect().height>0);
+  async function openSidebar(selected, index) {
+    surface = "project";
+    ctx.tabs.open({server:"sidecar",id:selected.sessionId},{focus:true});
+    const session=await until(()=>ctx.sessions.current()?.id===selected.sessionId && ctx.sessions.current(),"session route");
+    await observe("session",{directory:session.directory,id:session.id});
+    const menu=await until(()=>ctx.layout.side.menu().find((item)=>item.title==="workLog Project"||item.title==="workLog 项目侧栏"),"workLog menu contribution");
+    if (ctx.layout.state("worklog-opencode-gui:project",session)==="closed") {
+      if (!ctx.layout.side.opened(session)) ctx.layout.side.toggle(session);
+      const entry=await until(()=>showLabel(menu.title),"visible side entry");
+      entry.click();
+    }
+    await until(()=>frame(`document.documentElement.dataset.surface === "project" && document.body.innerText.includes('Fixture ${index===0?'A':'B'} T001')`),"actual sidebar data");
+    await observe("sidebar-data",{directory:session.directory,asset:await sharedSource("project"),text:await frame('document.body.innerText.slice(0,200)')});
+  }
+  async function materialActions(fixture) {
+    const { material, project_id: projectId, task } = fixture;
+    const row = `.task[data-key="${projectId}/${task.task_id}"]`;
+    const label = (address) => `${row} .material-label[title=${JSON.stringify(address)}]`;
+    const item = (address) => `${row} .material-item:has(.material-label[title=${JSON.stringify(address)}])`;
+    const origin = `${row} .history-section .material-reference[data-current]`;
+    const read = async (kind, clipboardBefore, expected) =>
+      JSON.parse(await probe.materialReceipt(JSON.stringify({ kind, clipboardBefore, expected })));
+    await click(`${row} .task-toggle`);
+    await until(() => frame(`!!q(${JSON.stringify(label(material.file))})`), "合成资料汇总");
+    await frame(`(() => {
+      window.materialReplies ||= [];
+      if (!window.materialObserver) {
+        window.materialObserver = true;
+        document.addEventListener("click", (event) => {
+          if (event.target.closest(".material-open,.material-copy")) window.materialTrusted = event.isTrusted;
+        }, true);
+        window.addEventListener("message", (event) => {
+          const response = event.data?.result?.structuredContent;
+          if (event.source === parent && ["opened", "copied", "unavailable"].includes(response?.state)) window.materialReplies.push({
+            state: response.state, code: response.code, trusted: window.materialTrusted,
+          });
+        });
+      }
+      return true;
+    })()`);
+    async function act(entry, selector, state, kind, expected) {
+      const replyIndex = await frame("window.materialReplies.length");
+      const baseline = kind && kind !== "clipboard" ? (await read(kind)).length : 0;
+      await until(() => frame(`Boolean(q(${JSON.stringify(selector)})?.getClientRects().length)`), selector);
+      const clipboardBefore = kind === "clipboard" ? await read(kind) : undefined;
+      await mouse(selector);
+      const reply = await until(() => frame(`window.materialReplies[${replyIndex}]`), `${entry} ${selector}`);
+      if (!reply.trusted || reply.state !== state) throw Error(JSON.stringify(reply));
+      let received;
+      if (kind === "clipboard") {
+        received = await read(kind, clipboardBefore, expected);
+      } else if (kind) {
+        received = await until(async () => {
+          const value = await read(kind);
+          const newest = value[baseline];
+          if (kind === "file") {
+            return newest?.body === expected.body && [newest.path, "/private" + newest.path].includes(expected.path) && newest;
+          }
+          return JSON.stringify(newest) === JSON.stringify(expected) && newest;
+        }, `${entry} 系统接收 ${kind}`);
+      }
+      await observe("material-action", { surface, projectId, taskId: task.task_id, entry, messageState: reply.state,
+        code: reply.code, trusted: reply.trusted, received, clipboardBefore,
+        clipboardValue: kind === "clipboard" ? received : undefined });
+      return reply;
+    }
+    const file = { path: material.file, body: material.body };
+    if (await frame(`q(${JSON.stringify(label(material.file))}).textContent`) !== material.file.split("/").pop()) {
+      throw Error("资料名称应只显示文件名及扩展名");
+    }
+    await act("汇总绝对路径", label(material.file), "opened", "file", file);
+    await act("汇总网页", label(material.url), "opened", "browser", material.receivedUrl);
+    await act("汇总文件 URL", label(material.fileUrl), "opened", "file", file);
+    for (const [address, source, caption] of [[material.file, ":first-child", "合成交接"],
+      [material.file, ":last-child", "Fixture验收依据"], [material.relative, "", "合成交接"]]) {
+      await click(`${item(address)} .material-source${source}`);
+      await until(() => frame(`q(${JSON.stringify(origin)})?.title === ${JSON.stringify(address)}
+        && q(${JSON.stringify(origin)})?.closest('.history-entry').querySelector('.history-caption').textContent === ${JSON.stringify(caption)}`), "资料回源");
+      await act(`原文文件 ${caption}`, origin, "opened", "file", file);
+    }
+    const originalUrl = `${row} .history-entry[open] .material-reference[title=${JSON.stringify(material.url)}]`;
+    await act("原文网页", originalUrl, "opened", "browser", material.receivedUrl);
+    for (const [address, name, expectedCode] of [[material.missing, "失效路径", "material_file_unavailable"],
+      [material.noBase, "无基准路径", "material_base_missing"]]) {
+      const summary = await act(`汇总${name}`, label(address), "unavailable");
+      if (summary.code !== expectedCode) throw Error(summary.code);
+      await act(`汇总复制${name}`, `${item(address)} .material-copy`, "copied", "clipboard", address);
+      await click(`${item(address)} .material-source`);
+      await until(() => frame(`q(${JSON.stringify(origin)})?.title === ${JSON.stringify(address)}`), `${name}回源`);
+      const history = await act(`原文${name}`, origin, "unavailable");
+      if (history.code !== expectedCode) throw Error(history.code);
+      await act(`原文复制${name}`, `${row} .history-entry[open] .material-copy:not([hidden])`, "copied", "clipboard", address);
+    }
+  }
   void (async()=>{
     await observe("setup",{version:ctx.app.version});
     await until(()=>ctx.layout.ready() && ctx.servers.get("sidecar")?.connected,"ui ready");
@@ -204,6 +319,20 @@ function setup(ctx) {
         return state.registered && state.plist && state;
       }, "首次打开 Dashboard 注册后台任务");
       await observe("schedule-after-dashboard", schedule);
+    }
+    if (ctx.options.materials) {
+      const fixtures = JSON.parse(await probe.fixtures());
+      await click("#tab-board");
+      await until(() => frame('!q("#tasks-view").hidden'), "Dashboard 任务列表");
+      for (const fixture of fixtures) await materialActions(fixture);
+      await mouse('[aria-label="workLog Dashboard"] > button', true);
+      await until(() => !document.querySelector('iframe[title="workLog Dashboard"]'), "Dashboard 鼠标关闭");
+      for (const [index, fixture] of fixtures.entries()) {
+        await openSidebar(fixture, index);
+        await materialActions(fixture);
+      }
+      await observe("done", { surfaces: 2, projects: 2 });
+      return;
     }
     await click("#tab-weekly");
     await until(() => frame(`!q("#dashboard-weekly").hidden && q("#tab-weekly").ariaSelected === "true"`
@@ -239,22 +368,7 @@ function setup(ctx) {
     await add(0,"dashboard");
     await mouse('[aria-label="workLog Dashboard"] > button', true);
     await until(() => !document.querySelector('iframe[title="workLog Dashboard"]'), "Dashboard 鼠标关闭");
-    const openSidebar=async (index)=>{
-      surface = "project";
-      const selected=fixtures[index];
-      ctx.tabs.open({server:"sidecar",id:selected.sessionId},{focus:true});
-      const session=await until(()=>ctx.sessions.current()?.id===selected.sessionId && ctx.sessions.current(),"session route");
-      await observe("session",{directory:session.directory,id:session.id});
-      const menu=await until(()=>ctx.layout.side.menu().find((item)=>item.title==="workLog Project"||item.title==="workLog 项目侧栏"),"workLog menu contribution");
-      if (ctx.layout.state("worklog-opencode-gui:project",session)==="closed") {
-        if (!ctx.layout.side.opened(session)) ctx.layout.side.toggle(session);
-        const entry=await until(()=>showLabel(menu.title),"visible side entry");
-        entry.click();
-      }
-      await until(()=>frame(`document.documentElement.dataset.surface === "project" && document.body.innerText.includes('Fixture ${index===0?'A':'B'} T001')`),"actual sidebar data");
-      await observe("sidebar-data",{directory:session.directory,asset:await sharedSource("project"),text:await frame('document.body.innerText.slice(0,200)')});
-    };
-    await openSidebar(0);
+    await openSidebar(fixtures[0], 0);
     let index=0;
     const control=(kind)=>`.task[data-key="${fixtures[index].project_id}/${fixtures[index].task.task_id}"] .task-${kind}`;
     async function status(action,expected,dialogValues) {
@@ -301,7 +415,7 @@ function setup(ctx) {
       const beforeA=await task(0,"T001");
       const beforeB=await task(1,"T001");
       if(beforeA.priority!=="p3" || beforeB.priority!==null) throw new Error("Bad in-flight fixture");
-      await openSidebar(1);
+      await openSidebar(fixtures[1], 1);
       await observe("switched-in-flight",{aBefore:beforeA.priority,bBefore:beforeB.priority,bTask:beforeB.task_id});
     } finally { await probe.unlock(); }
     const afterA=await until(async()=>{const t=await task(0,"T001");return t.priority==="p2" && t;},"original project committed");
@@ -310,9 +424,9 @@ function setup(ctx) {
     const bNotice=await frame(`q('#refresh-status').textContent`);
     if(/已保存|priority saved/i.test(bNotice)) throw new Error("In-flight receipt leaked into B");
     await observe("inflight-readback",{aPriority:afterA.priority,aTask:afterA.task_id,bPriority:afterB.priority,bRevision:afterB.revision,bNotice});
-    await openSidebar(0);
+    await openSidebar(fixtures[0], 0);
     await status("complete","DONE",["Fixture completed"]);
-    await openSidebar(1);
+    await openSidebar(fixtures[1], 1);
     await add(1,"project");
     surface = "dashboard";
     (await until(() => showLabel("workLog Dashboard"), "Dashboard button with a chat")).click();

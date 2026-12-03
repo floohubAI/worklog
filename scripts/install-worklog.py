@@ -11,16 +11,14 @@ import shutil
 import subprocess
 import sys
 from time import sleep
-from tempfile import TemporaryDirectory, mkdtemp
 from urllib.parse import urlsplit, unquote
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "gui/shared"), str(ROOT / "gui/codex")]
 
-from install import InstallError, activate_skill, exists, extract_skill, locked, recover_skill, validate_skill
+from install import InstallError, install_skill_archive
 from scripts.package_skill import build_package
 from panel_assets import SharedResourceError, load_panel_assets
-from worklog_release import parse_version, read_release_version
 from worklog_schedule import config_paths, installed, opencode_selector, opencode_worklog, register_schedule, JSON_COMMENTS, JSON_TRAILING_COMMA
 
 HOSTS = {
@@ -94,41 +92,11 @@ def scan(home, *, apps=None, platform=None):
     return result
 
 
-def ensure_skill(home, supplied_zip, allow_migration):
-    folder = home / ".agents/skills"
-    skill = folder / "worklog"
-    previous = folder / ".worklog-install-previous"
-    with locked(folder, ".worklog-install.lock"):
-        with TemporaryDirectory(prefix=".worklog-install-", dir=folder) as storage:
-            staging = Path(storage)
-            recover_skill(skill, previous, staging / "interrupted")
-            archive = supplied_zip or build_package(staging)
-            candidate = staging / "candidate"
-            extract_skill(archive, candidate)
-            version = read_release_version(candidate / "scripts/release-version.json")
-            if parse_version(version) is None:
-                raise InstallError("公共 CLI／Skill 安装包缺少可识别的版本。")
-            validate_skill(candidate, version)
-            load_panel_assets(candidate, "project")
-            installed_version = read_release_version(skill / "scripts/release-version.json")
-            if exists(skill):
-                try:
-                    load_panel_assets(skill, "project")
-                    if parse_version(installed_version) is not None and parse_version(installed_version) >= parse_version(version):
-                        return {"state": "reused", "version": installed_version, "path": str(skill)}
-                except SharedResourceError:
-                    pass
-                if not allow_migration:
-                    raise InstallError("已有公共 CLI／Skill 需要升级。请核对路径后使用 --migrate 备份并替换。")
-            with activate_skill(skill, candidate, previous, staging, version, None, load_panel_assets):
-                backup = None
-                if previous.exists():
-                    backup_root = folder / "worklog-backups"
-                    backup_root.mkdir(exist_ok=True)
-                    backup = Path(mkdtemp(prefix="previous-", dir=backup_root)) / "worklog"
-                    previous.rename(backup)
-            return {"state": "installed", "version": version, "path": str(skill),
-                    **({"backup": str(backup)} if backup else {})}
+def ensure_skill(home, supplied_zip, allow_migration, *, macos_update_app=None):
+    if supplied_zip is not None:
+        return install_skill_archive(home, supplied_zip, allow_migration)
+    return install_skill_archive(home, lambda staging: build_package(staging, macos_update_app=macos_update_app),
+                                 allow_migration)
 
 
 def codex_install(executable, options):
@@ -304,7 +272,9 @@ def execute(options, home):
     if options.scan:
         return output
     try:
-        output["skill"] = ensure_skill(home, options.skill_zip, options.migrate)
+        app = getattr(options, "macos_update_app", None)
+        native = {"macos_update_app": app} if app is not None else {}
+        output["skill"] = ensure_skill(home, options.skill_zip, options.migrate, **native)
     except (InstallError, OSError, ValueError, SharedResourceError) as error:
         output["skill"] = {"state": "failed", "message": str(error)}
         for data in hosts.values():
@@ -338,7 +308,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--scan", action="store_true", help="仅扫描已有宿主。")
     parser.add_argument("--migrate", action="store_true", help="备份旧 Skill 并迁移已有插件入口。")
-    parser.add_argument("--skill-zip", type=Path, help="使用指定的候选 Skill ZIP。")
+    skill_source = parser.add_mutually_exclusive_group()
+    skill_source.add_argument("--skill-zip", type=Path, help="使用指定的候选 Skill ZIP。")
+    skill_source.add_argument("--macos-update-app", type=Path, help="构建并安装包含指定预编译 App 的 Skill 包。")
     parser.add_argument("--codex-source", default="https://github.com/floohubAI/worklog.git")
     parser.add_argument("--codex-ref", default=DEFAULT_CODEX_REF)
     parser.add_argument("--dsh-spec", default="worklog-dsh")

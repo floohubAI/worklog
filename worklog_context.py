@@ -6,7 +6,8 @@ from pathlib import PurePosixPath
 import re
 
 from worklog_store import (
-    CONTEXT_VERSION, CURRENT_TASK_ACTIONS_SQL, KINDS, OPEN_TASK_STATES, SCHEMA_VERSION, TASK_ACTIONS,
+    CONTEXT_SCHEMA_VERSION, CONTEXT_VERSION, CURRENT_TASK_ACTIONS_SQL, KINDS, OPEN_TASK_STATES, SCHEMA_VERSION,
+    TASK_ACTIONS,
     WorklogError, append_change, available_reopen_candidates, context_supported, effective_blockers,
     effective_todos, entry_refs, integer, json_text, latest_entry, open_run, origin, require_fields, require_project,
     require_task_state, run_history, schema_version, string_field, task_display_status,
@@ -159,14 +160,16 @@ def check_replacement(db, scope, task_id, kind, details, replaces):
         raise WorklogError("record_conflict", "Replace the current goal explicitly.")
 
 
-def source_for(db, scope, request):
+def source_for(db, scope, request, *, automatic=False):
     client = string_field(request, "client") if "client" in request else None
     session = string_field(request, "session_id") if "session_id" in request else None
     if (client is None) != (session is None):
         invalid("Provide client and session_id together.")
     if scope == "PROJECT":
         return None, (client, session, None)
-    task = task_row(db, string_field(request, "task_id"), allow_number=True)
+    task = task_row(db, string_field(request, "task_id"), allow_number=not automatic)
+    if automatic:
+        require_task_state(task, OPEN_TASK_STATES)
     task_id = task["task_id"]
     active = open_run(db, task_id)
     run_id = string_field(request, "run_id") if "run_id" in request else None
@@ -200,14 +203,14 @@ def carry_forward_ref(db, task, kind, details, item):
     return {"type": "RECORD", "target_record_id": original_id, "relation": "CARRY_FORWARD"}
 
 
-def add_record(db, scope, task, source, raw, saved, at):
+def add_record(db, scope, task, source, raw, saved, at, *, automatic=False):
     task_id = task["task_id"] if task is not None else None
     item = object_value(raw, "record")
     optional = ("refs", "replaces_id", "related_task_id") if scope == "PROJECT" else (
         "refs", "replaces_id", "carry_forward_id",
     )
     require_fields(item, ("kind", "summary", "body_md", "details"), optional)
-    kind = choice(item, "kind", KINDS)
+    kind = choice(item, "kind", ("PROGRESS", *TASK_ACTIONS) if automatic else KINDS)
     summary, body = (string_field(item, key) for key in ("summary", "body_md"))
     details = details_for(item, kind)
     if task is None and "outcome_kind" in details:
@@ -240,17 +243,20 @@ def add_record(db, scope, task, source, raw, saved, at):
     return {"record_id": record_id, "position": position, "kind": kind, "replaces_id": replaces}
 
 
-def record(db, project, request):
-    if not context_supported(db):
+def record(db, project, request, *, automatic=False):
+    if schema_version(db) < (SCHEMA_VERSION if automatic else CONTEXT_SCHEMA_VERSION):
         raise WorklogError("upgrade_required", "Back up and explicitly upgrade before saving context records.")
     scope = choice(request, "scope", ("PROJECT", "TASK")) if "scope" in request else None
+    if automatic and scope != "TASK":
+        invalid("Automatic records require TASK scope.")
     common = ("project_id", "data_generation", "operation_id", "scope", "records")
     required = ("task_id", "expected_revision", "expected_context_position") if scope == "TASK" else ()
     optional = ("client", "session_id", "run_id") if scope == "TASK" else ("client", "session_id")
     require_fields(request, common + required, optional)
     require_project(project, string_field(request, "project_id"), string_field(request, "data_generation"))
     operation_id = string_field(request, "operation_id")
-    digest = hashlib.sha256(json_text(["record", request]).encode("utf-8")).hexdigest()
+    operation_kind = "record-automatic" if automatic else "record"
+    digest = hashlib.sha256(json_text([operation_kind, request]).encode("utf-8")).hexdigest()
     prior = db.execute("SELECT * FROM context_operations WHERE operation_id = ?", (operation_id,)).fetchone()
     if prior:
         if prior["request_hash"] != digest:
@@ -261,7 +267,7 @@ def record(db, project, request):
     raw_records = array_value(request["records"], "records")
     if not raw_records:
         invalid("records must contain at least one item.")
-    task, source = source_for(db, scope, request)
+    task, source = source_for(db, scope, request, automatic=automatic)
     task_id = task["task_id"] if task is not None else None
     before = None
     if task_id is not None and schema_version(db) >= SCHEMA_VERSION:
@@ -269,7 +275,7 @@ def record(db, project, request):
     at = timestamp()
     saved = []
     for raw in raw_records:
-        saved.append(add_record(db, scope, task, source, raw, saved, at))
+        saved.append(add_record(db, scope, task, source, raw, saved, at, automatic=automatic))
     result = {
         "context_version": CONTEXT_VERSION, "operation_id": operation_id, "committed_at": at,
         "scope": scope, "task_id": task_id, "records": saved,

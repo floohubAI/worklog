@@ -13,6 +13,13 @@ workLog 把和 Agent 聊天时确认的工作整理成任务、待办和进展�
 
 ## 本版功能
 
+- **从任务历史打开资料**。在 Dashboard 和项目侧栏点开原文中的网页或本机文件，也可以从「资料汇总」直接打开并跳回每条来源。文件移动或保存的相对路径缺少基准时，可以复制原路径。 [查看任务资料](docs/user-guide.md#打开任务历史中的资料)
+- **在普通聊天中自动记录工作成果**。功能默认关闭。你明确授权后，同一 macOS 用户可在已绑定目录中的 Codex、DeepSeek Harness 或 OpenCode 聊天里，把新进展、具体待办和实际阻塞保存到对应的开放任务。授权可撤销，整项任务完成仍需单独确认。 [设置和撤销授权](docs/user-guide.md#在普通聊天中自动记录工作成果)
+- **在 macOS 上检查和安装更新**。从 Dashboard 或项目侧栏检查各组件，点「打开更新详情」查看可以安装的目标。后台可自动检查，有新版时可在授权后发出系统通知。安装前会显示更新计划并等待你确认。 [更新入口和支持范围](docs/user-guide.md#6-检查更新与升级)
+- **继续使用已有项目**。已有 schema 4 项目可直接打开。公开只读协议沿用 2.0。
+
+## 上一版的主要功能
+
 - **工作台**。按项目查看已完成、待完成和受阻任务数。点击项目名或计数进入对应的任务列表。点击「需关注」中的卡片可直接打开任务。清单包括受阻的未完成任务，以及未受阻的 P0、P1 待完成任务。
 - **任务**。按项目、状态和优先级筛选任务。展开任务可查看进展、下一步、待办和历史。在聊天中请 Agent 保存进展后，刷新面板即可核对写回的结果。
 - **周报**。查看最近一份快照和近六周的新增、推进、完成及会话记录。支持汇总与项目对比，任务和周报共用项目范围。三个桌面插件为同一 macOS 用户复用一个后台任务，按设置生成周快照。 [查看周报和配置快照](docs/user-guide.md#查看周报和配置快照)
@@ -33,10 +40,10 @@ workLog 把和 Agent 聊天时确认的工作整理成任务、待办和进展�
 
 | 组件 | 正式版 | 接下来怎么装 |
 | --- | --- | --- |
-| 通用 CLI／Skill | [v0.7.1](https://github.com/floohubAI/worklog/releases/tag/v0.7.1) | [运行通用安装脚本](#cli-版通用-skill)，适用于 macOS 和 Linux |
-| Codex GUI | [0.4.1](https://github.com/floohubAI/worklog/releases/tag/gui-codex-v0.4.1) | [从仓库 Marketplace 安装](#gui-版codex-桌面端)，也可使用完整包 |
-| DSH 插件 | [0.2.1](https://github.com/floohubAI/worklog/releases/tag/dsh-v0.2.1) | [从 npm 或 GitHub TGZ 安装](#deepseek-harness-桌面插件)，包含 CLI／Skill |
-| OpenCode GUI | [0.2.1](https://github.com/floohubAI/worklog/releases/tag/gui-opencode-v0.2.1) | 先安装通用 CLI／Skill，再[从 Git 子目录安装](#opencode-桌面插件) |
+| 通用 CLI／Skill | [v0.8.0](https://github.com/floohubAI/worklog/releases/tag/v0.8.0) | [运行通用安装脚本](#cli-版通用-skill)，适用于 macOS 和 Linux |
+| Codex GUI | [0.5.0](https://github.com/floohubAI/worklog/releases/tag/gui-codex-v0.5.0) | [从仓库 Marketplace 安装](#gui-版codex-桌面端)，也可使用完整包 |
+| DSH 插件 | [0.3.0](https://github.com/floohubAI/worklog/releases/tag/dsh-v0.3.0) | [从 npm 或 GitHub TGZ 安装](#deepseek-harness-桌面插件)，随包提供 CLI／Skill |
+| OpenCode GUI | [0.3.0](https://github.com/floohubAI/worklog/releases/tag/gui-opencode-v0.3.0) | 先安装通用 CLI／Skill，再[从 Git 子目录安装](#opencode-桌面插件) |
 
 ### CLI 版（通用 Skill）
 
@@ -58,15 +65,27 @@ codex plugin marketplace add https://github.com/floohubAI/worklog.git --ref code
 codex plugin add worklog-codex@worklog-codex --json
 ```
 
-安装后重启 Codex，从主侧栏应用列表打开 **workLog Dashboard**，或在项目的本地聊天右侧打开 workLog 项目侧栏。旧 ZIP 安装的迁移步骤和完整包安装入口见用户指南。 [安装与迁移](docs/user-guide.md#在-macos-上安装-codex-gui) · [Codex GUI 0.4.1 完整包](https://github.com/floohubAI/worklog/releases/tag/gui-codex-v0.4.1)
+安装后重启 Codex，从主侧栏应用列表打开 **workLog Dashboard**，或在项目的本地聊天右侧打开 workLog 项目侧栏。旧 ZIP 安装的迁移步骤和完整包安装入口见用户指南。 [安装与迁移](docs/user-guide.md#在-macos-上安装-codex-gui) · [Codex GUI 0.5.0 完整包](https://github.com/floohubAI/worklog/releases/tag/gui-codex-v0.5.0)
 
 ### DeepSeek Harness 桌面插件
 
-已验证 macOS arm64 的 DeepSeek Harness Desktop 0.2.2-rc.5。用随附的 `dsh` 从公共 npm 或已校验的 GitHub TGZ 安装 0.2.1。也可以在桌面 Discover 添加社区索引后搜索 `worklog-dsh`，并在安装确认时核对索引显示的版本。 [公共 npm 0.2.1](https://www.npmjs.com/package/worklog-dsh/v/0.2.1) · [社区索引](https://awesome-dsh-plugin.com/index.json) · [安装步骤](docs/user-guide.md#在-deepseek-harness-桌面安装插件)
+退出 DeepSeek Harness 后，可用桌面随附的 `dsh` 从公共 npm 安装。也可下载并校验 GitHub 发布的 TGZ。Discover 显示的版本取决于社区索引的同步情况，安装前请核对。 [安装步骤](docs/user-guide.md#在-deepseek-harness-桌面安装插件)
+
+```sh
+dsh plugin --profile desktop add worklog-dsh@0.3.0 --registry https://registry.npmjs.org --ignore-scripts
+dsh plugin --profile desktop list
+```
+
+通过更新详情安装 DSH 的公共 npm 更新，仅支持使用标准 pnpm 布局的单插件配置。其他配置会保留原安装，并提示手动升级。 [更新支持范围](docs/user-guide.md#从-macos-桌面面板更新)
 
 ### OpenCode 桌面插件
 
-已验证 macOS arm64 的 OpenCode Desktop 2.4.2。先将 CLI／Skill v0.7.1 安装到 `~/.agents/skills/worklog/`，再从 `gui-opencode-v0.2.1` 标签下的 `gui/opencode` 子目录安装。 [安装步骤](docs/user-guide.md#在-opencode-桌面安装-gui)
+先将 CLI／Skill v0.8.0 安装到 `~/.agents/skills/worklog/`，再用桌面随附的 `opencode` 从对应标签安装。 [安装步骤](docs/user-guide.md#在-opencode-桌面安装-gui)
+
+```sh
+opencode plugin add 'github:floohubAI/worklog#gui-opencode-v0.3.0::path:gui/opencode'
+opencode plugin list
+```
 
 ## 三个使用场景
 

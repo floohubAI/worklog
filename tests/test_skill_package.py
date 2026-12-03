@@ -1,16 +1,20 @@
 from hashlib import sha256
 import json
 from pathlib import Path
+import plistlib
 import subprocess
 import sys
 import tempfile
 import unittest
 from zipfile import ZipFile
 
-from test_context import isolated_home
+from tests.test_context import isolated_home
+from worklog_schedule import paths, write_agent
+from worklog_weekly import save_json
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILDER = ROOT / "scripts" / "package_skill.py"
+CODEX_BUILDER = ROOT / "gui/codex/build_local.py"
 RELEASE_VERSION = json.loads((ROOT / "release-version.json").read_bytes())["version"]
 
 
@@ -47,10 +51,19 @@ class SkillPackageTest(unittest.TestCase):
             "worklog/scripts/worklog_summaries.py": "worklog_summaries.py",
             "worklog/scripts/worklog_upgrade.py": "worklog_upgrade.py",
             "worklog/scripts/worklog_projects.py": "worklog_projects.py",
+            "worklog/scripts/worklog_followup.py": "worklog_followup.py",
             "worklog/scripts/worklog_schedule.py": "worklog_schedule.py",
             "worklog/scripts/worklog_weekly.py": "worklog_weekly.py",
+            "worklog/scripts/worklog_update.py": "worklog_update.py",
+            "worklog/scripts/worklog_update_execution.py": "worklog_update_execution.py",
+            "worklog/scripts/worklog_codex_install.py": "gui/codex/install.py",
+            "worklog/scripts/worklog_update_native.py": "worklog_update_native.py",
+            "worklog/scripts/worklog_update_sources.py": "worklog_update_sources.py",
+            "worklog/scripts/worklog_update_transaction.py": "worklog_update_transaction.py",
             "worklog/scripts/worklog_release.py": "worklog_release.py",
             "worklog/scripts/release-version.json": "release-version.json",
+            "worklog/scripts/material_actions.py": "gui/shared/material_actions.py",
+            "worklog/scripts/materials.py": "gui/shared/materials.py",
             "worklog/scripts/panel_assets.py": "gui/shared/panel_assets.py",
             "worklog/scripts/panel_bridge.py": "gui/shared/panel_bridge.py",
             "worklog/scripts/panel_tools.py": "gui/shared/panel_tools.py",
@@ -144,6 +157,11 @@ class SkillPackageTest(unittest.TestCase):
 
         status, identity = call("init", request={"name": "安装包验收"})
         self.assertEqual(status, 0)
+        status, followup = call("followup", "status", "--work-dir", str(project))
+        self.assertEqual(status, 0)
+        self.assertEqual(followup["project_id"], identity["project_id"])
+        self.assertTrue(followup["result"]["instructions_ready"])
+        self.assertFalse(followup["result"]["can_write"])
         request = {
             "project_id": identity["project_id"], "data_generation": identity["data_generation"],
             "operation_id": "make-task", "title": "已安装 CLI",
@@ -208,3 +226,88 @@ class SkillPackageTest(unittest.TestCase):
         unknown = version_command("release-version", self.directory)["result"]
         self.assertIsNone(unknown["release_version"])
         self.assertEqual(unknown["message"], "无法识别")
+
+    def test_installed_skill_and_codex_runtime_use_the_same_update_state(self):
+        with ZipFile(self.build(self.directory / "dist")) as archive:
+            archive.extractall(self.directory)
+        codex_path = subprocess.check_output(
+            [sys.executable, "-B", str(CODEX_BUILDER), "--output-dir", str(self.directory / "codex-dist")],
+            cwd=self.directory, text=True, timeout=20,
+        ).strip()
+        with ZipFile(codex_path) as archive:
+            archive.extractall(self.directory)
+            root, _, _ = archive.namelist()[0].partition("/")
+        skill = self.directory / "worklog/scripts/worklog_update.py"
+        codex = self.directory / root / "worklog-panel/runtime/worklog_update.py"
+        home = self.directory / "home"
+        profile = home / ".dsh/profiles/desktop"
+        package = profile / "node_modules/worklog-dsh"
+        package.mkdir(parents=True)
+        (profile / "package.json").write_text('{"dependencies":{"worklog-dsh":"1.2.3"}}', encoding="utf-8")
+        (package / "package.json").write_text('{"name":"worklog-dsh","version":"1.2.3"}', encoding="utf-8")
+
+        def call(entry, command, *args):
+            return json.loads(subprocess.check_output(
+                [sys.executable, "-B", str(entry), command, "--home", str(home), *args],
+                cwd=self.directory, env=isolated_home(home), text=True, timeout=15,
+            ))
+
+        installation, = call(skill, "status")["installations"]
+        self.assertEqual((installation["installed_version"], installation["status"]), ("1.2.3", "pending"))
+        transaction = call(skill.with_name("worklog_update_transaction.py"), "status")
+        [manual] = transaction["items"]
+        self.assertEqual((transaction["state"], manual["component"], manual["state"]), ("idle", "dsh", "manual"))
+        self.assertFalse((paths(home)[0] / "update-transaction.lock").exists())
+        self.assertFalse((codex.parent / "release-version.json").exists())
+        manifest = json.loads((codex.parent.parent / "release-version.json").read_bytes())
+        version = list(map(int, manifest["bundled_cli_version"].removeprefix("v").split(".")))
+        directory, plist = paths(home)
+        save_json(directory / "schedule.json", {
+            "startsAfter": "2026-08-01T00:00:00+00:00", "wasEnabled": True,
+            "profiles": {"dsh": [str(profile / "package.json")]},
+            "runtime": {"version": version, "digest": "weekly-only"},
+        })
+        config = directory / "config.json"
+        config.write_text('{"weeklySnapshot":[]}', encoding="utf-8")
+        write_agent(plist, directory / "weekly-runtime/weekly-only", home)
+        register = """
+import json
+from pathlib import Path
+import sys
+from unittest.mock import patch
+
+sys.path.insert(0, sys.argv[1])
+import worklog_schedule as schedule
+
+with patch.object(schedule.sys, "platform", "darwin"), patch.object(schedule, "launchctl") as launchctl:
+    launchctl.return_value.returncode = 0
+    result = schedule.register_schedule("dsh", Path(sys.argv[2]), home=Path(sys.argv[3]))
+    print(json.dumps([result, [call.args[0] for call in launchctl.call_args_list]]))
+"""
+        registration, actions = json.loads(subprocess.check_output(
+            [sys.executable, "-B", "-c", register, str(codex.parent), str(profile / "package.json"), str(home)],
+            cwd=self.directory, env=isolated_home(home), text=True, timeout=15,
+        ))
+        self.assertEqual(registration["state"], "registered")
+        self.assertEqual(actions, ["print", "bootout", "bootstrap"])
+        runtime = json.loads((directory / "schedule.json").read_bytes())["runtime"]
+        self.assertEqual(runtime["version"], version)
+        self.assertTrue(runtime["updateCheck"])
+        args = plistlib.loads(plist.read_bytes())["ProgramArguments"]
+        self.assertEqual(Path(args[2]).parent, directory / "weekly-runtime" / runtime["digest"])
+        background = subprocess.run(
+            args, cwd=self.directory, env=isolated_home(home), capture_output=True, check=False, timeout=15,
+        )
+        self.assertEqual(background.returncode, 1)
+        receipt = json.loads(background.stdout)
+        self.assertEqual((receipt["state"], receipt["updates"]["state"]), ("unavailable", "checked"))
+        self.assertEqual(config.read_text(encoding="utf-8"), '{"weeklySnapshot":[]}')
+        self.assertEqual(receipt["updates"]["installations"], call(codex, "status")["installations"])
+
+        self.assertFalse(call(codex, "set-auto", "off")["auto_enabled"])
+        self.assertEqual(call(skill, "check", "--trigger", "auto")["state"], "disabled")
+        manual = call(skill, "check", "--trigger", "manual")
+        self.assertEqual(manual["installations"][0]["status"], "locked")
+        self.assertEqual(call(codex, "status")["installations"], manual["installations"])
+        self.assertTrue(call(skill, "set-auto", "on")["auto_enabled"])
+        self.assertEqual(call(codex, "check", "--trigger", "auto")["state"], "waiting")

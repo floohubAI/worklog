@@ -13,6 +13,13 @@ workLog turns information scattered across your chats with an agent into tasks, 
 
 ## What's new
 
+- **Open materials from task history.** Open a web link or a local file from the original record in the Dashboard or Project Sidebar. The Materials section also lets you open an item or jump to each source record. Copy the original path if a file moved or a relative path has no base directory. [Open task materials (Chinese)](docs/user-guide.md#打开任务历史中的资料)
+- **Record work from ordinary chats.** Automatic recording is off by default. Once you explicitly authorize a project, Codex, DeepSeek Harness, and OpenCode chats in a bound directory under the same macOS account can save new progress, concrete to-dos, and actual blockers to the relevant open task. You can revoke access at any time. Completing a task still requires separate confirmation. [Set up or revoke access (Chinese)](docs/user-guide.md#在普通聊天中自动记录工作成果)
+- **Check for and install updates on macOS.** Check components in the Dashboard or Project Sidebar, then open the update details to review available targets. Background checks can send a system notification with your permission. The updater previews the changes and waits for confirmation before installing. [Update controls and supported channels (Chinese)](docs/user-guide.md#6-检查更新与升级)
+- **Keep using existing projects.** Existing schema 4 projects open directly. The public read-only protocol remains 2.0.
+
+## Highlights from the previous release
+
 - **Overview.** See completed, open, and blocked task counts by project. Click a project or a count to open the matching task list. Open a task directly from **Needs attention**, which shows unfinished blocked tasks and unblocked P0 and P1 tasks that are still open.
 - **Tasks.** Filter by project, status, and priority. Expand a task to see its progress, next step, to-dos, and history. Ask your agent to save an update in chat, then refresh the panel to see it in the task.
 - **Weekly report.** See the latest saved snapshot and six weeks of task activity and chat records. Switch between totals and project comparisons. Tasks and Weekly report share the project selection. The three desktop plugins share one background job per macOS user to save snapshots on the configured schedule. [Weekly reports and snapshot settings (Chinese)](docs/user-guide.md#查看周报和配置快照)
@@ -33,10 +40,10 @@ Choose the installation for your client. On macOS, you can use the unified insta
 
 | Component | Release | Installation |
 | --- | --- | --- |
-| General-purpose CLI and Skill | [v0.7.1](https://github.com/floohubAI/worklog/releases/tag/v0.7.1) | [Run the installer](#cli-edition-general-purpose-skill) on macOS or Linux |
-| Codex GUI | [0.4.1](https://github.com/floohubAI/worklog/releases/tag/gui-codex-v0.4.1) | [Install from the repository Marketplace](#gui-edition-codex-desktop) or use the full installer |
-| DSH plugin | [0.2.1](https://github.com/floohubAI/worklog/releases/tag/dsh-v0.2.1) | [Install from npm or the GitHub TGZ](#deepseek-harness-desktop-plugin). Both include the CLI and Skill. |
-| OpenCode GUI | [0.2.1](https://github.com/floohubAI/worklog/releases/tag/gui-opencode-v0.2.1) | Install the shared CLI and Skill, then [install from the Git subdirectory](#opencode-desktop-plugin) |
+| General-purpose CLI and Skill | [v0.8.0](https://github.com/floohubAI/worklog/releases/tag/v0.8.0) | [Run the installer](#cli-edition-general-purpose-skill) on macOS or Linux |
+| Codex GUI | [0.5.0](https://github.com/floohubAI/worklog/releases/tag/gui-codex-v0.5.0) | [Install from the repository Marketplace](#gui-edition-codex-desktop) or use the full installer |
+| DSH plugin | [0.3.0](https://github.com/floohubAI/worklog/releases/tag/dsh-v0.3.0) | [Install from npm or the GitHub TGZ](#deepseek-harness-desktop-plugin). Both include the CLI and Skill. |
+| OpenCode GUI | [0.3.0](https://github.com/floohubAI/worklog/releases/tag/gui-opencode-v0.3.0) | Install the shared CLI and Skill, then [install from the Git subdirectory](#opencode-desktop-plugin) |
 
 ### CLI edition (general-purpose Skill)
 
@@ -58,15 +65,27 @@ codex plugin marketplace add https://github.com/floohubAI/worklog.git --ref code
 codex plugin add worklog-codex@worklog-codex --json
 ```
 
-Restart Codex when installation finishes. Open **workLog Dashboard** from the app list in the main sidebar, or open the workLog Project Sidebar on the right of a local project chat. The user guide covers migration from the previous ZIP installation and installation from the full package. [Installation and migration (Chinese)](docs/user-guide.md#在-macos-上安装-codex-gui) · [Codex GUI 0.4.1 full package](https://github.com/floohubAI/worklog/releases/tag/gui-codex-v0.4.1)
+Restart Codex when installation finishes. Open **workLog Dashboard** from the app list in the main sidebar, or open the workLog Project Sidebar on the right of a local project chat. The user guide covers migration from the previous ZIP installation and installation from the full package. [Installation and migration (Chinese)](docs/user-guide.md#在-macos-上安装-codex-gui) · [Codex GUI 0.5.0 full package](https://github.com/floohubAI/worklog/releases/tag/gui-codex-v0.5.0)
 
 ### DeepSeek Harness desktop plugin
 
-Verified with DeepSeek Harness Desktop 0.2.2-rc.5 on macOS arm64. Use the bundled `dsh` command to install 0.2.1 from public npm or the verified GitHub TGZ. You can also add the community index in Desktop Discover, search for `worklog-dsh`, and check the indexed version in the confirmation dialog. [Public npm 0.2.1](https://www.npmjs.com/package/worklog-dsh/v/0.2.1) · [Community index](https://awesome-dsh-plugin.com/index.json) · [Installation guide (Chinese)](docs/user-guide.md#在-deepseek-harness-桌面安装插件)
+Quit DeepSeek Harness, then use its bundled `dsh` command to install from public npm. You can also download and verify the TGZ from GitHub Releases. Discover uses a community index, so check the listed version before installing. [Installation guide (Chinese)](docs/user-guide.md#在-deepseek-harness-桌面安装插件)
+
+```sh
+dsh plugin --profile desktop add worklog-dsh@0.3.0 --registry https://registry.npmjs.org --ignore-scripts
+dsh plugin --profile desktop list
+```
+
+Installing a DSH update from public npm through workLog Updates requires a standard pnpm configuration with workLog as the only plugin. Other setups keep the installed version and show manual update instructions. [Update support (Chinese)](docs/user-guide.md#从-macos-桌面面板更新)
 
 ### OpenCode desktop plugin
 
-Verified with OpenCode Desktop 2.4.2 on macOS arm64. Install CLI and Skill v0.7.1 to `~/.agents/skills/worklog/`, then install from the `gui/opencode` subdirectory under the `gui-opencode-v0.2.1` tag. [Installation guide (Chinese)](docs/user-guide.md#在-opencode-桌面安装-gui)
+Install CLI and Skill v0.8.0 to `~/.agents/skills/worklog/`, then use the `opencode` command bundled with Desktop to install from the release tag. [Installation guide (Chinese)](docs/user-guide.md#在-opencode-桌面安装-gui)
+
+```sh
+opencode plugin add 'github:floohubAI/worklog#gui-opencode-v0.3.0::path:gui/opencode'
+opencode plugin list
+```
 
 ## Getting started
 

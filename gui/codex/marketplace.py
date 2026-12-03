@@ -9,7 +9,7 @@ import subprocess
 import sys
 from tempfile import mkdtemp
 
-from install import InstallError, checked_run, exists, find_codex, locked, restore_disabled_plugin
+from install import InstallError, checked_run, exists, find_codex, locked, restore_disabled_plugin, verify_runtime
 from marketplace_launcher import installed_plugin_root
 
 
@@ -18,25 +18,6 @@ SOURCE_REF = "codex-marketplace"
 MARKET = "worklog-codex"
 PLUGIN = "worklog-codex@worklog-codex"
 LEGACY = "worklog-codex@worklog-codex-local"
-
-
-def verify_runtime(plugin, codex_home, environment):
-    resource = "ui://worklog-codex-panel/panel"
-    request = {"jsonrpc": "2.0", "id": 1, "method": "resources/read", "params": {"uri": resource}}
-    manifest = json.loads((plugin / ".mcp.json").read_text(encoding="utf-8"))
-    launch = manifest["mcpServers"]["worklog-codex-panel"]
-    result = subprocess.run(
-        [launch["command"], *launch["args"]],
-        input=json.dumps(request) + "\n", cwd=codex_home, text=True, capture_output=True,
-        env=environment, timeout=20,
-    )
-    if result.returncode:
-        raise InstallError(result.stderr.strip() or "无法启动 Marketplace 的 workLog MCP。")
-    response = json.loads(result.stdout)
-    if "error" in response:
-        raise InstallError(response["error"]["message"])
-    if response["result"]["contents"][0]["uri"] != resource:
-        raise InstallError("workLog MCP 未返回共享页面。")
 
 
 def install_marketplace(codex, codex_home, *, source=SOURCE, ref=None, upgrade=False, migrate=False):

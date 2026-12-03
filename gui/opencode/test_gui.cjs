@@ -14,7 +14,7 @@ function element(tag) {
   return node;
 }
 
-function setup(assetReply) {
+function setup(assetReply, onBridgeProcess) {
   let session;
   let updateSession;
   let cleanup;
@@ -31,7 +31,13 @@ function setup(assetReply) {
       if (id === "@opencode/plugin/gui") return sdk;
       if (id === "effect") return { Schema: {} };
       if (assetReply && id === "node:child_process") {
-        return { execFile: (_command, args, _options, callback) => {
+        return { execFile: (_command, args, options, callback) => {
+          if (onBridgeProcess && args[1].endsWith("/panel_bridge.py")) {
+            return { stdin: { on() {}, end(input) {
+              onBridgeProcess(JSON.parse(input), options);
+              queueMicrotask(() => callback(null, "{}"));
+            } } };
+          }
           assert.match(args[1], /\/\.agents\/skills\/worklog\/scripts\/panel_assets\.py$/);
           queueMicrotask(() => callback(null, JSON.stringify(assetReply)));
           return { stdin: { on() {}, end() {} } };
@@ -100,6 +106,12 @@ const taskWrite = (id, operation) => ({
   },
 });
 const fixture = (suffix) => ({ id: `session-${suffix}`, directory: `/projects/${suffix}`, server: { builtin: true } });
+const materialAction = (id, args = {}) => ({
+  id, method: "tools/call", params: {
+    name: "access_worklog_material", arguments: { action: "open", dataGeneration: "generation-A", taskId: "uuid-A",
+      source: "record", recordId: "record-A", field: "body", start: 2, end: 22, ...args },
+  },
+});
 
 test("Dashboard 启动无需聊天，向 iframe 传递会话无关的全局工具调用", async () => {
   const host = setup();
@@ -110,12 +122,26 @@ test("Dashboard 启动无需聊天，向 iframe 传递会话无关的全局工�
   host.send(frame, initialize);
   host.send(frame, { method: "ui/notifications/initialized" });
   assert.equal(frame.contentWindow.messages[0].result.hostContext.locale, "zh-Hans");
+  assert.ok(frame.contentWindow.messages[0].result.hostContext.worklogTools.includes("access_worklog_material"));
   assert.equal(host.calls[0].name, "open_worklog_dashboard");
   assert.equal(host.calls[0].directory, null);
   assert.equal(host.calls[0].sessionId, null);
   host.calls[0].settle({ state: "ready" });
   await tick();
   assert.equal(frame.contentWindow.messages[1].method, "ui/notifications/tool-result");
+  const material = materialAction(2, { projectId: "project-A" });
+  host.send(frame, material);
+  assert.deepEqual(host.calls[1].arguments, material.params.arguments);
+  assert.equal(host.calls[1].sessionId, null);
+  host.calls[1].settle({ state: "unavailable", code: "material_file_unavailable" });
+  await tick();
+  assert.equal(frame.contentWindow.messages[2].result.structuredContent.code, "material_file_unavailable");
+  const copy = materialAction(3, { projectId: "project-A", action: "copy-path" });
+  host.send(frame, copy);
+  assert.deepEqual(host.calls[2].arguments, copy.params.arguments);
+  host.calls[2].settle({ state: "copied" });
+  await tick();
+  assert.equal(frame.contentWindow.messages[3].result.structuredContent.state, "copied");
 });
 
 test("旧版公共 Skill 的 GUI 资源不能被新版插件当作本期 Dashboard 加载", async () => {
@@ -124,6 +150,73 @@ test("旧版公共 Skill 的 GUI 资源不能被新版插件当作本期 Dashboa
   assert.deepEqual(JSON.parse(await setup(oldAssets).backend.load("dashboard")),
     { code: "shared_resources_incompatible" });
   assert.deepEqual(JSON.parse(await setup(current).backend.load("dashboard")), current);
+});
+
+test("两个面板公开相同的更新工具，旧侧栏拒绝新请求", async () => {
+  const operations = [
+    ["read_worklog_update_status", {}], ["run_worklog_update_check", { trigger: "auto" }],
+    ["run_worklog_update_check", { trigger: "manual" }], ["set_worklog_update_auto", { enabled: false }],
+    ["open_worklog_update_detail", {}],
+  ];
+  for (const surface of ["dashboard", "project"]) {
+    const host = setup();
+    let frame;
+    if (surface === "dashboard") {
+      host.registered.get("titlebar")().run();
+      await tick();
+      frame = host.dashboard.children[1].children[1];
+    } else {
+      host.change(fixture("a"));
+      const view = host.registered.get("panel").render({ get session() { return host.session; } });
+      await tick();
+      frame = view.children[1];
+    }
+    host.send(frame, initialize);
+    const tools = frame.contentWindow.messages[0].result.hostContext.worklogTools;
+    for (const [index, [name, args]] of operations.entries()) {
+      assert.ok(tools.includes(name));
+      host.send(frame, { id: index + 2, method: "tools/call", params: { name, arguments: args } });
+      const { settle, ...payload } = host.calls.at(-1);
+      assert.deepEqual(payload, { surface, name, arguments: args,
+        sessionId: host.session?.id ?? null, directory: host.session?.directory ?? null });
+      settle({ state: "ready" });
+    }
+    await tick();
+    assert.equal(host.calls.length, operations.length);
+    const statusName = operations[0][0];
+    host.send(frame, { id: 10, method: "tools/call", params: { name: statusName, arguments: null } });
+    assert.equal(frame.contentWindow.messages.at(-1).error.code, -32602);
+    assert.equal(host.calls.length, operations.length);
+    host.send(frame, { id: 11, method: "tools/call", params: { name: statusName } });
+    const statusCall = host.calls.at(-1);
+    assert.deepEqual(statusCall.arguments, {});
+    statusCall.settle({ state: "ready" });
+    await tick();
+    if (surface === "project") {
+      host.setSession(fixture("b"));
+      for (const [index, [name, args]] of operations.entries()) {
+        host.send(frame, { id: index + 6, method: "tools/call", params: { name, arguments: args } });
+        assert.equal(frame.contentWindow.messages.at(-1).result.structuredContent.code, "stale_view");
+      }
+      assert.equal(host.calls.length, operations.length + 1);
+    }
+  }
+});
+
+test("只有共用检查领取较长的 Python 调用时限", async () => {
+  const observed = [];
+  const { backend } = setup({}, (request, { timeout }) => observed.push([request.name, timeout]));
+  for (const [name, args] of [
+    ["run_worklog_update_check", { trigger: "auto" }],
+    ["run_worklog_update_check", { trigger: "manual" }],
+    ["read_worklog_update_status", {}], ["open_worklog_dashboard", {}], ["check_worklog_update", { component: "cli" }],
+  ]) {
+    await backend.call(JSON.stringify({ surface: "dashboard", name, arguments: args }));
+  }
+  assert.deepEqual(observed, [
+    ["run_worklog_update_check", 120_000], ["run_worklog_update_check", 120_000],
+    ["read_worklog_update_status", 30_000], ["open_worklog_dashboard", 30_000], ["check_worklog_update", 30_000],
+  ]);
 });
 
 test("项目操作在提交时绑定，旧面板拒绝新请求且结果不会传给新面板", async () => {
@@ -138,20 +231,26 @@ test("项目操作在提交时绑定，旧面板拒绝新请求且结果不会�
   host.send(frameA, taskWrite(2, "a"));
   assert.equal(host.calls[0].directory, "/projects/a");
   assert.equal(host.calls[0].sessionId, "session-a");
+  host.send(frameA, materialAction(4));
+  assert.equal(host.calls[1].directory, "/projects/a");
+  assert.equal(host.calls[1].sessionId, "session-a");
   host.setSession(fixture("b"));
   host.send(frameA, taskWrite(3, "too-late"));
   assert.equal(frameA.contentWindow.messages[1].result.structuredContent.code, "stale_view");
+  host.send(frameA, materialAction(5, { action: "copy-path" }));
+  assert.equal(frameA.contentWindow.messages[2].result.structuredContent.code, "stale_view");
   host.change(host.session);
   await tick();
   const frameB = view.children[1];
   host.send(frameB, initialize);
   host.send(frameB, taskWrite(2, "b"));
-  assert.equal(host.calls[1].directory, "/projects/b");
-  assert.equal(host.calls[1].sessionId, "session-b");
+  assert.equal(host.calls[2].directory, "/projects/b");
+  assert.equal(host.calls[2].sessionId, "session-b");
   host.calls[0].settle({ project: "a" });
+  host.calls[1].settle({ state: "opened" });
   await tick();
   assert.equal(frameB.contentWindow.messages.length, 1);
-  host.calls[1].settle({ project: "b" });
+  host.calls[2].settle({ project: "b" });
   await tick();
   assert.equal(frameB.contentWindow.messages[1].result.structuredContent.project, "b");
 });

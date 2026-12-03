@@ -16,6 +16,27 @@ spec.loader.exec_module(installer)
 
 
 class UnifiedInstallerTests(unittest.TestCase):
+    def test_shared_skill_recovery_precedes_rebuilding_the_default_package(self):
+        with TemporaryDirectory() as location:
+            home = Path(location)
+            installer.ensure_skill(home, None, False)
+            skill = home / ".agents/skills/worklog"
+            previous = skill.parent / ".worklog-install-previous"
+            skill.rename(previous)
+            skill.mkdir()
+            (skill / "interrupted").touch()
+
+            def build_after_recovery(*_, **_options):
+                self.assertTrue((skill / "SKILL.md").is_file())
+                self.assertFalse((skill / "interrupted").exists())
+                self.assertFalse(previous.exists())
+                raise OSError("synthetic build failure")
+
+            with patch.object(installer, "build_package", side_effect=build_after_recovery):
+                with self.assertRaisesRegex(OSError, "synthetic build failure"):
+                    installer.ensure_skill(home, None, True)
+            self.assertTrue((skill / "SKILL.md").is_file())
+
     def test_dsh_running_detection_uses_the_same_profile(self):
         process_output = {
             "10": "/Applications/DeepSeek Harness HOME=/Users/test user PATH=/usr/bin",

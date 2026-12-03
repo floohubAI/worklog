@@ -10,9 +10,11 @@ export const inject = ["connection", "sessions", "workingDirectory", "skills"];
 const bundledRoot = fileURLToPath(new URL("./skills/worklog", import.meta.url));
 const guiResourceVersion = 2;
 const api = "/api/worklog-dsh";
+const updateCheckTool = "run_worklog_update_check";
 const toolNames = new Set([
   "open_worklog_dashboard", "open_worklog_codex_panel", "read_worklog_codex_handoff",
-  "read_worklog_task_sections", "read_worklog_history", "check_worklog_update",
+  "read_worklog_task_sections", "read_worklog_history", "access_worklog_material", "check_worklog_update",
+  "read_worklog_update_status", updateCheckTool, "set_worklog_update_auto", "open_worklog_update_detail",
   "read_worklog_completion_options", "read_worklog_blocker_options", "mutate_worklog_task",
 ]);
 const assetErrors = new Set(["shared_resources_unavailable", "shared_resources_incompatible"]);
@@ -22,9 +24,9 @@ const unavailable = (code, message) => ({ state: "unavailable", code, message })
 const stale = () => unavailable("stale_view", "会话或工作目录已变化，请重新打开 workLog 面板。");
 const invalid = () => unavailable("invalid_input", "workLog 面板请求无效。");
 
-function runPython(skillRoot, script, args, payload) {
+function runPython(skillRoot, script, args, payload, timeout = 30_000) {
   return new Promise((resolve, reject) => {
-    const child = spawn("python3", ["-B", join(skillRoot, "scripts", script), ...args], { timeout: 30_000 });
+    const child = spawn("python3", ["-B", join(skillRoot, "scripts", script), ...args], { timeout });
     const chunks = [];
     let size = 0;
     child.stdout.on("data", chunk => {
@@ -221,7 +223,7 @@ export async function apply(ctx) {
         "无法加载兼容的 workLog 页面，请重新安装 workLog 插件。",
       );
     }
-    return { ...result, binding: target, runtime };
+    return { ...result, binding: target, runtime, worklogTools: [...toolNames] };
   }, unavailable("shared_resources_unavailable", "无法加载 workLog 页面，请检查 Python 3 并重新安装插件。"));
 
   route("/tool", async body => {
@@ -233,7 +235,7 @@ export async function apply(ctx) {
     }
     const { result } = await runPython(skillRoot, "panel_bridge.py", [], {
       client: "dsh", ...target, name: body.name, arguments: body.arguments,
-    });
+    }, body.name === updateCheckTool ? 120_000 : undefined);
     if (body.name === "open_worklog_dashboard" && result.structuredContent?.state === "ready") {
       result.structuredContent.runtime = runtime;
     }

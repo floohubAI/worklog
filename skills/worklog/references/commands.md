@@ -13,10 +13,11 @@ Use Python 3.9 or newer and the absolute path to the bundled `scripts/worklog.py
 | Read project or task context | `context`, `context --task T001` | Goals, progress, decisions, impacts, open items, constraints, documents and source references. Task includes `revision` and `context_position`, plus `completion` when `DONE`. Schema 4 task detail includes `entry_refs`, `lifecycle_history` and `reopen_candidates`. |
 | Open context record | `record-get <record_id>` | Saved Markdown, details, references and replacement links. |
 | Save a context batch | `record` | Read the fields below. The receipt contains the saved IDs and the new task context position. |
+| Automatically save a task result | `record --automatic --work-dir <chat-work-root>` | Requires an explicit `--project` with the bound management path and a matching native host session. Uses the original `record` request and receipt. |
 | Read original | `entry-get <entry_id>` | Returns unchanged `result.body_md` and metadata. Use an entry ID from the same project's task context, completion evidence or snapshot. |
 | List tasks and record references | `snapshot` | Returns `watermark`, all tasks including archived tasks, and progress and handoff references. |
 | Read changes after a snapshot | `changes --project-id <id> --data-generation <generation> --after <seq>` | Returns changes in ascending sequence, `next_after`, `has_more` and `watermark`. Pass `--limit` for pages of 1 to 500 changes. |
-| Initialize on request | `init` | Reads JSON with `name`. Existing project with the same name returns its existing identity. |
+| Initialize on request | `init` | Reads JSON with `name`. Adds the shared instructions and a local binding. Existing project with the same name returns its existing identity. Pass `--enable-followup` to grant local permission explicitly. |
 | Create on request | `task-create` | Reads common write fields, `title` and optional `priority`. Returns the new task in `result.task`. |
 | Start on request | `task-start` | Reads common write fields, `task_id` and `expected_revision`. Starts a `TODO` task without opening a run. |
 | Complete on request | `task-complete` | Reads the start fields plus `completed_scope`, `evidence` and optional `todo_dispositions`. Returns `result.task` with completion details. |
@@ -55,6 +56,47 @@ If the user authorizes upgrading an older project, first run `backup --output <n
 The registry is `~/.local/share/worklog/projects.json` for both clients. A new database is registered automatically. If `init` returns `project_registration_failed`, the database has been created. Check the registry failure and retry with `--project <root> projects register`. An existing database requires explicit registration.
 
 When upgrading from the registry, confirm a single project from the list, then pass its root as `--project` and its ID as `--project-id` to both `backup` and `upgrade`. Each command verifies that ID against the actual database inside its transaction.
+
+## Local follow-up setup
+
+Use this sequence for an existing project. Replace the shell variables with the confirmed paths and the actual IDs from preview.
+
+```sh
+python3 -B "$CLI" --project "$PROJECT" followup preview --work-dir "$WORK_DIR"
+python3 -B "$CLI" --project "$PROJECT" followup apply --work-dir "$WORK_DIR" \
+  --project-id "$PROJECT_ID" --data-generation "$DATA_GENERATION" --write-instructions --enable
+python3 -B "$CLI" followup status --work-dir "$WORK_DIR"
+```
+
+To revoke permission when requested, use the confirmed project identity and read status again.
+
+```sh
+python3 -B "$CLI" --project "$PROJECT" followup disable \
+  --project-id "$PROJECT_ID" --data-generation "$DATA_GENERATION"
+python3 -B "$CLI" followup status --work-dir "$WORK_DIR"
+```
+
+`preview` reads the canonical paths, target identity and instructions state. It reports an unsafe file in `instructions_error`. A separate work directory requires a registered management project. `apply` takes either or both flags according to the user's confirmation. `--write-instructions` adds one managed section to the existing regular `AGENTS.md` and saves the directory binding. `--enable` grants permission for this user and data generation. For a separate work directory it works independently of the binding. When the work directory is the management project, `--enable` can bind it if the shared instructions are already present and valid.
+
+`status` is read-only. `result.project` holds the effective project path, name and identity when the binding resolves. An explicit `--project` verifies that the binding resolves to that management project. `enabled` reports that identity's grant, and `can_write` also requires a valid exact-directory binding and ready instructions. Check `result.reason` for a missing or invalid binding, missing or invalid instructions, or disabled permission. Grant and binding data is shared across the installed clients in `~/.local/share/worklog/followup.sqlite3`. A different user's configuration starts disabled. `disable` revokes the confirmed identity's permission across its bound directories and preserves the files and bindings.
+
+For `followup_setup_failed`, check `error.details.failed_step`, `reason`, and `steps` before retrying. The file and local configuration are written separately. The step values show whether the file was written, was already present, or still needs setup. Binding and authorization commit together when both are requested. A retry leaves a completed instruction file untouched. `init` keeps its usual success response and existing database, including when a setup error calls for a retry.
+
+## Record automatically
+
+```sh
+python3 -B "$CLI" --project "$PROJECT" record --automatic --work-dir "$WORK_DIR" < request.json
+```
+
+Use `followup status` to obtain the bound `$PROJECT` and current permission. Use the exact chat work root as `$WORK_DIR`. Send the normal `record` JSON with `scope: "TASK"`, the task UUID, identity and context guards, and its current `run_id` when this session owns the run. Automatic writes use schema 4 and an open task (`TODO`, `IN_PROGRESS` or `PAUSED`). The allowed record kinds are `PROGRESS`, `TODO` and `BLOCKER`. The base state and run stay as they are.
+
+| `client` | Native `session_id` environment variable |
+| --- | --- |
+| `codex` | `CODEX_THREAD_ID` |
+| `opencode` | `OPENCODE_SESSION_ID` |
+| `dsh` | `DSH_SESSION_ID` |
+
+Send exactly the `client` and `session_id` from the single native value inherited by the CLI. An absent, ambiguous or mismatched source returns `invalid_followup_source`. `followup_not_authorized` includes `error.details.reason` when permission, binding or instructions prevent a write. Check status again after either error. The CLI rechecks permission for every attempt, including retries. An identical automatic request with current permission and the same operation ID returns its original receipt. A changed request or a manual operation with the same ID returns `operation_conflict`. After an authorized write, use `record-get` to read the saved source and Markdown.
 
 ## Requests and original records
 

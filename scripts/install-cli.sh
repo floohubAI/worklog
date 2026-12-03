@@ -20,9 +20,9 @@ from zipfile import BadZipFile, ZipFile
 if sys.version_info < (3, 9):
     sys.exit("安装需要 Python 3.9 或更新版本。")
 
-version = "v0.7.1"
+version = "v0.8.0"
 archive_name = f"worklog-skill-{version}.zip"
-archive_sha256 = "34fa4f825696debae005a7248eb6c97c31fbbe35da0f2ca4bfe2d13bb3bbab2c"
+archive_sha256 = "16fe245c38b54fe174e5245557a7008f7c30133b79046f4f0616166d7bc700fc"
 archive_url = f"https://github.com/floohubAI/worklog/releases/download/{version}/{archive_name}"
 guide_url = "https://github.com/floohubAI/worklog/blob/main/docs/user-guide.md#6-检查更新与升级"
 
@@ -69,6 +69,9 @@ try:
 
             with ZipFile(archive) as package:
                 package.extractall(staging)
+            native = staging / "worklog/native/workLog Updates.app/Contents/MacOS/worklog-updates"
+            if native.is_file():
+                native.chmod(0o755)
             (staging / "worklog").rename(skill)
 except (OSError, subprocess.CalledProcessError, BadZipFile) as error:
     sys.exit(f"workLog CLI／Skill 安装失败：{error}")
