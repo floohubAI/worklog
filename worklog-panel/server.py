@@ -2,6 +2,7 @@
 """通过 stdio 提供 workLog Dashboard 和项目侧栏。"""
 
 from concurrent.futures import ThreadPoolExecutor
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -17,7 +18,8 @@ from project_panel import (
     READ_ERRORS, PanelError, locate_project, registered_target, task_reader, view_dashboard, view_project,
 )
 from panel_tools import (
-    IDENTIFIER, TASK_TOOLS, adapter_result, app_tool, run_task_tool, valid_arguments,
+    IDENTIFIER, MATERIAL, TASK_TOOLS, UPDATE_CHECK, UPDATE_DETAIL, UPDATE_STATUS, UPDATE_TOOLS,
+    adapter_result, app_tool, run_task_tool, run_update_tool, valid_arguments,
 )
 from codex_skill_version import current_skill_version
 from panel_assets import SharedResourceError, load_panel_assets, user_skill_path
@@ -67,6 +69,7 @@ CONTINUE = app_tool(
 CONTINUE["inputSchema"]["properties"]["locale"] = {"type": "string", "enum": ["zh-Hans", "en"]}
 TOOLS = {tool["name"]: tool for tool in (TOOL, DASHBOARD, UPDATE, CONTINUE)}
 TOOLS.update(TASK_TOOLS)
+TOOLS.update(UPDATE_TOOLS)
 GUI_MANIFEST = Path(__file__).resolve().with_name("release-version.json")
 THREAD_BINDING_LOCK = Lock()
 
@@ -150,7 +153,11 @@ def read_panel(params, panel):
     name = params.get("name")
     tool = TOOLS.get(name) if isinstance(name, str) else None
     arguments = params.get("arguments", {})
-    if tool is None or not valid_arguments(tool, arguments):
+    if tool is None:
+        return None
+    if not valid_arguments(tool, arguments):
+        if tool in (MATERIAL, UPDATE_DETAIL):
+            return adapter_result(error=PanelError("工具名称或参数无效。", "invalid_input"))
         return None
 
     try:
@@ -166,6 +173,12 @@ def read_panel(params, panel):
             }
         elif tool is UPDATE:
             data = update_component(arguments["component"], bind_thread(params, panel))
+        elif name in UPDATE_TOOLS:
+            metadata = params.get("_meta")
+            has_thread = isinstance(metadata, dict) and "threadId" in metadata
+            if has_thread or ("threadId" in panel and "dashboard" not in panel):
+                bind_thread(params, panel)
+            data = run_update_tool(tool, arguments)
         elif tool is TOOL:
             bind_thread(params, panel)
             panel.pop("project", None)
@@ -195,13 +208,24 @@ def panel_assets_for_surface(surface):
     return load_panel_assets(user_skill_path(), surface)
 
 
-def dashboard_resource_uri():
+def codex_panel_html(assets, surface):
+    return assets["html"].replace(
+        f'data-surface="{surface}"', f'data-surface="{surface}" data-update-tools="true" data-update-detail="true"', 1,
+    )
+
+
+def dashboard_resource_uri(assets=None, html=None):
     # Codex retains the global app resource by URI across launches.
-    try:
-        assets = panel_assets_for_surface("dashboard")
-    except SharedResourceError:
-        return DASHBOARD_UNAVAILABLE_URI
-    return f"{DASHBOARD_URI}/{assets['config']['panelSha256']}"
+    if assets is None:
+        try:
+            assets = panel_assets_for_surface("dashboard")
+        except SharedResourceError:
+            return DASHBOARD_UNAVAILABLE_URI
+    if html is None:
+        html = codex_panel_html(assets, "dashboard")
+    packaged_digest = assets["config"]["panelSha256"]
+    rendered_digest = sha256(html.encode("utf-8")).hexdigest()
+    return f"{DASHBOARD_URI}/{packaged_digest}-{rendered_digest}"
 
 
 def resource_surface(uri):
@@ -211,7 +235,7 @@ def resource_surface(uri):
         return None
     base, _, digest = uri.rpartition("/")
     if uri in (DASHBOARD_URI, DASHBOARD_UNAVAILABLE_URI) or (
-        base == DASHBOARD_URI and re.fullmatch(r"[0-9a-f]{64}", digest)
+        base == DASHBOARD_URI and re.fullmatch(r"[0-9a-f]{64}(?:-[0-9a-f]{64})?", digest)
     ):
         return "dashboard"
     return None
@@ -273,9 +297,10 @@ def respond(message, panel):
             assets = panel_assets_for_surface(surface)
         except SharedResourceError as error:
             return {**response, "error": {"code": -32000, "message": str(error), "data": error.response()}}
-        if surface == "dashboard" and uri not in (DASHBOARD_URI, f"{DASHBOARD_URI}/{assets['config']['panelSha256']}"):
+        html = codex_panel_html(assets, surface)
+        if surface == "dashboard" and uri not in (DASHBOARD_URI, dashboard_resource_uri(assets, html)):
             return {**response, "error": {"code": -32000, "message": "页面版本已变化。请重新打开 Dashboard。"}}
-        result = {"contents": [{**described_resource(uri, panel), "text": assets["html"]}]}
+        result = {"contents": [{**described_resource(uri, panel), "text": html}]}
     else:
         return {**response, "error": {"code": -32601, "message": "不支持此方法。"}}
     return {**response, "result": result}
@@ -296,7 +321,8 @@ def main():
     def send_update(request):
         send(respond(request, panel))
 
-    with ThreadPoolExecutor(max_workers=2) as updates:
+    with ThreadPoolExecutor(max_workers=2) as checks, ThreadPoolExecutor(max_workers=1) as statuses, \
+            ThreadPoolExecutor(max_workers=1) as details:
         for line in sys.stdin.buffer:
             try:
                 message = json.loads(line)
@@ -311,8 +337,13 @@ def main():
             ):
                 send({"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "无效请求。"}})
                 continue
-            if message["method"] == "tools/call" and message.get("params", {}).get("name") == UPDATE["name"]:
-                updates.submit(send_update, message)
+            name = message.get("params", {}).get("name") if message["method"] == "tools/call" else None
+            if name == UPDATE_STATUS["name"]:
+                statuses.submit(send_update, message)
+            elif name == UPDATE_DETAIL["name"]:
+                details.submit(send_update, message)
+            elif name in (UPDATE["name"], UPDATE_CHECK["name"]):
+                checks.submit(send_update, message)
             else:
                 send(respond(message, panel))
 

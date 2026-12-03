@@ -1,4 +1,4 @@
-"""Register and run the shared macOS weekly Dashboard LaunchAgent."""
+"""Register and run the shared macOS workLog LaunchAgent."""
 
 import argparse
 from contextlib import contextmanager
@@ -29,19 +29,24 @@ CODEX_DESKTOP = (
 DSH_PACKAGE = "worklog-dsh"
 OPENCODE_PACKAGE = "worklog-opencode-gui"
 INTERVAL_SECONDS = 60
-RUNTIME_FILES = ("worklog_schedule.py", "worklog_weekly.py", "worklog_store.py", "worklog_projects.py")
+RUNTIME_FILES = (
+    "worklog_schedule.py", "worklog_weekly.py", "worklog_store.py", "worklog_projects.py",
+    "worklog_update.py", "worklog_update_native.py", "worklog_update_sources.py", "worklog_release.py",
+)
+SCHEDULE_ERRORS = (OSError, ValueError, TypeError, KeyError, WorklogError, subprocess.SubprocessError)
 JSON_COMMENTS = re.compile(r'("(?:\\.|[^"\\])*")|//[^\r\n]*|/\*[\s\S]*?\*/')
 JSON_TRAILING_COMMA = re.compile(r'("(?:\\.|[^"\\])*")|,(?=\s*[}\]])')
 
 
-def config_paths(client, home):
+def config_paths(client, home, *, environ=None):
+    environ = os.environ if environ is None else environ
     if client == "codex":
-        return [Path(os.getenv("CODEX_HOME", home / ".codex")) / "config.toml"]
+        return [Path(environ.get("CODEX_HOME", home / ".codex")) / "config.toml"]
     if client == "dsh":
-        return [Path(os.getenv("DSH_HOME", home / ".dsh")) / "profiles/desktop/package.json"]
-    root = Path(os.getenv("XDG_CONFIG_HOME", home / ".config")) / "opencode"
+        return [Path(environ.get("DSH_HOME", home / ".dsh")) / "profiles/desktop/package.json"]
+    root = Path(environ.get("XDG_CONFIG_HOME", home / ".config")) / "opencode"
     paths = [root / "opencode.json", root / "opencode.jsonc"]
-    override = os.getenv("OPENCODE_CONFIG")
+    override = environ.get("OPENCODE_CONFIG")
     return [Path(override), *paths] if override else paths
 
 
@@ -165,6 +170,19 @@ def paths(home):
     return home / ".local/share/worklog", home / "Library/LaunchAgents" / f"{job_label(home)}.plist"
 
 
+def read_registration(path):
+    state = read_json(path, {})
+    if isinstance(state, dict):
+        profiles = state.get("profiles", {})
+        cache = state.get("opencodeCacheHome")
+        if (isinstance(profiles, dict)
+            and all(isinstance(items, list) and all(isinstance(item, str) for item in items)
+                    for items in profiles.values())
+            and (cache is None or isinstance(cache, str) and Path(cache).is_absolute())):
+            return state
+    raise ValueError("无法读取 workLog 后台任务的登记。请核对 schedule.json。")
+
+
 def launchctl(*args):
     return subprocess.run(["/bin/launchctl", *args], capture_output=True, text=True, timeout=10)
 
@@ -179,6 +197,9 @@ def runtime_payload():
     digest = sha256(b''.join(sha256(files[name]).digest() for name in RUNTIME_FILES)).hexdigest()[:16]
     manifest = read_json(source / 'release-version.json', {})
     version = manifest.get('version', '')
+    if not version and source.name == "runtime":
+        manifest = read_json(source.parent / "release-version.json", {})
+        version = manifest.get("bundled_cli_version", "")
     match = re.fullmatch(r'v?(\d+)\.(\d+)\.(\d+)', version) if isinstance(version, str) else None
     return digest, list(map(int, match.groups())) if match else [], files
 
@@ -216,28 +237,40 @@ def register_schedule(client, profile=None, *, home=None):
         raise ValueError("Unsupported workLog desktop client")
     if sys.platform != "darwin":
         return {"state": "unsupported", "message": "本系统尚未支持 workLog 周快照后台任务。"}
-    home = Path.home() if home is None else Path(home)
+    current_home = Path.home()
+    home = current_home if home is None else Path(home)
+    environment = os.environ if home.resolve() == current_home.resolve() else {}
     directory, plist = paths(home)
-    candidates = config_paths(client, home) if profile is None else [Path(profile)]
+    candidates = config_paths(client, home, environ=environment) if profile is None else [Path(profile)]
     candidates = [path.resolve() for path in candidates]
     if not any(installed(client, path) is True for path in candidates):
         return {"state": "unregistered", "message": "尚未找到 workLog 的桌面插件安装登记。"}
     try:
         with schedule_lock(directory):
             state_path = directory / "schedule.json"
-            state = read_json(state_path, {})
-            config, zone = read_settings(directory)
+            state = read_registration(state_path)
+            if "startsAfter" not in state:
+                config, zone = read_settings(directory)
+                state.update(startsAfter=timestamp(datetime.now(timezone.utc)), wasEnabled=config["enabled"],
+                             schedule=schedule_key(config, zone))
             if not (directory / "config.json").exists():
                 save_json(directory / "config.json", {"weeklySnapshot": DEFAULTS}, preserve=True)
-            if "startsAfter" not in state:
-                state = {"startsAfter": timestamp(datetime.now(timezone.utc)),
-                         "wasEnabled": config["enabled"], "profiles": {},
-                         "schedule": schedule_key(config, zone)}
-            known = state["profiles"].setdefault(client, [])
-            state["profiles"][client] = sorted(set(known) | {str(path) for path in candidates})
+            profiles = state.setdefault("profiles", {})
+            profiles[client] = sorted(set(profiles.get(client, [])) | {str(path) for path in candidates})
+            if client == "opencode":
+                cache_home = environment.get("XDG_CACHE_HOME")
+                if cache_home:
+                    state["opencodeCacheHome"] = str(Path(cache_home).expanduser().resolve())
+                elif profile is None and environment:
+                    state.pop("opencodeCacheHome", None)
             digest, version, files = runtime_payload()
             previous = state.get("runtime", {})
-            replace = not plist.exists() or version > previous.get("version", [])
+            if not isinstance(previous, dict):
+                raise ValueError("无法读取 workLog 后台任务的运行版本。请核对 schedule.json。")
+            prior_version = previous.get("version", [])
+            # An earlier weekly runtime may have this same release version.
+            replace = (not plist.exists() or version > prior_version
+                       or (version == prior_version and not previous.get("updateNotifications")))
             registered = launchctl("print", f"{target()}/{job_label(home)}").returncode == 0
             if replace:
                 runtime = directory / "weekly-runtime" / digest
@@ -254,10 +287,11 @@ def register_schedule(client, profile=None, *, home=None):
                 if result.returncode:
                     return {"state": "unavailable", "message": "无法登记周快照的 macOS 后台任务。请重新打开 Dashboard 重试。"}
             if replace:
-                state["runtime"] = {"version": version, "digest": digest}
+                state["runtime"] = {"version": version, "digest": digest,
+                                    "updateCheck": True, "updateNotifications": True}
                 save_json(state_path, state)
         return {"state": "registered"}
-    except (ValueError, TypeError, KeyError, OSError, WorklogError, subprocess.SubprocessError) as error:
+    except SCHEDULE_ERRORS as error:
         return {"state": "unavailable", "message": str(error)}
 
 
@@ -265,25 +299,30 @@ def schedule_key(config, zone):
     return [config["weekday"], config["hour"], config["minute"], config["timezone"], zone.key]
 
 
-def installed_states(home, state):
+def installed_states(home, state, environ):
     for client in CLIENTS:
-        registered = (Path(path) for path in state["profiles"].get(client, []))
-        for path in {*registered, *config_paths(client, home)}:
+        registered = (Path(path) for path in state.get("profiles", {}).get(client, []))
+        for path in {*registered, *config_paths(client, home, environ=environ)}:
             yield installed(client, path)
 
 
 def run_scheduled(*, home=None, now=None):
+    environ = os.environ if home is None else {}
     home = Path.home() if home is None else Path(home)
     now = datetime.now(timezone.utc) if now is None else now
     directory, plist = paths(home)
     with schedule_lock(directory):
         state_path = directory / "schedule.json"
-        state = read_json(state_path, {})
+        state = read_registration(state_path)
         if "startsAfter" not in state:
-            if not plist.exists() and launchctl("print", f"{target()}/{job_label(home)}").returncode == 0:
+            if plist.exists():
+                raise ValueError("已登记的 workLog 后台任务缺少 schedule.json 的开始时间。")
+            if launchctl("print", f"{target()}/{job_label(home)}").returncode == 0:
                 launchctl("bootout", f"{target()}/{job_label(home)}")
             return "unregistered"
-        if all(value is False for value in installed_states(home, state)):
+        if not isinstance(state["startsAfter"], str) or type(state.get("wasEnabled")) is not bool:
+            raise ValueError("无法读取 workLog 周报调度状态。请核对 schedule.json。")
+        if all(value is False for value in installed_states(home, state, environ)):
             plist.unlink(missing_ok=True)
             state_path.unlink(missing_ok=True)
             launchctl("bootout", f"{target()}/{job_label(home)}")
@@ -316,6 +355,31 @@ def run_scheduled(*, home=None, now=None):
         return "saved" if make_snapshot(directory, end, zone, now) else "exists"
 
 
+def run_background(*, home=None, now=None):
+    try:
+        weekly = {"state": run_scheduled(home=home, now=now)}
+    except SCHEDULE_ERRORS as error:
+        weekly = {"state": "unavailable", "message": str(error)}
+
+    updates = {"state": "unregistered"}
+    if weekly["state"] != "unregistered":
+        try:
+            from worklog_update import check
+
+            updates = check("auto", home=home, clock=None if now is None else lambda: now)
+        except (*SCHEDULE_ERRORS, ImportError) as error:
+            updates = {"state": "unavailable", "message": str(error)}
+    result = {**weekly, "updates": updates}
+    if updates["state"] in {"checked", "waiting", "reused"}:
+        try:
+            from worklog_update_native import notify
+
+            result["update_notification"] = notify(updates, home=home)
+        except (*SCHEDULE_ERRORS, ImportError) as error:
+            result["update_notification"] = {"state": "unavailable", "message": str(error)}
+    return result
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_subparsers(dest="command", required=True)
@@ -327,8 +391,8 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         result = (register_schedule(args.client, args.profile) if args.command == "register"
-                  else {"state": run_scheduled(home=args.home)})
-    except (OSError, ValueError, TypeError, KeyError, WorklogError, subprocess.SubprocessError) as error:
+                  else run_background(home=args.home))
+    except SCHEDULE_ERRORS as error:
         result = {"state": "unavailable", "message": str(error)}
     print(json.dumps(result, ensure_ascii=False))
     return int(result["state"] == "unavailable")
