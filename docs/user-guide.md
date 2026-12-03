@@ -2,7 +2,7 @@
 
 workLog 在项目里保存任务、待办、进展和交接记录。你可以在 Codex、DeepSeek Harness 或 OpenCode 中保存进展，再从另一个客户端打开同一个项目，读回原文并继续工作。
 
-本指南适用于 **CLI／Skill v0.8.1**、**Codex GUI 0.5.1**、**DSH 插件 0.3.1** 和 **OpenCode GUI 0.3.1**。已有 schema 4 的项目可继续使用，公开只读协议为 2.0。
+本指南适用于 **CLI／Skill v0.8.2**、**Codex GUI 0.5.2**、**DSH 插件 0.3.2** 和 **OpenCode GUI 0.3.2**。已有 schema 4 的项目可继续使用，公开只读协议为 2.0。
 
 ## 1. 安装
 
@@ -22,14 +22,14 @@ workLog 在项目里保存任务、待办、进展和交接记录。你可以在
 (worklog_installer="$(curl -fsSL https://raw.githubusercontent.com/floohubAI/worklog/main/scripts/install-cli.sh)" && /bin/bash -c "$worklog_installer")
 ```
 
-脚本校验 v0.8.1 发布 ZIP。发现用户级安装或 Codex 旧路径的安装时，脚本显示实际路径并保留原版本。装好后开启新聊天。在 Codex 中用 Skill 选择器选中 `worklog`，在 OpenCode 中请 Agent 用内置的 `skill` 工具加载。 [发布页](https://github.com/floohubAI/worklog/releases/tag/v0.8.1) · [手动安装与升级](skill.md)
+脚本校验 v0.8.2 发布 ZIP。发现用户级安装或 Codex 旧路径的安装时，脚本显示实际路径并保留原版本。装好后开启新聊天。在 Codex 中用 Skill 选择器选中 `worklog`，在 OpenCode 中请 Agent 用内置的 `skill` 工具加载。 [发布页](https://github.com/floohubAI/worklog/releases/tag/v0.8.2) · [手动安装与升级](skill.md)
 
 ### 统一安装桌面插件
 
-在 Mac 上取得 `v0.8.1` 的完整源码，先扫描宿主。需要安装 DSH 时，先启动一次 DeepSeek Harness Desktop 完成初始化，再完全退出。
+在 Mac 上取得 `v0.8.2` 的完整源码，先扫描宿主。需要安装 DSH 时，先启动一次 DeepSeek Harness Desktop 完成初始化，再完全退出。
 
 ```sh
-git clone --branch v0.8.1 --depth 1 https://github.com/floohubAI/worklog.git &&
+git clone --branch v0.8.2 --depth 1 https://github.com/floohubAI/worklog.git &&
   cd worklog &&
   python3 -B scripts/install-worklog.py --scan
 ```
@@ -38,13 +38,13 @@ git clone --branch v0.8.1 --depth 1 https://github.com/floohubAI/worklog.git &&
 DOWNLOAD_DIR="/absolute/path/to/downloads"
 (cd "$DOWNLOAD_DIR" && shasum -a 256 -c SHA256SUMS) &&
   python3 -B scripts/install-worklog.py \
-    --skill-zip "$DOWNLOAD_DIR/worklog-skill-v0.8.1.zip" \
-    --dsh-spec worklog-dsh@0.3.1 --dsh-registry https://registry.npmjs.org
+    --skill-zip "$DOWNLOAD_DIR/worklog-skill-v0.8.2.zip" \
+    --dsh-spec worklog-dsh@0.3.2 --dsh-registry https://registry.npmjs.org
 ```
 
-运行前，先将 v0.8.1 的 CLI／Skill ZIP 和同一发布页的 `SHA256SUMS` 下载到 `DOWNLOAD_DIR`。通过 `--skill-zip` 使用发布包，可以一并安装 macOS 更新详情应用。 [CLI／Skill 发布页](https://github.com/floohubAI/worklog/releases/tag/v0.8.1)
+运行前，先将 v0.8.2 的 CLI／Skill ZIP 和同一发布页的 `SHA256SUMS` 下载到 `DOWNLOAD_DIR`。通过 `--skill-zip` 使用发布包，可以一并安装 macOS 更新详情应用。 [CLI／Skill 发布页](https://github.com/floohubAI/worklog/releases/tag/v0.8.2)
 
-安装器安装或复用一份公共 CLI／Skill，通过仓库 Marketplace 安装 Codex 插件，默认通过 Git 仓库的 `main` 分支安装 OpenCode 插件。要固定 OpenCode 版本，可加 `--opencode-spec 'github:floohubAI/worklog#gui-opencode-v0.3.1::path:gui/opencode'`。DSH 也可把 `--dsh-spec` 设为该版本的 GitHub TGZ 地址。输出会列出各宿主的安装状态及来源。遇到旧 Skill 或旧插件路径需要迁移时，先核对输出，再给相同命令加 `--migrate` 重试。某一端失败后可按对应单端步骤处理。至少安装或复用一个 Dashboard 插件后，安装器会登记后台任务。 [快照设置](#查看周报和配置快照) · [更新设置](#6-检查更新与升级)
+安装器安装或复用一份公共 CLI／Skill，通过仓库 Marketplace 安装 Codex 插件，默认通过 Git 仓库的 `main` 分支安装 OpenCode 插件。要固定 OpenCode 版本，可加 `--opencode-spec 'github:floohubAI/worklog#gui-opencode-v0.3.2::path:gui/opencode'`。DSH 也可把 `--dsh-spec` 设为该版本的 GitHub TGZ 地址。输出会列出各宿主的安装状态及来源。遇到旧 Skill 或旧插件路径需要迁移时，先核对输出，再给相同命令加 `--migrate` 重试。某一端失败后可按对应单端步骤处理。至少安装或复用一个 Dashboard 插件后，安装器会登记后台任务。 [快照设置](#查看周报和配置快照) · [更新设置](#6-检查更新与升级)
 
 ### 在 macOS 上安装 Codex GUI
 
@@ -55,19 +55,19 @@ codex plugin marketplace add https://github.com/floohubAI/worklog.git --ref code
 codex plugin add worklog-codex@worklog-codex --json
 ```
 
-装好后重启 Codex。首次加载面板资源会补装缺失的用户级 CLI／Skill，已有兼容版本可以继续使用。若提示公共 Skill 版本太旧，先按发布版本升级。旧 ZIP 安装迁移到 Marketplace 时，先确认公共 CLI／Skill 已升级，再从 `v0.8.1` 源码目录运行 `python3 -B gui/codex/marketplace.py install --migrate`，或使用上面的统一入口加 `--migrate`。迁移会验证新插件，处理旧插件登记，并备份 Codex 旧路径中的 Skill。 [Codex 安装、升级和迁移说明](../gui/codex/README.md)
+装好后重启 Codex。首次加载面板资源会补装缺失的用户级 CLI／Skill，已有兼容版本可以继续使用。若提示公共 Skill 版本太旧，先按发布版本升级。旧 ZIP 安装迁移到 Marketplace 时，先确认公共 CLI／Skill 已升级，再从 `v0.8.2` 源码目录运行 `python3 -B gui/codex/marketplace.py install --migrate`，或使用上面的统一入口加 `--migrate`。迁移会验证新插件，处理旧插件登记，并备份 Codex 旧路径中的 Skill。 [Codex 安装、升级和迁移说明](../gui/codex/README.md)
 
 需要完整包时，可在交互式终端运行发布页的安装脚本。脚本会下载并校验完整 ZIP。已有 Skill 需要替换或迁移时，按终端提示操作。
 
 ```sh
-(worklog_installer="$(curl -fsSL https://github.com/floohubAI/worklog/releases/download/gui-codex-v0.5.1/install-codex.sh)" && /bin/bash -c "$worklog_installer")
+(worklog_installer="$(curl -fsSL https://github.com/floohubAI/worklog/releases/download/gui-codex-v0.5.2/install-codex.sh)" && /bin/bash -c "$worklog_installer")
 ```
 
-手动安装可从同一发布页下载 `worklog-codex-gui-v0.5.1-full.zip` 和 `SHA256SUMS`，在下载目录运行 `shasum -a 256 -c SHA256SUMS --ignore-missing`。确认完整 ZIP 的校验结果为 `OK`，解压后在包目录运行 `python3 -B install.py`。需要指定桌面随附 CLI 时，可追加 `--codex /absolute/path/to/codex`。 [Codex GUI 发布页](https://github.com/floohubAI/worklog/releases/tag/gui-codex-v0.5.1) · [完整包安装与恢复](../gui/codex/INSTALL.md)
+手动安装可从同一发布页下载 `worklog-codex-gui-v0.5.2-full.zip` 和 `SHA256SUMS`，在下载目录运行 `shasum -a 256 -c SHA256SUMS --ignore-missing`。确认完整 ZIP 的校验结果为 `OK`，解压后在包目录运行 `python3 -B install.py`。需要指定桌面随附 CLI 时，可追加 `--codex /absolute/path/to/codex`。 [Codex GUI 发布页](https://github.com/floohubAI/worklog/releases/tag/gui-codex-v0.5.2) · [完整包安装与恢复](../gui/codex/INSTALL.md)
 
 ### 手动安装 Skill
 
-从发布页把 `worklog-skill-v0.8.1.zip` 和 `SHA256SUMS` 下载到同一目录。准备 Python 3.9 或更新版本和 `unzip`，将下面两处路径换成实际绝对路径。 [CLI／Skill 发布页](https://github.com/floohubAI/worklog/releases/tag/v0.8.1)
+从发布页把 `worklog-skill-v0.8.2.zip` 和 `SHA256SUMS` 下载到同一目录。准备 Python 3.9 或更新版本和 `unzip`，将下面两处路径换成实际绝对路径。 [CLI／Skill 发布页](https://github.com/floohubAI/worklog/releases/tag/v0.8.2)
 
 ```sh
 PROJECT_ROOT="/absolute/path/to/your-project"
@@ -77,7 +77,7 @@ SKILLS_DIR="$PROJECT_ROOT/.agents/skills"
 (cd "$DOWNLOAD_DIR" && shasum -a 256 -c SHA256SUMS) &&
   mkdir -p "$SKILLS_DIR" &&
   test ! -e "$SKILLS_DIR/worklog" &&
-  unzip -n "$DOWNLOAD_DIR/worklog-skill-v0.8.1.zip" -d "$SKILLS_DIR" &&
+  unzip -n "$DOWNLOAD_DIR/worklog-skill-v0.8.2.zip" -d "$SKILLS_DIR" &&
   python3 -B "$SKILLS_DIR/worklog/scripts/worklog.py" release-version
 ```
 
@@ -88,11 +88,11 @@ SKILLS_DIR="$PROJECT_ROOT/.agents/skills"
 准备 Python 3.9 或更新版本，启动一次桌面应用完成初始化，并通过「管理 dsh 命令」启用 `dsh`。退出 DeepSeek Harness 后，用公共 npm 安装并核对版本。 [公开 npm](https://www.npmjs.com/package/worklog-dsh)
 
 ```sh
-dsh plugin --profile desktop add worklog-dsh@0.3.1 --registry https://registry.npmjs.org --ignore-scripts
+dsh plugin --profile desktop add worklog-dsh@0.3.2 --registry https://registry.npmjs.org --ignore-scripts
 dsh plugin --profile desktop list
 ```
 
-也可以从同一 GitHub 发布页下载 `worklog-dsh-0.3.1.tgz` 和 `SHA256SUMS`，在下载目录运行校验。 [DSH 插件发布页](https://github.com/floohubAI/worklog/releases/tag/dsh-v0.3.1)
+也可以从同一 GitHub 发布页下载 `worklog-dsh-0.3.2.tgz` 和 `SHA256SUMS`，在下载目录运行校验。 [DSH 插件发布页](https://github.com/floohubAI/worklog/releases/tag/dsh-v0.3.2)
 
 ```sh
 shasum -a 256 -c SHA256SUMS
@@ -101,25 +101,25 @@ shasum -a 256 -c SHA256SUMS
 校验通过后，退出 DeepSeek Harness。在同一个下载目录运行安装命令。
 
 ```sh
-dsh plugin --profile desktop add "$PWD/worklog-dsh-0.3.1.tgz" --offline --ignore-scripts
+dsh plugin --profile desktop add "$PWD/worklog-dsh-0.3.2.tgz" --offline --ignore-scripts
 dsh plugin --profile desktop list
 ```
 
-重启应用。从左侧打开 **workLog Dashboard**。在本地会话中，从右侧栏的添加面板入口打开 **workLog 项目侧栏**。插件优先使用兼容的用户级 Skill，也随附 CLI／Skill v0.8.1，可独立工作。项目级同名 Skill 继续遵循 DSH 的加载规则。在桌面 Discover 里添加社区索引后，可搜索 `worklog-dsh`。先核对来源 `floohubAI/worklog#dsh` 和索引实际显示的版本。需要指定版本时，可使用上面的 npm 或 TGZ 命令。 [社区索引](https://awesome-dsh-plugin.com/index.json) · [DSH 安装说明](../plugins/dsh/README.md)
+重启应用。从左侧打开 **workLog Dashboard**。在本地会话中，从右侧栏的添加面板入口打开 **workLog 项目侧栏**。插件优先使用兼容的用户级 Skill，也随附 CLI／Skill v0.8.2，可独立工作。项目级同名 Skill 继续遵循 DSH 的加载规则。在桌面 Discover 里添加社区索引后，可搜索 `worklog-dsh`。先核对来源 `floohubAI/worklog#dsh` 和索引实际显示的版本。需要指定版本时，可使用上面的 npm 或 TGZ 命令。 [社区索引](https://awesome-dsh-plugin.com/index.json) · [DSH 安装说明](../plugins/dsh/README.md)
 
 ### 在 OpenCode 桌面安装 GUI
 
-先将 CLI／Skill v0.8.1 安装到 `~/.agents/skills/worklog/`。如果通用脚本只识别到 Codex 旧路径，按手动安装步骤写入用户级目录。使用 OpenCode Desktop 随附的 `opencode` 命令，从 Git 仓库的发布标签安装。 [手动安装 Skill](#手动安装-skill) · [OpenCode GUI 发布页](https://github.com/floohubAI/worklog/releases/tag/gui-opencode-v0.3.1)
+先将 CLI／Skill v0.8.2 安装到 `~/.agents/skills/worklog/`。如果通用脚本只识别到 Codex 旧路径，按手动安装步骤写入用户级目录。使用 OpenCode Desktop 随附的 `opencode` 命令，从 Git 仓库的发布标签安装。 [手动安装 Skill](#手动安装-skill) · [OpenCode GUI 发布页](https://github.com/floohubAI/worklog/releases/tag/gui-opencode-v0.3.2)
 
 ```sh
-opencode plugin add 'github:floohubAI/worklog#gui-opencode-v0.3.1::path:gui/opencode'
+opencode plugin add 'github:floohubAI/worklog#gui-opencode-v0.3.2::path:gui/opencode'
 opencode plugin list
 ```
 
 也可以在 npm 提供所需版本后，从 npm 安装同一个插件。公共 CLI／Skill 仍需安装到上述目录。
 
 ```sh
-opencode plugin add 'worklog-opencode-gui@0.3.1'
+opencode plugin add 'worklog-opencode-gui@0.3.2'
 opencode plugin list
 ```
 
@@ -295,9 +295,9 @@ python3 -B "$CLI" release-version
 python3 -B "$CLI" check-update
 ```
 
-`release-version` 返回安装包的发布版本，例如 `v0.8.1`。`--version` 返回 CLI 协议版本，例如 `2.0`。检查到新版本后，按对应组件的发布说明安装。单独升级 Skill 时，先把新 ZIP 解压到临时目录，运行其中的 `scripts/worklog.py release-version` 核对版本，再替换实际使用的整套 Skill 目录并开启新聊天。 [Skill 安装与更新说明](skill.md)
+`release-version` 返回安装包的发布版本，例如 `v0.8.2`。`--version` 返回 CLI 协议版本，例如 `2.0`。检查到新版本后，按对应组件的发布说明安装。单独升级 Skill 时，先把新 ZIP 解压到临时目录，运行其中的 `scripts/worklog.py release-version` 核对版本，再替换实际使用的整套 Skill 目录并开启新聊天。 [Skill 安装与更新说明](skill.md)
 
-- **Codex GUI** 已安装公共 Skill 的用户先更新至 v0.8.1 或兼容更新版本。从仓库 Marketplace 安装时，运行 `codex plugin marketplace upgrade worklog-codex` 后重启 Codex。使用完整包时，运行目标版本发布页的 `install-codex.sh` 并按提示升级。旧 ZIP 安装可按安装章节迁移到 Marketplace。 [Codex GUI 安装](#在-macos-上安装-codex-gui)
+- **Codex GUI** 已安装公共 Skill 的用户先更新至 v0.8.2 或兼容更新版本。从仓库 Marketplace 安装时，运行 `codex plugin marketplace upgrade worklog-codex` 后重启 Codex。使用完整包时，运行目标版本发布页的 `install-codex.sh` 并按提示升级。旧 ZIP 安装可按安装章节迁移到 Marketplace。 [Codex GUI 安装](#在-macos-上安装-codex-gui)
 - **DSH 插件** 退出 DeepSeek Harness，按原渠道通过公共 npm 安装目标版本，或下载并校验新版 TGZ 后添加插件。用 `dsh plugin --profile desktop list` 核对版本。宿主仍保留旧版时，先记下安装来源，再用 `dsh plugin --profile desktop remove worklog-dsh` 移除旧登记，按同一渠道重新安装并重启。随包 CLI 和 Skill 会一并更新。 [DSH 安装](#在-deepseek-harness-桌面安装插件)
 - **OpenCode GUI** 固定 Git 标签或 npm 版本可按迁移步骤换到目标版本。通过 `#main` 安装后可用 `opencode plugin check` 和 `opencode plugin update`，参数为已登记的完整 workLog 来源。用户级 CLI／Skill 可按上面的独立升级步骤更新。 [OpenCode GUI 安装和迁移](#在-opencode-桌面安装-gui)
 

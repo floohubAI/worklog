@@ -40,10 +40,10 @@ Choose the installation for your client. On macOS, you can use the unified insta
 
 | Component | Release | Installation |
 | --- | --- | --- |
-| General-purpose CLI and Skill | [v0.8.1](https://github.com/floohubAI/worklog/releases/tag/v0.8.1) | [Run the installer](#cli-edition-general-purpose-skill) on macOS or Linux |
-| Codex GUI | [0.5.1](https://github.com/floohubAI/worklog/releases/tag/gui-codex-v0.5.1) | [Install from the repository Marketplace](#gui-edition-codex-desktop) or use the full installer |
-| DSH plugin | [0.3.1](https://github.com/floohubAI/worklog/releases/tag/dsh-v0.3.1) | [Install from npm or the GitHub TGZ](#deepseek-harness-desktop-plugin). Both include the CLI and Skill. |
-| OpenCode GUI | [0.3.1](https://github.com/floohubAI/worklog/releases/tag/gui-opencode-v0.3.1) | Install the shared CLI and Skill, then [install from the Git subdirectory](#opencode-desktop-plugin) |
+| General-purpose CLI and Skill | [v0.8.2](https://github.com/floohubAI/worklog/releases/tag/v0.8.2) | [Run the installer](#cli-edition-general-purpose-skill) on macOS or Linux |
+| Codex GUI | [0.5.2](https://github.com/floohubAI/worklog/releases/tag/gui-codex-v0.5.2) | [Install from the repository Marketplace](#gui-edition-codex-desktop) or use the full installer |
+| DSH plugin | [0.3.2](https://github.com/floohubAI/worklog/releases/tag/dsh-v0.3.2) | [Install from npm or the GitHub TGZ](#deepseek-harness-desktop-plugin). Both include the CLI and Skill. |
+| OpenCode GUI | [0.3.2](https://github.com/floohubAI/worklog/releases/tag/gui-opencode-v0.3.2) | Install the shared CLI and Skill, then [install from the Git subdirectory](#opencode-desktop-plugin) |
 
 ### CLI edition (general-purpose Skill)
 
@@ -65,14 +65,14 @@ codex plugin marketplace add https://github.com/floohubAI/worklog.git --ref code
 codex plugin add worklog-codex@worklog-codex --json
 ```
 
-Restart Codex when installation finishes. Open **workLog Dashboard** from the app list in the main sidebar, or open the workLog Project Sidebar on the right of a local project chat. The user guide covers migration from the previous ZIP installation and installation from the full package. [Installation and migration (Chinese)](docs/user-guide.md#在-macos-上安装-codex-gui) · [Codex GUI 0.5.1 full package](https://github.com/floohubAI/worklog/releases/tag/gui-codex-v0.5.1)
+Restart Codex when installation finishes. Open **workLog Dashboard** from the app list in the main sidebar, or open the workLog Project Sidebar on the right of a local project chat. The user guide covers migration from the previous ZIP installation and installation from the full package. [Installation and migration (Chinese)](docs/user-guide.md#在-macos-上安装-codex-gui) · [Codex GUI 0.5.2 full package](https://github.com/floohubAI/worklog/releases/tag/gui-codex-v0.5.2)
 
 ### DeepSeek Harness desktop plugin
 
 Quit DeepSeek Harness, then use its bundled `dsh` command to install from public npm. You can also download and verify the TGZ from GitHub Releases. Discover uses a community index, so check the listed version before installing. [Installation guide (Chinese)](docs/user-guide.md#在-deepseek-harness-桌面安装插件)
 
 ```sh
-dsh plugin --profile desktop add worklog-dsh@0.3.1 --registry https://registry.npmjs.org --ignore-scripts
+dsh plugin --profile desktop add worklog-dsh@0.3.2 --registry https://registry.npmjs.org --ignore-scripts
 dsh plugin --profile desktop list
 ```
 
@@ -80,10 +80,10 @@ Installing a DSH update from public npm through workLog Updates requires a stand
 
 ### OpenCode desktop plugin
 
-Install CLI and Skill v0.8.1 to `~/.agents/skills/worklog/`, then use the `opencode` command bundled with Desktop to install from the release tag. [Installation guide (Chinese)](docs/user-guide.md#在-opencode-桌面安装-gui)
+Install CLI and Skill v0.8.2 to `~/.agents/skills/worklog/`, then use the `opencode` command bundled with Desktop to install from the release tag. [Installation guide (Chinese)](docs/user-guide.md#在-opencode-桌面安装-gui)
 
 ```sh
-opencode plugin add 'github:floohubAI/worklog#gui-opencode-v0.3.1::path:gui/opencode'
+opencode plugin add 'github:floohubAI/worklog#gui-opencode-v0.3.2::path:gui/opencode'
 opencode plugin list
 ```
 

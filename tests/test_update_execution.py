@@ -298,8 +298,12 @@ class UpdateExecutionTests(unittest.TestCase):
         new = build_bundle(self.root / "dsh", candidate_plugin_version="8.2.0")
         self.published("dsh-v8.1.0", old)
         self.published("dsh-v8.2.0", new)
-        self.native([executable, "plugin", "--profile", "desktop", "add", old, "--ignore-scripts"], config.parent,
-                    environment)
+        store = self.root / "existing pnpm store"
+        self.native([executable, "plugin", "--profile", "desktop", "add", old, "--ignore-scripts", "--store-dir", store],
+                    config.parent, environment)
+        modules = config.parent / "node_modules/.modules.yaml"
+        recorded_store = json.loads(modules.read_text())["storeDir"]
+        self.assertEqual(Path(recorded_store).parent, store)
         alias = self.home / "aliased-dsh"
         alias.symlink_to(config.parents[2], target_is_directory=True)
         save_json(self.directory / "schedule.json",
@@ -312,8 +316,35 @@ class UpdateExecutionTests(unittest.TestCase):
         self.assertEqual(after["installed_version"], "8.2.0")
         self.assertEqual(after["channel"]["kind"], "release")
         self.assertEqual(Path(after["channel"]["archive_path"]).read_bytes(), new.read_bytes())
+        self.assertEqual(json.loads(modules.read_text())["storeDir"], recorded_store)
         self.assertEqual(len(after["evidence"]["config_paths"]), 2)
         self.assertFalse((self.home / ".dsh").exists())
+
+    def test_dsh_failure_message_keeps_pnpm_error_and_native_log_path(self):
+        output = ("Progress: resolved 2\n" * 80 + "[ERR_PNPM_UNEXPECTED_STORE] Unexpected store location\n"
+                  + "Long pnpm details\n" * 100)
+        wrapper = "Command failed with exit code 1; diagnostics: /tmp/pnpm.log"
+        for stream, stdout, stderr in (("stdout", output, wrapper), ("stderr", "", output + wrapper)):
+            with self.subTest(stream=stream):
+                command = subprocess.CompletedProcess([], 1, stdout, stderr)
+                with patch.object(subprocess, "run", return_value=command):
+                    with self.assertRaises(execution.InstallError) as failed:
+                        execution.run(["dsh"], self.home, self.environment, include_stdout=True)
+                self.assertIn("[ERR_PNPM_UNEXPECTED_STORE] Unexpected store location", str(failed.exception))
+                self.assertTrue(str(failed.exception).endswith("diagnostics: /tmp/pnpm.log"))
+        timeout = subprocess.TimeoutExpired(["dsh"], 2, output=output.encode(), stderr=wrapper.encode())
+        with patch.object(subprocess, "run", side_effect=timeout):
+            with self.assertRaises(execution.InstallError) as failed:
+                execution.run(["dsh"], self.home, self.environment, timeout=2, include_stdout=True)
+        self.assertIn("超过 2 秒", str(failed.exception))
+        self.assertIn("[ERR_PNPM_UNEXPECTED_STORE]", str(failed.exception))
+        self.assertTrue(str(failed.exception).endswith("diagnostics: /tmp/pnpm.log"))
+
+    def test_dsh_release_reads_legacy_pnpm_store_metadata(self):
+        modules = self.home / "node_modules/.modules.yaml"
+        modules.parent.mkdir()
+        modules.write_text("storeDir: '/private/tmp/original pnpm''s store/v10'\nvirtualStoreDir: .pnpm\n")
+        self.assertEqual(execution.dsh_release_store(self.home), "/private/tmp/original pnpm's store/v10")
 
     def test_dsh_registry_rejects_wrong_sha512_and_preserves_original_installation(self):
         if shutil.which("npm") is None:

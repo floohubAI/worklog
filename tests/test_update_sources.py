@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 from tarfile import TarInfo, open as open_tar
 from tempfile import TemporaryDirectory
 import unittest
@@ -202,28 +203,57 @@ class UpdateSourcesTests(unittest.TestCase):
             if repo == good:
                 expected = revision
 
-        native = worklog_update_sources._native
-        attempted_fetches = []
+        original_command = worklog_update_sources._git_command
+        attempts = self.root / "fetch-attempts"
 
-        def transport(command, cwd, env):
+        def transport(repository, *args):
+            command, env = original_command(repository, *args)
+            self.assertNotIn("GIT_DIR", env)
+            self.assertNotIn("GIT_CONFIG_COUNT", env)
             if "fetch" in command:
-                attempted_fetches.append(command[-2:])
                 self.assertEqual(command[-2:], [GITHUB, "refs/heads/main"])
                 command = [*command[:5], "-c", "protocol.file.allow=always", *command[5:-2],
                            good.as_uri(), command[-1]]
-            self.assertNotIn("GIT_DIR", env)
-            self.assertNotIn("GIT_CONFIG_COUNT", env)
-            return native(command, cwd, env)
+                command = [sys.executable, "-c", """
+import os
+from pathlib import Path
+import sys
+from time import sleep
+
+attempts = Path(sys.argv[1])
+first = not attempts.exists()
+with attempts.open('a') as log:
+    log.write(os.getcwd() + '\\n')
+if first:
+    Path('shallow.lock').touch()
+    sleep(10)
+assert not Path('shallow.lock').exists()
+os.execvp(sys.argv[2], sys.argv[2:])
+""", str(attempts), *command]
+            return command, env
 
         overrides = {"GIT_DIR": str(wrong / ".git"), "GIT_WORK_TREE": str(wrong),
                      "GIT_COMMON_DIR": str(wrong / ".git"), "GIT_CONFIG_COUNT": "1",
                      "GIT_CONFIG_KEY_0": "protocol.https.allow", "GIT_CONFIG_VALUE_0": "never"}
-        with patch.dict(os.environ, overrides), patch.object(worklog_update_sources, "_native", transport):
+        with patch.dict(os.environ, overrides), patch.object(worklog_update_sources, "_git_command", transport), \
+                patch.object(worklog_update_sources, "GIT_FETCH_TIMEOUT", 1):
             for source in (good, GITHUB):
                 self.assertEqual(read_git_ref(source, "main", (manifest,)),
                                  (expected, {manifest: {"source": "requested"}}))
-        self.assertEqual(len(attempted_fetches), 1)
+        directories = attempts.read_text().splitlines()
+        self.assertEqual(len(directories), 2)
+        self.assertNotEqual(*directories)
+        self.assertFalse(any(Path(directory).exists() for directory in directories))
         self.assertFalse((wrong / ".git/FETCH_HEAD").exists())
+
+    def test_git_download_failure_is_reported_once_per_branch(self):
+        row = {"component": "codex", "installed_version": "gui-codex-v0.4.1",
+               "channel": {"kind": "git", "source": GITHUB, "ref": "codex-marketplace"}}
+        error = worklog_update_sources.GitFetchError("无法下载 Git 分支，已尝试 2 次。")
+        with patch.object(worklog_update_sources, "read_git_ref", side_effect=error) as reader:
+            results = query_updates([{**row, "installation_id": name} for name in ("first", "second", "third")])
+        self.assertEqual([(result["status"], result["message"]) for result in results], [("failed", str(error))] * 3)
+        reader.assert_called_once()
 
     def test_codex_native_cli_scope_and_registered_cache_fallback(self):
         plugin = self.codex_plugin()

@@ -64,11 +64,36 @@ class TargetChanged(ValueError):
     pass
 
 
-def run(args, cwd, environment, *, timeout=150, pass_fds=()):
-    result = subprocess.run(args, cwd=cwd, env=environment, input="", text=True,
-                            capture_output=True, timeout=timeout, pass_fds=pass_fds)
+def _dsh_diagnostics(stdout, stderr):
+    details = []
+    for output in (stdout, stderr):
+        if isinstance(output, bytes):
+            output = output.decode(errors="replace")
+        if output := (output or "").strip():
+            marker = re.search(r"\[?ERR_PNPM_[A-Z0-9_]+\]?", output)
+            if len(output) <= 1000 or not marker:
+                details.append(output[-1000:])
+            else:
+                details.append(f"{output[marker.start():][:700]}\n…\n{output[-300:]}")
+    return "\n".join(details)
+
+
+def run(args, cwd, environment, *, timeout=150, pass_fds=(), include_stdout=False):
+    try:
+        result = subprocess.run(args, cwd=cwd, env=environment, input="", text=True,
+                                capture_output=True, timeout=timeout, pass_fds=pass_fds)
+    except subprocess.TimeoutExpired as error:
+        if not include_stdout:
+            raise
+        detail = _dsh_diagnostics(error.stdout, error.stderr)
+        raise InstallError(f"DSH 原生命令超过 {timeout} 秒。" + (f"\n{detail}" if detail else "")) from error
     if result.returncode:
-        raise InstallError((result.stderr.strip() or result.stdout.strip() or f"退出码 {result.returncode}")[-1000:])
+        if include_stdout:
+            # DSH's stderr can contain just a wrapper while pnpm prints the actual error to stdout.
+            detail = _dsh_diagnostics(result.stdout, result.stderr)
+        else:
+            detail = (result.stderr.strip() or result.stdout.strip())[-1000:]
+        raise InstallError(detail or f"退出码 {result.returncode}")
     return result.stdout.strip()
 
 
@@ -463,7 +488,7 @@ def install_dsh_registry(command, profile, row, target, archive, metadata, envir
         (staged / DSH_WANTED_LOCK).write_bytes(locks[0])
         with dsh_registry_replay(metadata, target, data) as registry:
             run([*command, "update", DSH_PACKAGE, "--no-save", "--ignore-scripts",
-                 "--fetch-retries=0", "--registry", registry], staged, isolated)
+                 "--fetch-retries=0", "--registry", registry], staged, isolated, include_stdout=True)
         verify_dsh_registry_package(staged, target, selector, raw, archive, digest, isolated)
         modules_file = Path("node_modules/.modules.yaml")
         guard()
@@ -541,6 +566,26 @@ def dsh_command_for(config, environment):
     }
 
 
+def dsh_release_store(profile):
+    try:
+        metadata = (profile / "node_modules/.modules.yaml").read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None
+    try:
+        store = sources._object(json.loads(metadata)).get("storeDir")
+    except json.JSONDecodeError:
+        # Older pnpm versions wrote YAML rather than JSON.
+        match = re.search(r"(?m)^storeDir:[ \t]*([^\r\n]+)", metadata)
+        store = match[1].strip() if match else ""
+        if store.startswith("'") and store.endswith("'"):
+            store = store[1:-1].replace("''", "'")
+        elif store.startswith('"'):
+            store = json.loads(store)
+    if not isinstance(store, str) or any(char in store for char in "\0\r\n") or not Path(store).is_absolute():
+        raise Unsupported("无法确认 DSH 当前使用的 pnpm 存储目录，已保留原版。")
+    return store
+
+
 def install_dsh(row, target, directory, archive, environment, guard, *, registry_metadata=None, writer=None, pass_fds=()):
     configs = {Path(name).resolve(strict=True) for name in row["evidence"]["config_paths"]}
     if len(configs) != 1:
@@ -550,19 +595,24 @@ def install_dsh(row, target, directory, archive, environment, guard, *, registry
         raise Unsupported("DSH 原生命令需要已登记的 profiles/desktop/package.json。")
     command, environment = dsh_command_for(config, environment)
     with locked(config.parent, ".worklog-update.lock"):
+        release = row["channel"]["kind"] == "release"
+        store = dsh_release_store(config.parent) if release else None
         # Keep the verified bytes available for the journal and for Release provenance.
         saved = dsh_saved_archive(directory, target)
         guard()
         with writer(saved) if writer is not None else nullcontext():
             saved.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
             write_atomic(saved, archive.read_bytes())
-        if row["channel"]["kind"] == "registry":
+        if not release:
             return install_dsh_registry(command, config.parent, row, target, saved, registry_metadata,
                                         environment, guard, writer=writer)
+        store_args = ["--store-dir", store] if store is not None else []
         guard()
         with writer() if writer is not None else nullcontext():
-            run([*command, "add", str(saved), "--ignore-scripts", "--registry", sources.NPM],
-                config.parent, environment, pass_fds=pass_fds)
+            run([*command, "add", str(saved), "--ignore-scripts", "--registry", sources.NPM, *store_args],
+                config.parent, environment, pass_fds=pass_fds, include_stdout=True)
+        if store is not None and dsh_release_store(config.parent) != store:
+            raise InstallError("DSH 安装后使用的 pnpm 存储目录与更新前不符。")
         installed = (config.parent / "node_modules" / DSH_PACKAGE).resolve()
         if not sources._match_dsh_archive(installed, saved, target["sha256"]):
             raise InstallError("DSH 安装后的文件与已确认的 TGZ 内容不符。")

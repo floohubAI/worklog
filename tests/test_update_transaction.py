@@ -81,8 +81,9 @@ class UpdateTransactionTests(unittest.TestCase):
         new = fixtures.build_bundle(self.fixture.root / "dsh", candidate_plugin_version="8.2.0")
         self.fixture.published("dsh-v8.1.0", old)
         self.fixture.published("dsh-v8.2.0", new)
-        self.fixture.native([executable, "plugin", "--profile", "desktop", "add", old, "--ignore-scripts"],
-                            config.parent, environment)
+        store = self.fixture.root / "existing pnpm store"
+        self.fixture.native([executable, "plugin", "--profile", "desktop", "add", old, "--ignore-scripts",
+                             "--store-dir", store], config.parent, environment)
         alias = self.home / "dsh-alias"
         alias.symlink_to(config.parents[2], target_is_directory=True)
         save_json(self.directory / "schedule.json",
@@ -138,12 +139,16 @@ class UpdateTransactionTests(unittest.TestCase):
         shutil.copytree(new, old, dirs_exist_ok=True)
         self.fixture.commit(old, "updated market")
 
-        def fetch(destination, source, ref):
-            self.assertEqual((source, ref), (sources.GITHUB, branch))
-            self.fixture.git(destination, "-c", "protocol.file.allow=always", "clone", "--depth=1",
-                             "--bare", "--branch", branch, old.as_uri(), ".")
+        original_command = sources._git_command
 
-        self.fixture.use(patch.object(sources, "fetch_git_ref", side_effect=fetch))
+        def command(destination, *args):
+            git, env = original_command(destination, *args)
+            if args[0] == "fetch":
+                self.assertEqual(args[-2:], (sources.GITHUB, f"refs/heads/{branch}"))
+                git = [*git[:5], "-c", "protocol.file.allow=always", *git[5:-2], old.as_uri(), git[-1]]
+            return git, env
+
+        self.fixture.use(patch.object(sources, "_git_command", side_effect=command))
         return profile
 
     def opencode(self, *, target_contract=2, staged_link=False):
@@ -505,7 +510,8 @@ class UpdateTransactionTests(unittest.TestCase):
         config = self.dsh_release()
         node_modules = config.parent / "node_modules"
         before = {path: path.read_bytes() for path in (config, config.parent / "pnpm-lock.yaml",
-                                                       node_modules / ".pnpm/lock.yaml")}
+                                                       node_modules / ".pnpm/lock.yaml", node_modules / ".modules.yaml")}
+        store = execution.dsh_release_store(config.parent)
         package = node_modules / sources.DSH_PACKAGE
         if direct:
             copy = self.fixture.root / "dsh-direct"
@@ -547,6 +553,7 @@ class UpdateTransactionTests(unittest.TestCase):
         self.assertFalse(any((self.directory / "update-assets").rglob("*.tgz")))
         shutil.rmtree(new_unrelated)
         self.assertEqual(self.retry(failed)["state"], "complete")
+        self.assertEqual(execution.dsh_release_store(config.parent), store)
 
     def test_real_dsh_failure_restores_registration_link_and_its_own_virtual_version(self):
         self.real_dsh_failure_applies_original_package_type(direct=False)
@@ -585,6 +592,22 @@ class UpdateTransactionTests(unittest.TestCase):
         self.check()
         plan = self.preview()
         self.assertEqual(plan["state"], "ready", plan)
+        original_command = sources._git_command
+
+        def time_out_download(destination, *args):
+            command, environment = original_command(destination, *args)
+            if args[0] == "fetch":
+                return [sys.executable, "-c", "import time; time.sleep(10)"], environment
+            return command, environment
+
+        with patch.object(sources, "_git_command", side_effect=time_out_download), \
+                patch.object(sources, "GIT_FETCH_TIMEOUT", 0.2):
+            timeout = self.by_component(self.apply(plan))
+        self.assertEqual(timeout["codex"]["state"], "failed", timeout)
+        self.assertIn("已尝试 2 次", timeout["codex"]["message"])
+        self.assertIn("单次下载超过 0.2 秒", timeout["codex"]["message"])
+        self.assertEqual(timeout["cli"]["state"], "rolled_back")
+        self.assertEqual([transaction.stamp(path, self.home) for path in paths], before)
         genuine_verify = execution.verify_runtime
 
         def fail_after_native(plugin, codex_home, environment):
@@ -594,12 +617,14 @@ class UpdateTransactionTests(unittest.TestCase):
             raise execution.InstallError("validated Marketplace target, then interrupted the pair")
 
         with patch.object(execution, "verify_runtime", side_effect=fail_after_native):
-            receipt = self.apply(plan)
+            receipt = self.retry(timeout["codex"], plan["plan_id"])
         outcomes = self.by_component(receipt)
         self.assertEqual({key: value["state"] for key, value in outcomes.items()},
                          {"cli": "rolled_back", "codex": "failed"}, receipt)
         self.assertIn("validated Marketplace target", outcomes["codex"]["message"])
         self.assertEqual([transaction.stamp(path, self.home) for path in paths], before)
+        completed = self.retry(outcomes["codex"], plan["plan_id"])
+        self.assertEqual(completed["state"], "complete", completed)
         self.assertEqual(self.fixture.worklog(project, "task-get", arguments=(task,)), original)
 
     def test_opencode_requires_active_new_skill_contract_before_live_cache_write(self):

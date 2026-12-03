@@ -10,6 +10,7 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 import shutil
+import signal
 import stat
 import subprocess
 from tarfile import TarError, open as open_tar
@@ -31,6 +32,8 @@ NPM = "https://registry.npmjs.org"
 CODEX_BRANCH = "codex-marketplace"
 CODEX_CATALOG = ".agents/plugins/marketplace.json"
 CODEX_MANIFEST = "worklog-panel/.codex-plugin/plugin.json"
+GIT_FETCH_TIMEOUT = 20
+GIT_FETCH_ATTEMPTS = 2
 OPENCODE_MANIFEST = "gui/opencode/package.json"
 DSH_CLI = "/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh"
 OPENCODE_CLI = "/Applications/OpenCode.app/Contents/Resources/opencode-cli"
@@ -38,6 +41,10 @@ REVISION = re.compile(r"[a-f0-9]{40}")
 LEGACY_CODEX_ROOT = re.compile(r"(gui-codex-v[0-9.]+)-([a-f0-9]{16})-[a-f0-9]{8}")
 SOURCE_ERRORS = (OSError, HTTPException, ValueError, TypeError, KeyError, RecursionError, subprocess.SubprocessError)
 QUERY_ERRORS = (*SOURCE_ERRORS, BadZipFile, EOFError, LZMAError, RuntimeError, ZlibError)
+
+
+class GitFetchError(ValueError):
+    pass
 
 
 def _object(value):
@@ -582,11 +589,41 @@ def discover_installations(home=None, *, config_paths=None, environ=None,
     return list(installations.values())
 
 
-def _update_git(repository, *args):
+def _git_command(repository, *args):
     env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
     env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_TERMINAL_PROMPT="0")
-    return _native(["git", "-c", "protocol.allow=never", "-c", "protocol.https.allow=always",
-                    "-C", os.fspath(repository), *args], repository, env).strip()
+    return ["git", "-c", "protocol.allow=never", "-c", "protocol.https.allow=always",
+            "-C", os.fspath(repository), *args], env
+
+
+def _update_git(repository, *args):
+    command, env = _git_command(repository, *args)
+    return _native(command, repository, env).strip()
+
+
+def _download_git_branch(repository, source, branch):
+    command, env = _git_command(repository, "fetch", "--depth=1", "--no-tags", "--quiet", "--", source, branch)
+    isolated_process_group = os.name == "posix"
+    with subprocess.Popen(command, cwd=repository, env=env, stdin=subprocess.DEVNULL,
+                          stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
+                          errors="replace", start_new_session=isolated_process_group) as process:
+        try:
+            _, stderr = process.communicate(timeout=GIT_FETCH_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            # Stop the remote helper and index-pack along with Git before discarding this attempt.
+            if isolated_process_group:
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+            else:
+                process.kill()
+            process.stderr.close()
+            process.wait()
+            return f"单次下载超过 {GIT_FETCH_TIMEOUT} 秒。"
+        if process.returncode:
+            return stderr.strip()[-1000:] or f"Git 退出码 {process.returncode}。"
+    return None
 
 
 def fetch_git_ref(repository, source, ref):
@@ -594,10 +631,21 @@ def fetch_git_ref(repository, source, ref):
     if source != GITHUB or ref not in (CODEX_BRANCH, "main"):
         raise ValueError("Unrecognized workLog Git update channel")
     branch = f"refs/heads/{ref}"
-    _update_git(repository, "init", "--bare", "--quiet")
-    _update_git(repository, "fetch", "--depth=1", "--no-tags", "--quiet", "--", source, branch)
-    _update_git(repository, "update-ref", branch, "FETCH_HEAD")
-    _update_git(repository, "symbolic-ref", "HEAD", branch)
+    repository = Path(repository)
+    for _ in range(GIT_FETCH_ATTEMPTS):
+        # A killed shallow fetch can leave a lock or partially written pack behind.
+        with TemporaryDirectory(prefix="worklog-git-fetch-", dir=repository.parent) as directory:
+            attempt = Path(directory) / "git"
+            attempt.mkdir()
+            _update_git(attempt, "init", "--bare", "--quiet")
+            detail = _download_git_branch(attempt, source, branch)
+            if detail is None:
+                _update_git(attempt, "update-ref", branch, "FETCH_HEAD")
+                _update_git(attempt, "symbolic-ref", "HEAD", branch)
+                repository.rmdir()
+                attempt.rename(repository)
+                return
+    raise GitFetchError(f"无法下载 Git 分支 {branch}，已尝试 {GIT_FETCH_ATTEMPTS} 次。\n{detail}")
 
 
 def read_git_ref(source, ref, paths):
@@ -899,6 +947,7 @@ def query_updates(installations, *, git_reader=None, releases=None, registry=Non
             return None, error
 
     results = []
+    failed_downloads = {}
     for row in installations:
         result = {**row, "status": "manual", "target": None, "message": "无法确认当前安装的版本或来源，请手动核对。"}
         results.append(result)
@@ -914,7 +963,16 @@ def query_updates(installations, *, git_reader=None, releases=None, registry=Non
             continue
         try:
             if kind == "git":
-                target = _git_target(component, channel, git_reader)
+                branch = channel["source"], channel["ref"]
+                if branch in failed_downloads:
+                    result.update(status="failed", message=failed_downloads[branch])
+                    continue
+                try:
+                    target = _git_target(component, channel, git_reader)
+                except GitFetchError as error:
+                    failed_downloads[branch] = str(error)
+                    result.update(status="failed", message=str(error))
+                    continue
             elif kind == "registry":
                 metadata, error = registry_snapshot()
                 if error is not None:
