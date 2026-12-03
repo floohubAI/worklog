@@ -14,7 +14,7 @@ function element(tag) {
   return node;
 }
 
-function setup(assetReply, onBridgeProcess) {
+function setup(assetReply, onBridgeProcess, useBackend = false) {
   let session;
   let updateSession;
   let cleanup;
@@ -34,8 +34,8 @@ function setup(assetReply, onBridgeProcess) {
         return { execFile: (_command, args, options, callback) => {
           if (onBridgeProcess && args[1].endsWith("/panel_bridge.py")) {
             return { stdin: { on() {}, end(input) {
-              onBridgeProcess(JSON.parse(input), options);
-              queueMicrotask(() => callback(null, "{}"));
+              const result = onBridgeProcess(JSON.parse(input), options);
+              queueMicrotask(() => callback(null, JSON.stringify(result ?? {})));
             } } };
           }
           assert.match(args[1], /\/\.agents\/skills\/worklog\/scripts\/panel_assets\.py$/);
@@ -80,7 +80,7 @@ function setup(assetReply, onBridgeProcess) {
   }
   module.exports.default.setup({
     id: "worklog-opencode-gui", app: { platform: "desktop", version: "2.4.1" },
-    main: () => bridge, add: (registry, definition) => registered.set(registry, definition),
+    main: () => useBackend ? backend : bridge, add: (registry, definition) => registered.set(registry, definition),
     t: (key) => key, appearance: { mode: () => "dark" }, locale: { locale: () => "zh-Hans" },
     dialogs: { open: (render) => { dashboard = render({ close: () => {} }); } },
     sessions: { current: () => session },
@@ -149,7 +149,58 @@ test("旧版公共 Skill 的 GUI 资源不能被新版插件当作本期 Dashboa
   const current = { html: "<head></head>", config: { version: 2 } };
   assert.deepEqual(JSON.parse(await setup(oldAssets).backend.load("dashboard")),
     { code: "shared_resources_incompatible" });
-  assert.deepEqual(JSON.parse(await setup(current).backend.load("dashboard")), current);
+  const { reportSettingsViewId, ...dashboard } = JSON.parse(await setup(current).backend.load("dashboard"));
+  assert.ok(reportSettingsViewId);
+  assert.deepEqual(dashboard, current);
+});
+
+test("报表设置在 OpenCode 宿主校验 Dashboard 绑定", async () => {
+  const name = "read_worklog_report_settings";
+  const calls = [];
+  const assets = { html: "<head></head>", config: { version: 2 } };
+  const { backend } = setup(assets, request => calls.push(request));
+  const dashboard = JSON.parse(await backend.load("dashboard"));
+  const project = JSON.parse(await backend.load("project"));
+  assert.equal(project.reportSettingsViewId, undefined);
+  const request = { surface: "dashboard", sessionId: null, directory: null, name, arguments: { group: "dailySnapshot" } };
+  const call = async payload => JSON.parse(await backend.call(JSON.stringify(payload)));
+  assert.equal((await call(request)).structuredContent.code, "stale_view");
+  const authorized = { ...request, reportSettingsViewId: dashboard.reportSettingsViewId };
+  assert.equal((await call({ ...authorized, surface: "project", sessionId: "project-thread" }))
+    .structuredContent.code, "dashboard_required");
+  assert.equal(calls.length, 0);
+  await call(authorized);
+  assert.deepEqual(calls, [{ client: "opencode", ...request }]);
+});
+
+test("Dashboard iframe 的设置请求携带主进程签发的绑定", async () => {
+  const assets = { html: "<head></head>", config: { version: 2 } };
+  const name = "read_worklog_report_settings";
+  const expected = { state: "ready", group: "dailySnapshot", settings: { hour: 0, minute: 0, timezone: "system" } };
+  const calls = [];
+  const host = setup(assets, request => {
+    calls.push(request);
+    return { content: [], structuredContent: expected };
+  }, true);
+  host.registered.get("titlebar")().run();
+  await tick();
+  const frame = host.dashboard.children[1].children[1];
+  const request = { id: 2, method: "tools/call", params: { name, arguments: { group: "dailySnapshot" } } };
+  host.send(frame, initialize);
+  host.send(frame, request);
+  await tick();
+  assert.equal(calls.length, 1);
+  assert.deepEqual(JSON.parse(JSON.stringify(frame.contentWindow.messages.at(-1).result.structuredContent)), expected);
+
+  host.change(fixture("a"));
+  const project = host.registered.get("panel").render({ get session() { return host.session; } });
+  await tick();
+  const projectFrame = project.children[1];
+  host.send(projectFrame, initialize);
+  host.send(projectFrame, request);
+  await tick();
+  assert.equal(projectFrame.contentWindow.messages.at(-1).result.structuredContent.code, "dashboard_required");
+  assert.equal(calls.length, 1);
 });
 
 test("两个面板公开相同的更新工具，旧侧栏拒绝新请求", async () => {

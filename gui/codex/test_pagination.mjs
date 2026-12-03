@@ -50,6 +50,32 @@ const weeks = weekBounds.map((period, index) => ({
   },
 }));
 const weekly = {latest: weeks[5].snapshot, weeks};
+const dailyCounts = count => ({
+  created: {p0: count, p1: count, p2: 0, p3: count, unset: 0},
+  advanced: {p2: count}, completed: {unset: count * 2}, records: count * 3,
+});
+const days = Array.from({length: 7}, (_, index) => {
+  const date = new Date(Date.UTC(2026, 10, 26 + index)).toISOString().slice(0, 10);
+  const timezone = index === 6 ? "America/Los_Angeles" : "Asia/Singapore";
+  const midnight = day => new Date(Date.UTC(2026, 10, 26 + day, index === 6 ? 8 : -8)).toISOString();
+  const period = {date, start: midnight(index), end: midnight(index + 1), timezone};
+  const count = index === 0 ? 0 : index + 1;
+  const snapshot = {
+    ...period, savedAt: period.end,
+    totals: dailyCounts(count),
+    projects: [
+      {id: "A", name: "甲项目", ...dailyCounts(count)},
+      ...(index === 6 ? [] : [{id: "B", name: "乙项目", ...dailyCounts(0)}]),
+    ],
+    missingProjects: index === 6 ? [{id: "B", name: "乙项目"}] : [],
+  };
+  return {...period, snapshot: index === 1 || index === 4 ? null : snapshot};
+});
+const daily = {latest: days[6].snapshot, days};
+const reportSettings = {
+  weeklySnapshot: {enabled: true, weekday: 6, hour: 1, minute: 0, timezone: "system"},
+  dailySnapshot: {hour: 0, minute: 0, timezone: "system"},
+};
 
 const materialFixture = prefix => {
   const recordId = "same-origin-id";
@@ -113,6 +139,12 @@ writeFileSync(join(directory, "host.html"), [
   'const hostContext = {theme: dashboard ? "light" : "dark", locale: language.get("host") ?? (language.has("system") ? undefined : "zh-CN"), systemLocale: language.get("system")};',
   'const projects = ' + JSON.stringify(fixture) + ';',
   'const weekly = ' + JSON.stringify(weekly) + ';',
+  'const daily = ' + JSON.stringify(daily) + ';',
+  'const reportSettings = ' + JSON.stringify(reportSettings) + ';',
+  'const reportCalls = [];',
+  'const reportSettingsViewId = language.has("reportWithoutViewId") ? undefined : "fixture-dashboard-view";',
+  'if (language.has("noDailySnapshots")) { daily.latest = null; daily.days.forEach(day => day.snapshot = null); }',
+  'let reportReadFailure, reportReadHold, resumeReportRead, reportSaveFailure, reportSaveHold, resumeReportSave;',
   'const materialFixtures = ' + JSON.stringify(materialFixtures) + ';',
   'hostContext.client = language.get("materialClient");',
   'if (language.has("materialTool")) hostContext.worklogTools = ["access_worklog_material"];',
@@ -140,7 +172,7 @@ writeFileSync(join(directory, "host.html"), [
   'let materialFailure, materialHold, resumeMaterial;',
   'const frame = document.getElementById("frame");',
   'const currentProject = () => projects[language.get("projectId") === "B" ? 2 : 0];',
-  'const view = () => dashboard ? {state: "ready", projects, readAt:"2026-11-30T06:00:00Z", weekly} : currentProject();',
+  'const view = () => dashboard ? {state: "ready", projects, readAt:"2026-11-30T06:00:00Z", weekly, daily, reportSettingsViewId} : currentProject();',
   'const post = (message) => frame.contentWindow.postMessage({jsonrpc: "2.0", ...message}, "*");',
   'window.addEventListener("message", ({data: message}) => {',
   '  if (message.method === "ui/initialize") {',
@@ -151,7 +183,24 @@ writeFileSync(join(directory, "host.html"), [
   '    const {name, arguments: args} = message.params;',
   '    let result;',
   '    if (name === "open_worklog_dashboard" || name === "open_worklog_codex_panel") result = view();',
-  '    else if (name === "mutate_worklog_task" && args.command === "task-create") {',
+  '    else if (["read_worklog_report_settings", "save_worklog_report_settings"].includes(name)) {',
+  '      const {group, settings} = args;',
+  '      if (!dashboard || args.reportSettingsViewId !== reportSettingsViewId || !Object.hasOwn(reportSettings, group)) throw new Error("Wrong report settings scope");',
+  '      reportCalls.push([name, args]);',
+  '      const saving = name === "save_worklog_report_settings";',
+  '      const failure = saving ? reportSaveFailure : reportReadFailure;',
+  '      if (failure) result = {state: "unavailable", code: "fixture_error", message: failure};',
+  '      else {',
+  '        if (saving) reportSettings[group] = structuredClone(settings);',
+  '        result = {state: "ready", group, settings: structuredClone(reportSettings[group])};',
+  '      }',
+  '      if (saving ? reportSaveHold : reportReadHold) {',
+  '        const resume = () => post({id: message.id, result: {structuredContent: result}});',
+  '        if (saving) { reportSaveHold = false; resumeReportSave = resume; }',
+  '        else { reportReadHold = false; resumeReportRead = resume; }',
+  '        return;',
+  '      }',
+  '    } else if (name === "mutate_worklog_task" && args.command === "task-create") {',
   '      const project = dashboard ? projects.find((item) => item.id === args.projectId) : currentProject();',
   '      if (args.request.project_id !== project.id || args.request.data_generation !== project.generation) throw new Error("Wrong project identity");',
   '      const task = {id: "new", number: "T999", title: args.request.title, status: "TODO", lifecycle: "TODO", revision: 1};',
@@ -249,6 +298,7 @@ writeFileSync(join(directory, "host.html"), [
   '    post({id: message.id, result: {structuredContent: result}});',
   '  }',
   '});',
+  'if (language.has("sandboxReports")) frame.setAttribute("sandbox", "allow-scripts");',
   'frame.src = dashboard ? "dashboard.html" : "project.html";',
   '</script>',
 ].join("\n"));
@@ -304,12 +354,14 @@ try {
   const call = (method, params) => send(method, params, sessionId);
   await call("Runtime.enable");
   await call("Emulation.setFocusEmulationEnabled", { enabled: true });
-  const evaluate = async (expression) => {
-    const reply = await call("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true });
+  const evaluate = async (expression, contextId) => {
+    const reply = await call("Runtime.evaluate", { expression, contextId, returnByValue: true, awaitPromise: true });
     if (reply.exceptionDetails) throw new Error(reply.exceptionDetails.exception?.description || reply.exceptionDetails.text);
     return reply.result.value;
   };
-  const inside = (script) => evaluate("document.querySelector('iframe').contentWindow.eval(" + JSON.stringify(script) + ")");
+  let sandboxContext;
+  const inside = (script) => sandboxContext ? evaluate(script, sandboxContext)
+    : evaluate("document.querySelector('iframe').contentWindow.eval(" + JSON.stringify(script) + ")");
   const wait = async (check, label) => {
     for (let attempt = 0; attempt < 100; attempt++) {
       if (await check()) return;
@@ -320,6 +372,17 @@ try {
   const query = (selector) => "document.querySelector(" + JSON.stringify(selector) + ")";
   const click = (selector) => inside(query(selector) + ".click()");
   const text = (selector) => inside(query(selector) + ".textContent");
+  const moveTo = async (selector) => {
+    const position = await inside(`(() => {
+      const button = ${query(selector)};
+      button.scrollIntoView({block: "nearest"});
+      const box = button.getBoundingClientRect();
+      return {x: box.left + box.width / 2, y: box.top + box.height / 2};
+    })()`);
+    await call("Input.dispatchMouseEvent", {type: "mouseMoved", ...position});
+    await wait(() => inside(query(selector) + ".matches(':hover')"), selector + " hover");
+    return position;
+  };
   const rowKeys = () => inside("[...document.querySelectorAll('#tasks .task')].map((row) => row.dataset.key)");
   const groupLabels = () => inside("[...document.querySelectorAll('.group-heading')].map((group) => [group.querySelector('span').textContent, group.querySelector('.count').textContent])");
   const selectProject = (value) => inside("{ const select = document.getElementById('project-filter'); select.value = " +
@@ -334,12 +397,26 @@ try {
   };
   const load = async (surface, width, height, openTasks = true) => {
     await call("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
+    sandboxContext = undefined;
     await call("Page.navigate", { url: pathToFileURL(join(directory, "host.html")).href + "?" + surface });
     const dashboard = surface.startsWith("dashboard");
     const view = dashboard ? "#dashboard-workbench" : "#tasks-view";
-    await wait(() => evaluate("location.search === " + JSON.stringify("?" + surface)
-      + " && Boolean(document.querySelector('iframe')?.contentDocument?.querySelector("
-      + JSON.stringify(view + ":not([hidden])") + "))"), surface);
+    if (surface.includes("sandboxReports")) {
+      let frameId;
+      await wait(async () => {
+        const {frameTree} = await call("Page.getFrameTree");
+        if (!frameTree.frame.url.endsWith("?" + surface)) return false;
+        frameId = frameTree.childFrames?.find(({frame}) => frame.url.endsWith("/dashboard.html"))?.frame.id;
+        return Boolean(frameId);
+      }, "sandboxed Dashboard frame");
+      const world = await call("Page.createIsolatedWorld", {frameId, worldName: "worklog-test"});
+      sandboxContext = world.executionContextId;
+      await wait(() => inside("Boolean(" + query(view + ":not([hidden])") + ")"), surface);
+    } else {
+      await wait(() => evaluate("location.search === " + JSON.stringify("?" + surface)
+        + " && Boolean(document.querySelector('iframe')?.contentDocument?.querySelector("
+        + JSON.stringify(view + ":not([hidden])") + "))"), surface);
+    }
     if (dashboard && openTasks) await click("#tab-board");
   };
   const verifyAttentionLayout = async () => {
@@ -415,17 +492,6 @@ try {
       assert.ok(offset.every((shift) => Math.abs(shift) < 0.5),
         `priority mark is centered ${state}: ${offset}`);
     };
-    const moveTo = async (selector) => {
-      const position = await inside(`(() => {
-        const button = ${query(selector)};
-        button.scrollIntoView({block: "nearest"});
-        const box = button.getBoundingClientRect();
-        return {x: box.left + box.width / 2, y: box.top + box.height / 2};
-      })()`);
-      await call("Input.dispatchMouseEvent", {type: "mouseMoved", ...position});
-      await wait(() => inside(query(selector) + ".matches(':hover')"), selector + " hover");
-      return position;
-    };
     const press = async (position) => {
       for (const type of ["mousePressed", "mouseReleased"]) {
         await call("Input.dispatchMouseEvent", {type, ...position, button: "left", clickCount: 1});
@@ -478,7 +544,7 @@ try {
 
   await load("dashboard", 1080, 550, false);
   assert.deepEqual(await inside("[...document.querySelectorAll('[role=tab]')].map(tab => tab.textContent)"),
-    ["工作台", "任务", "周报"]);
+    ["工作台", "任务", "周报", "日报"]);
   assert.equal(await inside("document.querySelector('[aria-selected=true]').id"), "tab-workbench");
   assert.equal(await inside(query("#dashboard-read-at time") + ".dateTime"), "2026-11-30T06:00:00Z");
   assert.equal(await text('#dashboard-project-rows tr:first-child [data-category="done"]'), "4");
@@ -511,7 +577,7 @@ try {
   await selectProject("B");
   assert.equal(await text("#weekly-metrics dd"), "—");
   assert.equal(await text("#weekly-tasks-chart .report-week:first-of-type .report-zero"), "0");
-  assert.equal(await text("#weekly-tasks-chart .report-week:last-of-type .report-missing"), "无快照");
+  assert.equal(await text("#weekly-tasks-chart .report-week:last-of-type .report-missing"), "未统计");
   assert.equal(await inside(query("#weekly-grouping") + ".hidden"), true);
   await selectProject("");
   await click('[data-weekly-grouping="projects"]');
@@ -533,6 +599,168 @@ try {
   await wait(() => inside("getComputedStyle(" + query(tip) + ").display === 'block'"), "keyboard period tooltip");
   await click(lastWeek);
   assert.equal(await inside("document.querySelector('[aria-selected=true]').id"), "tab-weekly");
+
+  const chartColumns = (kind, chart) => "#" + kind + "-" + chart + "-chart .report-week";
+  const reportReadings = kind => inside(
+    "[...document.querySelectorAll('#" + kind + "-metrics dd')].map(cell => cell.textContent)");
+  const ariaLabel = selector => inside(query(selector) + ".ariaLabel");
+  const selectedTab = () => inside("document.querySelector('[aria-selected=true]').id");
+  const hidden = selector => inside(query(selector) + ".hidden");
+  const field = (selector, property = "value") => inside(query(selector) + "." + property);
+  const setField = (selector, value, property = "value") =>
+    inside(query(selector) + "." + property + " = " + JSON.stringify(value));
+  const settingsForm = kind => "#" + kind + "-settings-form";
+  const submitSettings = kind => click(settingsForm(kind) + " [type=submit]");
+  const waitForForm = kind => wait(async () => !await hidden(settingsForm(kind)), kind + " settings read back");
+  const openSettings = async kind => {
+    await click("#open-" + kind + "-settings");
+    await waitForForm(kind);
+  };
+  const keyOn = (selector, key) => inside(query(selector)
+    + ".dispatchEvent(new KeyboardEvent('keydown', {key:" + JSON.stringify(key) + ",bubbles:true}))");
+
+  await keyOn("#tab-weekly", "ArrowRight");
+  assert.equal(await selectedTab(), "tab-daily");
+  assert.equal(await inside("document.activeElement.id"), "tab-daily");
+  await keyOn("#tab-daily", "ArrowRight");
+  assert.equal(await selectedTab(), "tab-workbench");
+  await keyOn("#tab-workbench", "End");
+  assert.equal(await selectedTab(), "tab-daily");
+  assert.deepEqual(await reportReadings("daily"), ["21", "7", "14", "21"]);
+  assert.match(await text("#daily-period"), /2026.*12.*2.*00:00.*2026.*12.*3.*00:00.*America\/Los_Angeles/);
+  const dailyTasks = chartColumns("daily", "tasks");
+  const dailyRecords = chartColumns("daily", "records");
+  for (const chart of [dailyTasks, dailyRecords]) {
+    assert.deepEqual(await inside("[...document.querySelectorAll(" + JSON.stringify(chart)
+      + ")].map(point => point.ariaLabel.split('. ')[0])"), days.map(({date}) => date));
+    assert.deepEqual(await inside("[...document.querySelectorAll(" + JSON.stringify(chart)
+      + ")].map(point => point.querySelector('.report-week-label').textContent)"),
+    ["11/26", "11/27", "11/28", "11/29", "11/30", "12/1", "12/2"]);
+    assert.match(await ariaLabel(chart + ":nth-of-type(2)"), /11.*27.*00:00.*11.*28.*00:00.*Asia\/Singapore.*无快照/);
+    assert.equal(await text(chart + ":first-of-type .report-zero"), "0");
+  }
+  assert.match(await ariaLabel(dailyTasks + ":last-of-type"), /P0 最高 · 7.*P3 低 · 7/);
+  await click('[data-daily-metric="advanced"]');
+  assert.match(await ariaLabel(dailyTasks + ":last-of-type"), /P2 常规 · 7/);
+  await click('[data-daily-metric="completed"]');
+  assert.match(await ariaLabel(dailyTasks + ":last-of-type"), /未设置 · 14/);
+  await selectProject("B");
+  assert.deepEqual(await reportReadings("daily"), ["—", "—", "—", "—"]);
+  assert.match(await text("#daily-missing"), /未统计项目.*乙项目/);
+  assert.equal(await text(dailyTasks + ":last-of-type .report-missing"), "未统计");
+  assert.equal(await hidden("#daily-grouping"), true);
+  await click("#tab-board");
+  assert.equal(await field("#project-filter"), "B");
+  await click("#tab-weekly");
+  assert.equal(await field("#project-filter"), "B");
+  await click("#tab-daily");
+  assert.equal(await field("#project-filter"), "B");
+  await selectProject("path:/fixtures/missing");
+  assert.match(await text("#daily-missing"), /未统计项目.*不可读项目/);
+  assert.deepEqual(await reportReadings("daily"), ["—", "—", "—", "—"]);
+  await selectProject("");
+  await click('[data-daily-grouping="projects"]');
+  const dailyLegend = chart => inside("[...document.querySelectorAll('#daily-" + chart + "-legend li')].map(item => "
+    + "[item.textContent, item.querySelector('i').style.getPropertyValue('--series')])");
+  assert.deepEqual((await dailyLegend("tasks")).map(([project]) => project), ["甲项目", "乙项目"]);
+  assert.deepEqual(await dailyLegend("tasks"), await dailyLegend("records"));
+  const lastDay = dailyRecords + ":last-of-type";
+  assert.match(await ariaLabel(lastDay), /2026-12-02.*America\/Los_Angeles.*甲项目 · 21.*乙项目 · 未统计/);
+  const lastDayPoint = await moveTo(lastDay);
+  await wait(() => inside(query(lastDay) + ".matches(':hover')"), "daily mouse period tooltip");
+  const dailyTip = lastDay + " .report-week-tip";
+  assert.match(await text(dailyTip), /2026-12-02[\s\S]*America\/Los_Angeles[\s\S]*乙项目 · 未统计/);
+  await call("Input.dispatchMouseEvent", {type: "mouseMoved", x: lastDayPoint.x, y: 1});
+  await inside(query(lastDay) + ".focus()");
+  await wait(() => inside("getComputedStyle(" + query(dailyTip) + ").display === 'block'"), "daily keyboard period tooltip");
+
+  await selectProject("A");
+  await evaluate("reportReadFailure = '合成设置读取失败';");
+  await click("#open-daily-settings");
+  assert.equal(await inside("document.activeElement.id"), "daily-settings-heading");
+  await wait(async () => (await text("#daily-settings-error")) === "合成设置读取失败", "settings read failure");
+  assert.equal(await hidden(settingsForm("daily")), true);
+  assert.equal(await hidden("#weekly-settings"), true);
+  await evaluate("reportReadFailure = null;");
+  await click("#retry-daily-settings");
+  await waitForForm("daily");
+  assert.equal(await hidden("#project-picker"), true);
+  assert.equal(await field("#daily-update-time"), "00:00");
+  assert.equal(await field("#daily-timezone"), "system");
+  assert.equal(await inside(query(settingsForm("daily")) + ".querySelectorAll('input, select').length"), 2);
+  await setField("#daily-update-time", "08:30");
+  await click("#cancel-daily-settings");
+  assert.equal(await selectedTab(), "tab-daily");
+  assert.equal(await field("#project-filter"), "A");
+  assert.equal(await inside("document.activeElement.id"), "open-daily-settings");
+  await openSettings("daily");
+  assert.equal(await field("#daily-update-time"), "00:00");
+  await click("#back-from-daily-settings");
+  assert.equal(await hidden("#daily-settings"), true);
+
+  await click("#tab-weekly");
+  await openSettings("weekly");
+  assert.equal(await field("#weekly-enabled", "checked"), true);
+  assert.equal(await field("#weekly-weekday"), "6");
+  assert.equal(await field("#weekly-update-time"), "01:00");
+  assert.equal(await field("#weekly-timezone"), "system");
+  await setField("#weekly-enabled", false, "checked");
+  await setField("#weekly-weekday", "7");
+  await setField("#weekly-update-time", "02:45");
+  await setField("#weekly-timezone", "Asia/Singapore");
+  await evaluate("reportSaveFailure = '合成设置保存失败'; reportSaveHold = true;");
+  await submitSettings("weekly");
+  await wait(() => evaluate("Boolean(resumeReportSave)"), "settings save in flight");
+  assert.equal(await field(settingsForm("weekly") + " button[type=submit]", "disabled"), true);
+  await click("#tab-daily");
+  assert.equal(await selectedTab(), "tab-weekly");
+  await submitSettings("weekly");
+  assert.equal(await evaluate("reportCalls.filter(([tool]) => tool.startsWith('save_')).length"), 1);
+  await evaluate("resumeReportSave();");
+  await wait(async () => (await text("#weekly-settings-error")) === "合成设置保存失败", "settings save failure");
+  assert.equal(await field("#weekly-update-time"), "02:45");
+  assert.equal(await field("#weekly-weekday"), "7");
+  assert.equal(await field("#weekly-timezone"), "Asia/Singapore");
+  assert.equal(await field("#weekly-enabled", "checked"), false);
+  assert.deepEqual(await evaluate("reportSettings"), reportSettings);
+  await evaluate("reportSaveFailure = null;");
+  await submitSettings("weekly");
+  await wait(async () => !await hidden("#weekly-settings-receipt"), "weekly save receipt");
+  assert.equal(await inside("document.activeElement.id"), "open-weekly-settings");
+  assert.deepEqual(await evaluate("reportCalls.at(-1)"), ["save_worklog_report_settings", {
+    group: "weeklySnapshot", reportSettingsViewId: "fixture-dashboard-view",
+    settings: {enabled: false, weekday: 7, hour: 2, minute: 45, timezone: "Asia/Singapore"},
+  }]);
+  await click("#tab-daily");
+  await openSettings("daily");
+  assert.equal(await field("#daily-update-time"), "00:00");
+  await setField("#daily-update-time", "08:30");
+  await setField("#daily-timezone", "UTC");
+  await submitSettings("daily");
+  await wait(async () => !await hidden("#daily-settings-receipt"), "daily save receipt");
+  assert.deepEqual(await evaluate("reportCalls.at(-1)"), ["save_worklog_report_settings", {
+    group: "dailySnapshot", reportSettingsViewId: "fixture-dashboard-view",
+    settings: {hour: 8, minute: 30, timezone: "UTC"},
+  }]);
+  await openSettings("daily");
+  assert.equal(await field("#daily-update-time"), "08:30");
+  assert.equal(await field("#daily-timezone"), "UTC");
+  await click("#tab-weekly");
+  await openSettings("weekly");
+  assert.equal(await field("#weekly-update-time"), "02:45");
+  assert.equal(await field("#weekly-enabled", "checked"), false);
+  await click("#back-from-weekly-settings");
+
+  await evaluate("reportReadHold = true; reportReadFailure = '旧请求失败';");
+  await click("#open-weekly-settings");
+  await wait(() => evaluate("Boolean(resumeReportRead)"), "settings read in flight");
+  await click("#back-from-weekly-settings");
+  await evaluate("reportReadFailure = null;");
+  await openSettings("weekly");
+  await evaluate("resumeReportRead();");
+  assert.equal(await hidden("#weekly-settings-error"), true);
+  assert.equal(await field("#weekly-update-time"), "02:45");
+  await click("#cancel-weekly-settings");
 
   await evaluate("Object.assign(projects[2].tasks[0], {status:'PAUSED', lifecycle:'PAUSED', blocked:true, priority:'p2'});"
     + "Object.assign(projects[2].tasks[1], {status:'PAUSED', lifecycle:'PAUSED'});"
@@ -1172,7 +1400,78 @@ try {
     assert.deepEqual(await evaluate("updateCalls"), [["check_worklog_update", {component: "cli"}]]);
   }
   assert.deepEqual(exceptions, []);
-  console.log("PASS Dashboard 与项目侧栏 Chromium 更新检查、资料打开、原路径复制、回源、工作台、周报、归档和阻塞下钻、分页与筛选。");
+  await load("dashboard&host=en-US&reportWithoutViewId&noDailySnapshots", 320, 550, false);
+  assert.deepEqual(await inside("[...document.querySelectorAll('[role=tab]')].map(tab => tab.textContent)"),
+    ["Overview", "Tasks", "Weekly report", "Daily report"]);
+  await click("#tab-daily");
+  assert.equal(await text("#daily-period"), "No snapshot");
+  assert.deepEqual(await reportReadings("daily"), ["—", "—", "—", "—"]);
+  assert.equal(await inside("document.querySelectorAll(" + JSON.stringify(dailyTasks + " .report-missing") + ").length"), 7);
+  assert.equal(await text(dailyTasks + ":first-of-type .report-missing"), "No snapshot");
+  const fitsNarrowPanel = () => inside("document.documentElement.scrollWidth <= window.innerWidth");
+  assert.equal(await fitsNarrowPanel(), true);
+  await inside(query(dailyTasks + ":nth-of-type(2)") + ".focus()");
+  const narrowTip = query(dailyTasks + ":nth-of-type(2) .report-week-tip");
+  assert.equal(await inside(`(() => {
+    const tip = ${narrowTip};
+    const bounds = tip.getBoundingClientRect();
+    return getComputedStyle(tip).display === "block" && bounds.left >= 0 && bounds.right <= window.innerWidth;
+  })()`), true);
+  await openSettings("daily");
+  assert.equal(await text("#daily-settings-heading"), "Daily report settings");
+  assert.equal(await text("#daily-timezone option:first-child"), "Follow system");
+  assert.equal(await text(settingsForm("daily") + " [type=submit]"), "Save settings");
+  assert.equal(await fitsNarrowPanel(), true);
+  assert.deepEqual(await evaluate("reportCalls.at(-1)"), ["read_worklog_report_settings", {group: "dailySnapshot"}]);
+  await evaluate("reportSaveFailure = '无法保存日快照配置。请核对 config.json。';");
+  await submitSettings("daily");
+  await wait(async () => (await text("#daily-settings-error")) === "Could not save the daily snapshot settings. Check config.json.",
+    "localized settings error");
+  await evaluate("reportSaveFailure = null;");
+  await submitSettings("daily");
+  await wait(async () => !await hidden("#daily-settings-receipt"), "daily save without a Codex view ID");
+  assert.deepEqual(await evaluate("reportCalls.at(-1)"), ["save_worklog_report_settings", {
+    group: "dailySnapshot", settings: {hour: 0, minute: 0, timezone: "system"},
+  }]);
+  await load("dashboard&sandboxReports&reportWithoutViewId", 550, 650, false);
+  assert.equal(await evaluate("document.querySelector('iframe').getAttribute('sandbox')"), "allow-scripts");
+  assert.equal(await evaluate("document.querySelector('iframe').contentDocument === null"), true);
+  await click("#tab-weekly");
+  await openSettings("weekly");
+  const sandboxWeeklySave = settingsForm("weekly") + " button[type=submit]";
+  const mouseClick = async selector => {
+    const point = await moveTo(selector);
+    for (const type of ["mousePressed", "mouseReleased"]) {
+      await call("Input.dispatchMouseEvent", {type, ...point, button: "left", clickCount: 1});
+    }
+  };
+  await setField("#weekly-update-time", "");
+  await mouseClick(sandboxWeeklySave);
+  assert.equal(await field("#weekly-update-time", "validity.valueMissing"), true);
+  assert.equal(await evaluate("reportCalls.filter(([tool]) => tool.startsWith('save_')).length"), 0);
+  const weeklySaveReceipt = () => wait(async () => !await hidden("#weekly-settings-receipt"), "sandboxed weekly save with a pointer");
+  await setField("#weekly-update-time", "23:05");
+  await mouseClick(sandboxWeeklySave);
+  await weeklySaveReceipt();
+  assert.deepEqual(await evaluate("reportCalls.at(-1)"), ["save_worklog_report_settings", {
+    group: "weeklySnapshot", settings: {enabled: true, weekday: 6, hour: 23, minute: 5, timezone: "system"},
+  }]);
+  await click("#tab-daily");
+  await openSettings("daily");
+  await setField("#daily-update-time", "06:14");
+  await inside(query("#daily-update-time") + ".focus()");
+  await call("Input.dispatchKeyEvent", { ...enter, type: "keyDown", text: "\r" });
+  await call("Input.dispatchKeyEvent", { ...enter, type: "keyUp" });
+  await wait(async () => !await hidden("#daily-settings-receipt"), "sandboxed daily save with Enter");
+  assert.deepEqual(await evaluate("reportCalls.at(-1)"), ["save_worklog_report_settings", {
+    group: "dailySnapshot", settings: {hour: 6, minute: 14, timezone: "system"},
+  }]);
+
+  await load("project", 320, 550);
+  assert.equal(await hidden("#dashboard-nav"), true);
+  assert.deepEqual(await evaluate("reportCalls"), []);
+
+  console.log("PASS Dashboard 与项目侧栏 Chromium 更新检查、资料打开、原路径复制、回源、工作台、日报、周报及统计设置、归档和阻塞下钻、分页与筛选。");
 } finally {
   clearTimeout(timeout);
   browser.kill();

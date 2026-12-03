@@ -5,6 +5,7 @@ import subprocess
 import sys
 from urllib.parse import quote, unquote, urlsplit
 
+from materials import project_file_target
 from project_panel import PanelError, read_history
 
 
@@ -18,14 +19,19 @@ def open_target(material):
         if "\0" in address:
             raise PanelError("文件地址不可用。", "material_invalid_path")
     path = address
+    resolved = None
     if kind == "relative-path":
         base = material["baseDirectory"]
         if not base or not os.path.isdir(base):
             raise PanelError("相对路径缺少可用的基准目录。", "material_base_missing")
-        path = os.path.join(base, path)
+        path = os.path.join(base, address)
+        if material.get("projectFileReference"):
+            resolved = project_file_target(base, address)
+            if resolved is None:
+                raise PanelError("文件地址不可用。", "material_invalid_path")
     if not os.path.isfile(path) or not os.access(path, os.R_OK):
         raise PanelError("此文件已移动、缺失或无法访问。", "material_file_unavailable")
-    return path
+    return os.fspath(resolved) if resolved is not None else path
 
 
 def access_material(root, project, args, *, archived_completed):

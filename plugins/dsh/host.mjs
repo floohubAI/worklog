@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { readFile, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -11,11 +12,12 @@ const bundledRoot = fileURLToPath(new URL("./skills/worklog", import.meta.url));
 const guiResourceVersion = 2;
 const api = "/api/worklog-dsh";
 const updateCheckTool = "run_worklog_update_check";
+const reportTools = new Set(["read_worklog_report_settings", "save_worklog_report_settings"]);
 const toolNames = new Set([
   "open_worklog_dashboard", "open_worklog_codex_panel", "read_worklog_codex_handoff",
   "read_worklog_task_sections", "read_worklog_history", "access_worklog_material", "check_worklog_update",
   "read_worklog_update_status", updateCheckTool, "set_worklog_update_auto", "open_worklog_update_detail",
-  "read_worklog_completion_options", "read_worklog_blocker_options", "mutate_worklog_task",
+  "read_worklog_completion_options", "read_worklog_blocker_options", "mutate_worklog_task", ...reportTools,
 ]);
 const assetErrors = new Set(["shared_resources_unavailable", "shared_resources_incompatible"]);
 const maxOutput = 16 * 1024 * 1024;
@@ -179,9 +181,12 @@ export async function apply(ctx) {
   const skillRoot = definition.resourceBase.path;
   const runtime = { source: definition.source, skillPath: definition.path, version, cliPath, reason };
   registerWorklogSkill(ctx, definition);
+  const reportSettingsViewId = randomUUID();
 
   async function binding(surface, sessionId) {
-    if (surface === "dashboard" && sessionId === null) return { surface, sessionId, directory: null };
+    if (surface === "dashboard" && sessionId === null) {
+      return { surface, sessionId, directory: null, reportSettingsViewId };
+    }
     if (surface !== "project" || typeof sessionId !== "string" || !sessionId || sessionId.length > 128) {
       return undefined;
     }
@@ -223,7 +228,8 @@ export async function apply(ctx) {
         "无法加载兼容的 workLog 页面，请重新安装 workLog 插件。",
       );
     }
-    return { ...result, binding: target, runtime, worklogTools: [...toolNames] };
+    const worklogTools = [...toolNames].filter(name => target.surface === "dashboard" || !reportTools.has(name));
+    return { ...result, binding: target, runtime, worklogTools };
   }, unavailable("shared_resources_unavailable", "无法加载 workLog 页面，请检查 Python 3 并重新安装插件。"));
 
   route("/tool", async body => {
@@ -232,6 +238,14 @@ export async function apply(ctx) {
     const target = await binding(body.binding?.surface, body.binding?.sessionId);
     if (!target || target.directory !== body.binding.directory) {
       return { content: [], structuredContent: stale() };
+    }
+    if (reportTools.has(body.name)) {
+      if (target.surface !== "dashboard") {
+        return { content: [], structuredContent: unavailable("dashboard_required", "请从 Dashboard 打开报表设置。") };
+      }
+      if (body.binding.reportSettingsViewId !== reportSettingsViewId) {
+        return { content: [], structuredContent: stale() };
+      }
     }
     const { result } = await runPython(skillRoot, "panel_bridge.py", [], {
       client: "dsh", ...target, name: body.name, arguments: body.arguments,

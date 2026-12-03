@@ -24,7 +24,7 @@ PLUGIN_FILES = (
 RUNTIME_FILES = (
     "worklog_context.py", "worklog_projects.py", "worklog_release.py",
     "worklog_store.py", "worklog_summaries.py", "worklog_weekly.py", "worklog_schedule.py",
-    "worklog_update.py", "worklog_update_native.py", "worklog_update_sources.py",
+    "worklog_daily.py", "worklog_update.py", "worklog_update_native.py", "worklog_update_sources.py",
 )
 
 

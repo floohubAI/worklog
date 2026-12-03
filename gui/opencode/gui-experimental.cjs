@@ -2,12 +2,14 @@ const { Command, Ipc, MenuItem, Panel, Plugin, TitlebarItem } = require("@openco
 const { Schema } = require("effect");
 const { createEffect, onCleanup } = require("solid-js");
 const { execFile } = require("node:child_process");
+const { randomUUID } = require("node:crypto");
 const { realpath } = require("node:fs/promises");
 const { homedir } = require("node:os");
 const { isAbsolute, join } = require("node:path");
 
 const guiResourceVersion = 2;
 const updateCheckTool = "run_worklog_update_check";
+const reportTools = new Set(["read_worklog_report_settings", "save_worklog_report_settings"]);
 const tools = new Set([
   "read_worklog_codex_handoff", "read_worklog_task_sections", "read_worklog_history", "access_worklog_material",
   "read_worklog_completion_options", "read_worklog_blocker_options", "mutate_worklog_task",
@@ -60,6 +62,7 @@ function python(script, args, request, timeout = 30_000) {
 }
 
 function allowedTool(surface, name, args) {
+  if (reportTools.has(name)) return surface === "dashboard";
   return name === entryTool[surface] || (tools.has(name)
     && (name !== "check_worklog_update" || args.component === "cli"));
 }
@@ -69,6 +72,7 @@ function resultError(code, message, retryable = false) {
 }
 
 function main(ctx) {
+  const reportSettingsViewId = randomUUID();
   const skill = join(homedir(), ".agents", "skills", "worklog");
   const script = (name) => join(skill, "scripts", `${name}.py`);
   ctx.provide(contract(ctx), {
@@ -80,13 +84,21 @@ function main(ctx) {
         if (typeof assets?.html !== "string" || assets.config?.version !== guiResourceVersion) {
           return JSON.stringify({ code: "shared_resources_incompatible" });
         }
-        return JSON.stringify(assets);
+        return JSON.stringify(surface === "dashboard" ? { ...assets, reportSettingsViewId } : assets);
       } catch {
         return JSON.stringify({ code: "shared_resources_unavailable" });
       }
     },
     call: async (payload) => {
-      const { surface, sessionId, directory, name, arguments: args } = JSON.parse(payload);
+      const { surface, sessionId, directory, name, arguments: args, reportSettingsViewId: binding } = JSON.parse(payload);
+      if (reportTools.has(name)) {
+        if (surface !== "dashboard" || sessionId !== null || directory !== null) {
+          return JSON.stringify(resultError("dashboard_required", "请从 Dashboard 打开报表设置。"));
+        }
+        if (binding !== reportSettingsViewId) {
+          return JSON.stringify(resultError("stale_view", "请重新打开 Dashboard 后再修改报表设置。"));
+        }
+      }
       if (!Object.hasOwn(entryTool, surface) || !args || Array.isArray(args) || typeof args !== "object"
         || !allowedTool(surface, name, args)) {
         throw new Error("Unsupported workLog operation");
@@ -120,7 +132,7 @@ function panelView(ctx, bridge, surface, currentSession) {
     client: "opencode", theme: ctx.appearance.mode(), locale: ctx.locale.locale(),
     systemLocale: navigator.languages[0] || navigator.language,
     config, supportsContinue: false, updateComponents: ["cli"],
-    worklogTools: [...tools],
+    worklogTools: surface === "dashboard" ? [...tools, ...reportTools] : [...tools],
   });
   createEffect(() => {
     const session = currentSession?.();
@@ -136,12 +148,13 @@ function panelView(ctx, bridge, surface, currentSession) {
     let disposed = false;
     let initialized = false;
     let config;
+    let reportSettingsViewId;
     const toFrame = (message) => {
       if (!disposed) frame?.contentWindow?.postMessage({ jsonrpc: "2.0", ...message }, "*");
     };
     const call = (name, args) => bridge.call(JSON.stringify({
       surface, sessionId: session?.id ?? null, directory: session?.directory ?? null,
-      name, arguments: args,
+      name, arguments: args, ...(reportTools.has(name) ? { reportSettingsViewId } : {}),
     })).then(JSON.parse).catch(() => resultError("host_unavailable", ctx.t("failure"), true));
     const stale = () => surface === "project" && currentSession() !== session;
     const receive = (event) => {
@@ -171,6 +184,10 @@ function panelView(ctx, bridge, surface, currentSession) {
       }
       const name = params?.name;
       const args = params?.arguments === undefined ? {} : params.arguments;
+      if (method === "tools/call" && reportTools.has(name) && surface !== "dashboard") {
+        toFrame({ id, result: resultError("dashboard_required", "请从 Dashboard 打开报表设置。") });
+        return;
+      }
       if (method !== "tools/call" || !args || typeof args !== "object" || Array.isArray(args) || !allowedTool(surface, name, args)) {
         toFrame({ id, error: { code: -32602, message: ctx.t("failure") } });
         return;
@@ -197,6 +214,7 @@ function panelView(ctx, bridge, surface, currentSession) {
         return;
       }
       config = asset.config;
+      reportSettingsViewId = asset.reportSettingsViewId;
       frame = document.createElement("iframe");
       frame.title = label();
       frame.setAttribute("sandbox", "allow-scripts");

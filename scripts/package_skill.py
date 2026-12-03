@@ -40,6 +40,7 @@ FILES = (
     ("worklog/scripts/worklog_followup.py", "worklog_followup.py"),
     ("worklog/scripts/worklog_schedule.py", "worklog_schedule.py"),
     ("worklog/scripts/worklog_weekly.py", "worklog_weekly.py"),
+    ("worklog/scripts/worklog_daily.py", "worklog_daily.py"),
     ("worklog/scripts/worklog_update.py", "worklog_update.py"),
     ("worklog/scripts/worklog_update_execution.py", "worklog_update_execution.py"),
     ("worklog/scripts/worklog_codex_install.py", "gui/codex/install.py"),

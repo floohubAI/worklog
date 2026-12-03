@@ -6,10 +6,11 @@ from pathlib import Path
 import sys
 
 from panel_tools import (
-    READ_ERRORS, TASK_TOOLS, UPDATE_TOOLS, PanelError, adapter_result,
-    run_task_tool, run_update_tool, valid_arguments,
+    READ_ERRORS, REPORT_TOOLS, TASK_TOOLS, UPDATE_TOOLS, PanelError, adapter_result,
+    run_report_tool, run_task_tool, run_update_tool, valid_arguments,
 )
 from project_panel import dashboard_target, locate_project, open_project, project_key, view_dashboard, view_project
+from worklog_daily import dashboard_daily
 from worklog_release import check_update, read_release_version
 from worklog_schedule import register_schedule
 from worklog_weekly import dashboard_weekly
@@ -31,6 +32,8 @@ def read_binding(request):
             or not isinstance(arguments, dict)):
         raise PanelError("请求无效。", "invalid_input")
     if surface == "dashboard":
+        if request.get("sessionId") is not None or request.get("directory") is not None:
+            raise PanelError("请从 Dashboard 打开报表设置。", "dashboard_required")
         return name, arguments, None, (f"{client}-dashboard", "global")
     session = request.get("sessionId")
     directory = request.get("directory")
@@ -47,7 +50,7 @@ def call(request):
         dashboard = directory is None
         if name == (DASHBOARD if dashboard else PROJECT) and not arguments:
             if dashboard:
-                data = view_dashboard(weekly=dashboard_weekly())
+                data = view_dashboard(weekly=dashboard_weekly(), daily=dashboard_daily())
                 data["schedule"] = register_schedule(source[0].removesuffix("-dashboard"))
             else:
                 data = view_project(directory)[0]
@@ -55,6 +58,10 @@ def call(request):
             manifest = Path(__file__).with_name("release-version.json")
             data = {"state": "ready", "component": "cli",
                     **check_update("cli", read_release_version(manifest))}
+        elif name in REPORT_TOOLS:
+            if not dashboard:
+                raise PanelError("请从 Dashboard 打开报表设置。", "dashboard_required")
+            data = run_report_tool(REPORT_TOOLS[name], arguments)
         elif name in UPDATE_TOOLS and valid_arguments(UPDATE_TOOLS[name], arguments):
             data = run_update_tool(UPDATE_TOOLS[name], arguments)
         else:

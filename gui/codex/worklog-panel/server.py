@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import re
+from secrets import compare_digest, token_urlsafe
 from shlex import quote as shell_quote
 import sys
 from threading import Lock
@@ -18,11 +19,12 @@ from project_panel import (
     READ_ERRORS, PanelError, locate_project, registered_target, task_reader, view_dashboard, view_project,
 )
 from panel_tools import (
-    IDENTIFIER, MATERIAL, TASK_TOOLS, UPDATE_CHECK, UPDATE_DETAIL, UPDATE_STATUS, UPDATE_TOOLS,
-    adapter_result, app_tool, run_task_tool, run_update_tool, valid_arguments,
+    IDENTIFIER, MATERIAL, REPORT_TOOLS, TASK_TOOLS, UPDATE_CHECK, UPDATE_DETAIL, UPDATE_STATUS, UPDATE_TOOLS,
+    adapter_result, app_tool, run_report_tool, run_task_tool, run_update_tool, valid_arguments,
 )
 from codex_skill_version import current_skill_version
 from panel_assets import SharedResourceError, load_panel_assets, user_skill_path
+from worklog_daily import dashboard_daily
 from worklog_release import check_update, read_release_version
 from worklog_store import TERMINAL_TASK_STATES
 from worklog_schedule import register_schedule
@@ -70,6 +72,13 @@ CONTINUE["inputSchema"]["properties"]["locale"] = {"type": "string", "enum": ["z
 TOOLS = {tool["name"]: tool for tool in (TOOL, DASHBOARD, UPDATE, CONTINUE)}
 TOOLS.update(TASK_TOOLS)
 TOOLS.update(UPDATE_TOOLS)
+REPORT_VIEW = "reportSettingsViewId"
+for name, definition in REPORT_TOOLS.items():
+    schema = definition["inputSchema"]
+    TOOLS[name] = {**definition, "inputSchema": {
+        **schema, "required": [*schema["required"], REPORT_VIEW],
+        "properties": {**schema["properties"], REPORT_VIEW: IDENTIFIER},
+    }}
 GUI_MANIFEST = Path(__file__).resolve().with_name("release-version.json")
 THREAD_BINDING_LOCK = Lock()
 
@@ -144,9 +153,24 @@ def task_operation(tool, params, panel, arguments):
     root, project = target_project(params, panel, project_id)
     source = ("codex-dashboard", "global") if project_id is not None else ("codex", panel["threadId"])
     if tool is CONTINUE:
-        with task_reader(root, arguments["taskId"], project, exact=True) as (_, task):
+        with task_reader(root, arguments["taskId"], project, exact=True) as (_, task, _root):
             return prepare_continue(root, task, project, arguments.get("locale", "zh-Hans"))
     return run_task_tool(tool, root, project, arguments, source)
+
+
+def from_thread(params):
+    metadata = params.get("_meta")
+    return isinstance(metadata, dict) and bool(metadata.get("threadId"))
+
+
+def report_operation(name, params, panel, arguments):
+    if from_thread(params):
+        raise PanelError("请从 Dashboard 打开报表设置。", "dashboard_required")
+    token = arguments.get(REPORT_VIEW) if isinstance(arguments, dict) else None
+    if (REPORT_VIEW not in panel or not isinstance(token, str) or not token.isascii()
+            or not compare_digest(token, panel[REPORT_VIEW])):
+        raise PanelError("请重新打开 Dashboard 后再修改报表设置。", "stale_view")
+    return run_report_tool(REPORT_TOOLS[name], {key: value for key, value in arguments.items() if key != REPORT_VIEW})
 
 
 def read_panel(params, panel):
@@ -155,6 +179,11 @@ def read_panel(params, panel):
     arguments = params.get("arguments", {})
     if tool is None:
         return None
+    if name in REPORT_TOOLS:
+        try:
+            return adapter_result(data=report_operation(name, params, panel, arguments))
+        except PanelError as error:
+            return adapter_result(error=error)
     if not valid_arguments(tool, arguments):
         if tool in (MATERIAL, UPDATE_DETAIL):
             return adapter_result(error=PanelError("工具名称或参数无效。", "invalid_input"))
@@ -163,7 +192,11 @@ def read_panel(params, panel):
     try:
         if tool is DASHBOARD:
             panel.pop("dashboard", None)
-            data = view_dashboard(weekly=dashboard_weekly())
+            data = view_dashboard(weekly=dashboard_weekly(), daily=dashboard_daily())
+            if not from_thread(params):
+                if REPORT_VIEW not in panel:
+                    panel[REPORT_VIEW] = token_urlsafe(32)
+                data[REPORT_VIEW] = panel[REPORT_VIEW]
             session_home = os.getenv("WORKLOG_CODEX_SESSION_HOME")
             profile = Path(session_home) / "config.toml" if session_home else None
             data["schedule"] = register_schedule("codex", profile)

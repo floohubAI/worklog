@@ -361,7 +361,9 @@ class UpdateScheduleTests(unittest.TestCase):
         profile.unlink()
         with patch.object(schedule, "launchctl") as launchctl:
             background = schedule.run_background(home=self.home, now=week)
-        self.assertEqual(background, {"state": "unregistered", "updates": {"state": "unregistered"}})
+        self.assertEqual(background, {
+            "state": "unregistered", "daily": {"state": "unregistered"}, "updates": {"state": "unregistered"},
+        })
         launchctl.assert_called_once_with("bootout", f"{schedule.target()}/{schedule.job_label(self.home)}")
         self.assertFalse((self.directory / "schedule.json").exists())
         self.assertTrue((self.directory / "update-status.json").exists())
@@ -404,7 +406,7 @@ class UpdateScheduleTests(unittest.TestCase):
         state = read_json(state_path, {})
         state["startsAfter"] = (datetime.now(timezone.utc) - timedelta(weeks=2)).isoformat()
         _, version, _ = schedule.runtime_payload()
-        state["runtime"] = {"version": version, "digest": "old", "updateCheck": True}
+        state["runtime"] = {"version": version, "digest": "old", "updateCheck": True, "updateNotifications": True}
         save_json(state_path, state)
         schedule.write_agent(self.plist, self.directory / "weekly-runtime/old", self.home)
         old_label = plistlib.loads(self.plist.read_bytes())["Label"]
@@ -424,6 +426,7 @@ class UpdateScheduleTests(unittest.TestCase):
                 self.assertEqual(schedule.register_schedule("opencode", opencode_profile, home=self.home)["state"],
                                  "registered")
         self.assertEqual(read_json(state_path, {})["opencodeCacheHome"], str(cache))
+        self.assertTrue(read_json(state_path, {})["runtime"]["dailySnapshots"])
         self.assertTrue(read_json(state_path, {})["runtime"]["updateNotifications"])
         launch_agent = plistlib.loads(self.plist.read_bytes())
         self.assertEqual(launch_agent["Label"], old_label)

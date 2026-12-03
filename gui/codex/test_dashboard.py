@@ -17,7 +17,8 @@ from uuid import uuid4
 GUI = Path(__file__).resolve().parent
 sys.path[:0] = [str(GUI.parent.parent), str(GUI / "worklog-panel"), str(GUI.parent / "shared")]
 
-from panel_tools import BLOCKERS, HANDOFF, HISTORY, MATERIAL, MUTATE, SECTIONS
+from panel_bridge import call as call_bridge
+from panel_tools import BLOCKERS, HANDOFF, HISTORY, MATERIAL, MUTATE, REPORT_READ, REPORT_SAVE, SECTIONS
 from server import CONTINUE, DASHBOARD, TOOL, respond
 from worklog_context import record, record_get
 from worklog_store import connect, initialize, metadata, open_run, project_db, snapshot, task_position, task_row, write_request
@@ -70,10 +71,11 @@ class DashboardTests(unittest.TestCase):
         run = self.write(root, "claim", client="codex", session_id=source)["task"]["active_run"]
         self.write(root, "handoff", run_id=run["run_id"], summary=summary, body_md=body or summary, next_step=step)
 
-    def progress(self, root, source, summary, step, *, body=None):
+    def progress(self, root, source, summary, step, *, body=None, refs=()):
         self.write(root, "record", client="codex", session_id=source, records=[{
             "kind": "PROGRESS", "summary": summary, "body_md": body or summary,
             "details": {"processed_scope": ["样本"], "impacts": [], "suggested_next_step": step},
+            "refs": list(refs),
         }])
 
     def call(self, tool, args=None, *, folder=None):
@@ -85,6 +87,50 @@ class DashboardTests(unittest.TestCase):
                 {"id": 1, "method": "tools/call", "params": params},
                 self.thread_panel if folder is not None else self.global_panel,
             )["result"]["structuredContent"]
+
+    def test_report_settings_are_dashboard_bound_and_shared_across_hosts(self):
+        with patch("worklog_weekly.user_dir", return_value=self.root), patch(
+            "worklog_daily.user_dir", return_value=self.root,
+        ), patch("server.register_schedule", return_value={"state": "registered"}), patch(
+            "panel_bridge.register_schedule", return_value={"state": "registered"},
+        ):
+            dashboard = self.call(DASHBOARD)
+            self.assertEqual(len(dashboard["weekly"]["weeks"]), 6)
+            self.assertEqual(len(dashboard["daily"]["days"]), 7)
+            self.assertIsNone(dashboard["daily"]["latest"])
+            view_id = dashboard["reportSettingsViewId"]
+            self.assertNotIn("reportSettingsViewId", self.call(TOOL, folder=self.alpha))
+            self.assertNotIn("reportSettingsViewId", self.call(DASHBOARD, folder=self.alpha))
+            self.assertEqual(self.call(DASHBOARD)["reportSettingsViewId"], view_id)
+            args = {"group": "dailySnapshot", "reportSettingsViewId": view_id}
+            report = {"state": "ready", "group": "dailySnapshot",
+                      "settings": {"hour": 0, "minute": 0, "timezone": "system"}}
+            self.assertEqual(self.call(REPORT_READ, args), report)
+            for token in ("wrong-token", "错误绑定", None):
+                self.assertEqual(self.call(REPORT_READ, {**args, "reportSettingsViewId": token})["code"], "stale_view")
+
+            # A project request remains forbidden even on a server that has also opened Dashboard.
+            params = {"name": REPORT_SAVE["name"], "_meta": {"threadId": "test-thread"},
+                      "arguments": {**args, "settings": report["settings"]}}
+            response = respond({"id": 1, "method": "tools/call", "params": params}, self.global_panel)
+            self.assertEqual(response["result"]["structuredContent"]["code"], "dashboard_required")
+            self.assertFalse((self.root / "config.json").exists())
+
+            valid = {"hour": 8, "minute": 30, "timezone": "Asia/Singapore"}
+            self.assertEqual(self.call(REPORT_SAVE, {**args, "settings": valid}), {**report, "settings": valid})
+            invalid = self.call(REPORT_SAVE, {**args, "settings": {**valid, "hour": 24}})
+            self.assertEqual(invalid["code"], "invalid_daily_config")
+            self.assertIn("config.json", invalid["message"])
+
+            for client in ("dsh", "opencode"):
+                call = {"client": client, "name": REPORT_READ["name"], "arguments": {"group": "dailySnapshot"}}
+                rejected = call_bridge({**call, "surface": "project", "sessionId": "active", "directory": str(self.alpha)})
+                self.assertEqual(rejected["structuredContent"]["code"], "dashboard_required")
+                self.assertEqual(call_bridge({**call, "surface": "dashboard"})["structuredContent"],
+                                 {**report, "settings": valid})
+                bridge_dashboard = call_bridge({"client": client, "name": DASHBOARD["name"],
+                                                "arguments": {}, "surface": "dashboard"})
+                self.assertEqual(len(bridge_dashboard["structuredContent"]["daily"]["days"]), 7)
 
     def by_project(self):
         return {project["path"]: project for project in self.call(DASHBOARD)["projects"]}
@@ -248,6 +294,82 @@ class DashboardTests(unittest.TestCase):
                 self.assertEqual([
                     (body[ref["start"]:ref["end"]], ref["address"], ref["label"]) for ref in original["materials"]
                 ], cases)
+
+    def test_materials_use_only_exact_file_refs_from_the_same_record(self):
+        relative = "原型/交付 原值.md"
+        other_files = ("原型/阶段:记录.md", "构建 说明")
+        invalid_paths = (relative + "/", relative + "/.")
+        unmatched = "原型/同目录.md"
+        escaped = "原型/目录外.md"
+        directory = "原型/样稿.v1"
+        for root in (self.alpha, self.beta):
+            (root / "原型").mkdir()
+            (root / relative).write_text(root.name, encoding="utf-8")
+        (self.alpha / unmatched).touch()
+        (self.alpha / escaped).symlink_to(self.beta / relative)
+        (self.alpha / directory).mkdir()
+        for path in other_files:
+            (self.alpha / path).touch()
+        refs = [{"type": "FILE", "path": path} for path in (relative, escaped, directory, *other_files, *invalid_paths)]
+        link = f"[目录](<{relative}>)"
+        body = "\n".join([
+            link, f"`{unmatched}`", f"`{escaped}`",
+            "开发使用分支 `codex/feature`。", "原型保存在 `原型/`。",
+            "分支名为 `codex/v2`。", "原型目录是 `原型/文件夹`。",
+            f"[样稿]({directory})", f"[目录]({directory})",
+            *(f"[查看](<{path}>)" for path in (*other_files, *invalid_paths)),
+        ])
+        expected_addresses = {relative, unmatched, escaped, *other_files, *invalid_paths}
+        self.progress(self.alpha, "linked", "已附资料引用", "核对", body=body, refs=refs)
+        self.progress(self.alpha, "unlinked", "没有本条引用", "核对", body=link)
+        self.progress(self.alpha, "explicit", "指定其他基准", "核对",
+                      body=f"基准目录：{self.beta}\n{link}", refs=refs)
+        self.progress(self.alpha, "ambiguous", "两个基准", "核对",
+                      body=f"基准目录：{self.alpha}\n基准目录：{self.beta}\n{link}", refs=refs)
+        self.by_project()
+        self.call(TOOL, folder=self.alpha)
+        with patch("material_actions.sys", SimpleNamespace(platform="darwin")), patch("material_actions.subprocess.run") as run:
+            for folder in (None, self.alpha):
+                with self.subTest(surface="dashboard" if folder is None else "project"):
+                    task = {"taskId": self.tasks[self.alpha]}
+                    if folder is None:
+                        task["projectId"] = self.keys[self.alpha]["project_id"]
+                    details = self.call(SECTIONS, task, folder=folder)
+                    names = {item["id"]: item["summary"] for item in details["history"]}
+                    materials = details["materials"]
+                    self.assertEqual({item["address"] for item in materials}, expected_addresses)
+                    origins = {names[origin["recordId"]]: (item, origin) for item in materials
+                               if item["address"] == relative for origin in item["sources"]}
+                    self.assertEqual(
+                        {name: item["baseDirectory"] for name, (item, _) in origins.items()},
+                        {"已附资料引用": str(self.alpha), "没有本条引用": None,
+                         "指定其他基准": str(self.beta), "两个基准": None},
+                    )
+                    item, origin = origins["已附资料引用"]
+                    source = {key: origin[key] for key in ("source", "recordId")}
+                    original = self.call(HISTORY, {**task, **source}, folder=folder)
+                    self.assertEqual(original["body"], body)
+                    self.assertEqual({ref["address"] for ref in original["materials"]}, expected_addresses)
+                    original_ref = next(ref for ref in original["materials"] if ref["address"] == relative)
+                    self.assertEqual(original_ref["baseDirectory"], item["baseDirectory"])
+                    position = {key: original_ref[key] for key in ("field", "start", "end")}
+                    request = {**task, "dataGeneration": self.keys[self.alpha]["data_generation"], "action": "open"}
+                    for span in (origin, {**source, **position}):
+                        self.assertEqual(self.call(MATERIAL, {**request, **span}, folder=folder), {"state": "opened"})
+                        self.assertEqual(run.call_args.args, (["/usr/bin/open", "--", str(self.alpha / relative)],))
+                    for path in other_files:
+                        origin = next(item["sources"][0] for item in materials if item["address"] == path)
+                        self.assertEqual(self.call(MATERIAL, {**request, **origin}, folder=folder), {"state": "opened"})
+                        self.assertEqual(run.call_args.args, (["/usr/bin/open", "--", str(self.alpha / path)],))
+                    valid_calls = run.call_count
+                    for path in invalid_paths:
+                        origin = next(item["sources"][0] for item in materials if item["address"] == path)
+                        self.assertEqual(self.call(MATERIAL, {**request, **origin}, folder=folder)["code"],
+                                         "material_file_unavailable")
+                    self.assertEqual(run.call_count, valid_calls)
+                    for item in materials:
+                        if item["address"] in (unmatched, escaped):
+                            self.assertIsNone(item["baseDirectory"])
 
     def test_material_actions_open_and_copy_from_the_bound_history_span(self):
         url = "https://example.test/报告?a=1&encoded=%2B#片段"

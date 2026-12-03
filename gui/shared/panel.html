@@ -460,7 +460,7 @@
   }
 
   .dashboard-nav { display: flex; gap: 12px; flex-wrap: wrap; justify-content: space-between; align-items: center; margin-block-end: 14px; }
-  .dashboard-tabs { display: flex; gap: 16px; border-bottom: 1px solid var(--line); }
+  .dashboard-tabs { display: flex; flex-wrap: wrap; gap: 0 clamp(7px, 2vw, 16px); border-bottom: 1px solid var(--line); }
   .dashboard-tabs button { padding: 6px 2px; border: 0; border-radius: 0; border-bottom: 2px solid transparent; }
   .dashboard-tabs button[aria-selected="true"] { border-bottom-color: var(--accent); color: var(--accent); font-weight: 650; }
   .dashboard-heading { margin: 0 0 8px; font-size: 15px; }
@@ -500,6 +500,17 @@
   .dashboard-metrics > div { border: 1px solid var(--line); border-radius: 7px; padding: 7px; }
   .dashboard-metrics dt { color: var(--muted); font-size: 12px; }
   .dashboard-metrics dd { margin: 3px 0 0; font-size: 17px; font-weight: 650; }
+  .report-card-header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 8px; }
+  .report-settings-title { font-size: 18px; margin-block: 8px 10px; }
+  .report-settings-form { display: grid; gap: 12px; max-width: 560px; }
+  .report-settings-form .meta { margin: 0; }
+  .report-settings-form .modal-fields :is(select, input) { width: fit-content; max-width: 100%; }
+  .report-settings-fields, .report-schedule { min-inline-size: 0; display: grid; gap: 10px; margin: 0; border: 0; padding: 0; }
+  .report-schedule legend { padding: 0; font-size: 12px; font-weight: 600; margin-block-end: 4px; }
+  .report-schedule-fields { display: flex; flex-wrap: wrap; gap: 6px; }
+  .weekly-enabled { display: flex; gap: 6px; align-items: center; }
+  .report-settings-receipt { color: var(--accent); }
+  .report-settings-error { overflow-wrap: anywhere; }
   .report-options { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-block-end: 9px; }
   .report-options button { border: 1px solid var(--line); border-radius: 6px; padding: 3px 7px; }
   .report-options button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
@@ -516,7 +527,7 @@
   .report-week-stacks { display: flex; flex-direction: column-reverse; align-items: stretch; width: clamp(4px, 52%, 40px); height: var(--plot-height); }
   .report-week-stacks i { display: block; background: var(--series); }
   .report-week-label { margin-block-start: 5px; color: var(--muted); font-size: 11px; }
-  .report-missing { position: absolute; top: 56px; padding-inline: 2px; font-size: 10px; color: var(--muted); }
+  .report-missing { position: absolute; top: 56px; max-width: 100%; padding-inline: 2px; font-size: 10px; color: var(--muted); overflow-wrap: anywhere; }
   .report-zero { position: absolute; bottom: 19px; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
   .report-week-tip {
     display: none; position: absolute; z-index: 1; bottom: calc(100% - 18px); inset-inline-start: 50%;
@@ -532,6 +543,9 @@
     #dashboard-attention-list { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; }
   }
   @media (max-width: 440px) {
+    .report-week:nth-of-type(-n+3) .report-week-tip { inset-inline-start: 0; transform: none; }
+    .report-week:nth-last-of-type(-n+3) .report-week-tip { inset-inline-start: auto; inset-inline-end: 0; transform: none; }
+    .report-week-tip { max-width: min(180px, 51vw); overflow-wrap: anywhere; }
     .dashboard-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .dashboard-table th, .dashboard-table td { padding-inline: 3px; }
     .dashboard-table button { padding-inline: 2px; }
@@ -612,6 +626,7 @@
       <button type="button" id="tab-workbench" class="text-button" role="tab" aria-selected="true" aria-controls="dashboard-workbench">工作台</button>
       <button type="button" id="tab-board" class="text-button" role="tab" aria-selected="false" aria-controls="tasks-view" tabindex="-1">任务</button>
       <button type="button" id="tab-weekly" class="text-button" role="tab" aria-selected="false" aria-controls="dashboard-weekly" tabindex="-1">周报</button>
+      <button type="button" id="tab-daily" class="text-button" role="tab" aria-selected="false" aria-controls="dashboard-daily" tabindex="-1">日报</button>
     </div>
   </nav>
   <section id="dashboard-workbench" role="tabpanel" aria-labelledby="tab-workbench" hidden>
@@ -636,31 +651,127 @@
     </section>
   </section>
   <section id="dashboard-weekly" role="tabpanel" aria-labelledby="tab-weekly" hidden>
-    <section class="dashboard-card" aria-labelledby="weekly-heading">
-      <h1 class="dashboard-heading" id="weekly-heading">最近已保存快照</h1>
-      <p class="meta" id="weekly-period"></p>
-      <dl class="dashboard-metrics" id="weekly-metrics"></dl>
-      <p class="meta" id="weekly-missing" hidden></p>
-      <p class="meta" id="weekly-warning" hidden></p>
-    </section>
-    <div id="weekly-grouping" class="report-options" role="group" aria-label="周统计分组">
-      <button type="button" class="text-button" data-weekly-grouping="summary" aria-pressed="true">汇总</button>
-      <button type="button" class="text-button" data-weekly-grouping="projects" aria-pressed="false">项目对比</button>
-    </div>
-    <section class="dashboard-card" aria-labelledby="weekly-tasks-heading">
-      <h2 class="dashboard-heading" id="weekly-tasks-heading">近六周任务数</h2>
-      <div class="report-options" role="group" aria-label="任务统计类型">
-        <button type="button" class="text-button" data-weekly-metric="created" aria-pressed="true">新增</button>
-        <button type="button" class="text-button" data-weekly-metric="advanced" aria-pressed="false">推进</button>
-        <button type="button" class="text-button" data-weekly-metric="completed" aria-pressed="false">完成</button>
+    <div id="weekly-report">
+      <section class="dashboard-card" aria-labelledby="weekly-heading">
+        <div class="report-card-header">
+          <h1 class="dashboard-heading" id="weekly-heading">最近已保存快照</h1>
+          <button type="button" class="text-button" id="open-weekly-settings" aria-controls="weekly-settings" aria-expanded="false">统计设置</button>
+        </div>
+        <p class="meta" id="weekly-period"></p>
+        <dl class="dashboard-metrics" id="weekly-metrics"></dl>
+        <p class="meta" id="weekly-missing" hidden></p>
+        <p class="meta" id="weekly-warning" hidden></p>
+        <p class="meta report-settings-receipt" id="weekly-settings-receipt" role="status" hidden></p>
+      </section>
+      <div id="weekly-grouping" class="report-options" role="group" aria-label="周统计分组">
+        <button type="button" class="text-button" data-weekly-grouping="summary" aria-pressed="true">汇总</button>
+        <button type="button" class="text-button" data-weekly-grouping="projects" aria-pressed="false">项目对比</button>
       </div>
-      <div id="weekly-tasks-chart"></div>
-      <ul class="report-legend" id="weekly-tasks-legend"></ul>
+      <section class="dashboard-card" aria-labelledby="weekly-tasks-heading">
+        <h2 class="dashboard-heading" id="weekly-tasks-heading">近六周任务数</h2>
+        <div class="report-options" role="group" aria-label="任务统计类型">
+          <button type="button" class="text-button" data-weekly-metric="created" aria-pressed="true">新增</button>
+          <button type="button" class="text-button" data-weekly-metric="advanced" aria-pressed="false">推进</button>
+          <button type="button" class="text-button" data-weekly-metric="completed" aria-pressed="false">完成</button>
+        </div>
+        <div id="weekly-tasks-chart"></div>
+        <ul class="report-legend" id="weekly-tasks-legend"></ul>
+      </section>
+      <section class="dashboard-card" aria-labelledby="weekly-records-heading">
+        <h2 class="dashboard-heading" id="weekly-records-heading">近六周会话记录</h2>
+        <div id="weekly-records-chart"></div>
+        <ul class="report-legend" id="weekly-records-legend"></ul>
+      </section>
+    </div>
+    <section id="weekly-settings" aria-labelledby="weekly-settings-heading" hidden>
+      <button type="button" class="text-button" id="back-from-weekly-settings"><svg class="icon" aria-hidden="true"><use href="#icon-back"/></svg><span>返回周报</span></button>
+      <h1 id="weekly-settings-heading" class="report-settings-title" tabindex="-1">周报统计设置</h1>
+      <p id="weekly-settings-status" class="meta" role="status" hidden></p>
+      <p id="weekly-settings-error" class="meta report-settings-error" role="alert" hidden></p>
+      <button type="button" class="action-button" id="retry-weekly-settings" hidden>重试</button>
+      <form id="weekly-settings-form" class="dashboard-card report-settings-form" hidden>
+        <fieldset class="report-settings-fields">
+          <label class="weekly-enabled"><input type="checkbox" id="weekly-enabled">自动生成周报</label>
+          <fieldset class="report-schedule">
+            <legend>每周生成时间</legend>
+            <div class="report-schedule-fields">
+              <select id="weekly-weekday" aria-label="周报生成星期">
+                <option value="1">周一</option><option value="2">周二</option><option value="3">周三</option>
+                <option value="4">周四</option><option value="5">周五</option><option value="6">周六</option><option value="7">周日</option>
+              </select>
+              <input type="time" id="weekly-update-time" aria-label="周报生成时间" aria-describedby="weekly-update-note" required>
+            </div>
+            <p class="meta" id="weekly-update-note">生成时间也是每周统计的截止时间。</p>
+          </fieldset>
+          <div class="modal-fields">
+            <label for="weekly-timezone">时区</label>
+            <select id="weekly-timezone" aria-label="周报时区"></select>
+          </div>
+        </fieldset>
+        <div class="modal-actions">
+          <button type="button" class="action-button" id="cancel-weekly-settings">取消</button>
+          <button type="submit" id="save-weekly-settings" class="action-button primary-button">保存设置</button>
+        </div>
+      </form>
     </section>
-    <section class="dashboard-card" aria-labelledby="weekly-records-heading">
-      <h2 class="dashboard-heading" id="weekly-records-heading">近六周会话记录</h2>
-      <div id="weekly-records-chart"></div>
-      <ul class="report-legend" id="weekly-records-legend"></ul>
+  </section>
+  <section id="dashboard-daily" role="tabpanel" aria-labelledby="tab-daily" hidden>
+    <div id="daily-report">
+      <section class="dashboard-card" aria-labelledby="daily-heading">
+        <div class="report-card-header">
+          <h1 class="dashboard-heading" id="daily-heading">最近已保存快照</h1>
+          <button type="button" class="text-button" id="open-daily-settings" aria-controls="daily-settings" aria-expanded="false">统计设置</button>
+        </div>
+        <p class="meta" id="daily-period"></p>
+        <dl class="dashboard-metrics" id="daily-metrics"></dl>
+        <p class="meta" id="daily-missing" hidden></p>
+        <p class="meta" id="daily-warning" hidden></p>
+        <p class="meta report-settings-receipt" id="daily-settings-receipt" role="status" hidden></p>
+      </section>
+      <div id="daily-grouping" class="report-options" role="group" aria-label="日统计分组">
+        <button type="button" class="text-button" data-daily-grouping="summary" aria-pressed="true">汇总</button>
+        <button type="button" class="text-button" data-daily-grouping="projects" aria-pressed="false">项目对比</button>
+      </div>
+      <section class="dashboard-card" aria-labelledby="daily-tasks-heading">
+        <h2 class="dashboard-heading" id="daily-tasks-heading">近七天任务数</h2>
+        <div class="report-options" role="group" aria-label="任务统计类型">
+          <button type="button" class="text-button" data-daily-metric="created" aria-pressed="true">新增</button>
+          <button type="button" class="text-button" data-daily-metric="advanced" aria-pressed="false">推进</button>
+          <button type="button" class="text-button" data-daily-metric="completed" aria-pressed="false">完成</button>
+        </div>
+        <div id="daily-tasks-chart"></div>
+        <ul class="report-legend" id="daily-tasks-legend"></ul>
+      </section>
+      <section class="dashboard-card" aria-labelledby="daily-records-heading">
+        <h2 class="dashboard-heading" id="daily-records-heading">近七天会话记录</h2>
+        <div id="daily-records-chart"></div>
+        <ul class="report-legend" id="daily-records-legend"></ul>
+      </section>
+    </div>
+    <section id="daily-settings" aria-labelledby="daily-settings-heading" hidden>
+      <button type="button" class="text-button" id="back-from-daily-settings"><svg class="icon" aria-hidden="true"><use href="#icon-back"/></svg><span>返回日报</span></button>
+      <h1 id="daily-settings-heading" class="report-settings-title" tabindex="-1">日报统计设置</h1>
+      <p id="daily-settings-status" class="meta" role="status" hidden></p>
+      <p id="daily-settings-error" class="meta report-settings-error" role="alert" hidden></p>
+      <button type="button" class="action-button" id="retry-daily-settings" hidden>重试</button>
+      <form id="daily-settings-form" class="dashboard-card report-settings-form" hidden>
+        <fieldset class="report-settings-fields">
+          <div class="modal-fields">
+            <label>每日更新时间
+              <input type="time" id="daily-update-time" aria-describedby="daily-update-note" required>
+            </label>
+            <p class="meta" id="daily-update-note">每天更新昨天 00:00 至今天 00:00 的数据，保留最近 7 个完整自然日。</p>
+          </div>
+          <div class="modal-fields">
+            <label for="daily-timezone">时区</label>
+            <select id="daily-timezone" aria-label="日报时区"></select>
+          </div>
+        </fieldset>
+        <div class="modal-actions">
+          <button type="button" class="action-button" id="cancel-daily-settings">取消</button>
+          <button type="submit" id="save-daily-settings" class="action-button primary-button">保存设置</button>
+        </div>
+      </form>
     </section>
   </section>
 
@@ -871,6 +982,47 @@
     "工作台": "Overview",
     "任务": "Tasks",
     "周报": "Weekly report",
+    "日报": "Daily report",
+    "近七天任务数": "Tasks over seven days",
+    "近七天会话记录": "Session records over seven days",
+    "日统计分组": "Daily grouping",
+    "统计设置": "Report settings",
+    "返回周报": "Back to weekly report",
+    "返回日报": "Back to daily report",
+    "周报统计设置": "Weekly report settings",
+    "日报统计设置": "Daily report settings",
+    "自动生成周报": "Generate weekly reports automatically",
+    "每周生成时间": "Weekly generation time",
+    "周报生成星期": "Day to generate weekly reports",
+    "周报生成时间": "Time to generate weekly reports",
+    "周一": "Monday",
+    "周二": "Tuesday",
+    "周三": "Wednesday",
+    "周四": "Thursday",
+    "周五": "Friday",
+    "周六": "Saturday",
+    "周日": "Sunday",
+    "生成时间也是每周统计的截止时间。": "The weekly reporting period ends at the generation time.",
+    "每日更新时间": "Daily update time",
+    "每天更新昨天 00:00 至今天 00:00 的数据，保留最近 7 个完整自然日。": "Each update covers yesterday from midnight to midnight. Reports retain the last seven full calendar days.",
+    "时区": "Time zone",
+    "周报时区": "Weekly report time zone",
+    "日报时区": "Daily report time zone",
+    "跟随系统": "Follow system",
+    "保存设置": "Save settings",
+    "正在读取报表设置…": "Loading report settings…",
+    "正在保存报表设置…": "Saving report settings…",
+    "无法读取报表设置，请重试。": "Could not load report settings. Try again.",
+    "无法保存报表设置，请重试。": "Could not save report settings. Try again.",
+    "报表设置已保存。": "Report settings saved.",
+    "报表设置请求无效。": "Invalid report settings request.",
+    "请填写该报表的全部设置。": "Fill in every setting for this report.",
+    "请重新打开 Dashboard 后再修改报表设置。": "Reopen Dashboard before changing report settings.",
+    "请从 Dashboard 打开报表设置。": "Open report settings from Dashboard.",
+    "无法读取周快照配置。请核对 config.json。": "Could not load the weekly snapshot settings. Check config.json.",
+    "无法读取日快照配置。请核对 config.json。": "Could not load the daily snapshot settings. Check config.json.",
+    "无法保存周快照配置。请核对 config.json。": "Could not save the weekly snapshot settings. Check config.json.",
+    "无法保存日快照配置。请核对 config.json。": "Could not save the daily snapshot settings. Check config.json.",
     "项目任务状态": "Task status by project",
     "任务读取时间": "Tasks read at",
     "待完成": "Pending",
@@ -892,6 +1044,7 @@
     "会话记录": "Session records",
     "无快照": "No snapshot",
     "未统计项目": "Projects unavailable",
+    "未统计": "Unavailable",
     "返回工作台": "Back to overview",
     "已归档": "Archived",
     "阻塞原因": "Blocker",
@@ -1322,7 +1475,6 @@
 
   const dashboardNav = byId("dashboard-nav");
   const workbench = byId("dashboard-workbench");
-  const weeklyView = byId("dashboard-weekly");
   const projectPicker = byId("project-picker");
   const dashboardTabs = [...byId("dashboard-tabs").querySelectorAll('[role="tab"]')];
   const attentionList = byId("dashboard-attention-list");
@@ -1335,15 +1487,19 @@
     ["pending", "待完成", "pending"],
     ["blocked", "受阻", "BLOCKED"],
   ];
-  const weeklyMetrics = [["created", "新增"], ["advanced", "推进"], ["completed", "完成数"], ["records", "会话记录"]];
+  const reportMetrics = [["created", "新增"], ["advanced", "推进"], ["completed", "完成数"], ["records", "会话记录"]];
   const chartColors = ["#4f78c0", "#a66cc3", "#298f80", "#c17b35", "#bd5474", "#74824c", "#597a97", "#907a55"];
   let activeDashboardTab = dashboardTabs[0];
   let attentionPage = 1;
   let attentionReturn = null;
   let archivedDrilldown = false;
   let dashboardData = null;
-  let weeklyGrouping = "summary";
-  let weeklyMetric = "created";
+  const reportTabs = new Map([[byId("tab-weekly"), "weekly"], [byId("tab-daily"), "daily"]]);
+  const reportChoices = {
+    weekly: {grouping: "summary", metric: "created"},
+    daily: {grouping: "summary", metric: "created"},
+  };
+  let reportSettings = null;
 
   function dashboardStatus(task) {
     return task.blocked && !terminal.has(task.lifecycle || task.status) ? "BLOCKED" : task.status;
@@ -1370,14 +1526,16 @@
       item.tabIndex = selected ? 0 : -1;
       byId(item.getAttribute("aria-controls")).hidden = !selected;
     }
-    projectPicker.hidden = tab === dashboardTabs[0];
+    const report = reportTabs.get(tab);
+    if (reportSettings && report !== reportSettings.kind) hideReportSettings();
+    projectPicker.hidden = tab === dashboardTabs[0] || Boolean(reportSettings);
     returnWorkbench.hidden = !attentionReturn || tab !== dashboardTabs[1];
     const empty = allProjects.length === 0;
     workbench.hidden = workbench.hidden || empty;
-    emptyWorklog.hidden = !empty || tab === dashboardTabs[2];
+    emptyWorklog.hidden = !empty || Boolean(report);
     if (tab === dashboardTabs[0] && !empty) renderWorkbench();
     else if (tab === dashboardTabs[1]) renderList(targetTask);
-    else if (tab === dashboardTabs[2]) renderWeekly();
+    else if (report && !reportSettings) renderReport(report);
   }
 
   function openDashboardProject(project, status, target = null) {
@@ -1521,7 +1679,7 @@
     window.scrollTo(0, saved.scroll);
   }
 
-  function weekTime(value, timezone, short = false) {
+  function reportTime(value, timezone, short = false) {
     if (!value || !Number.isFinite(Date.parse(value))) return "—";
     const date = new Date(value);
     const options = short ? {month: "numeric", day: "numeric"} : {
@@ -1534,9 +1692,9 @@
     }
   }
 
-  function intervalLabel(week) {
-    const zone = week.timezone || week.snapshot?.timezone;
-    return weekTime(week.start, zone) + " – " + weekTime(week.end, zone) + (zone ? " · " + zone : "");
+  function intervalLabel(period) {
+    const {start, end, timezone} = period.snapshot || period;
+    return reportTime(start, timezone) + " – " + reportTime(end, timezone) + (timezone ? " · " + timezone : "");
   }
 
   function snapshotProjects(snapshot) {
@@ -1559,8 +1717,8 @@
         : project.name || project.id).filter(Boolean);
   }
 
-  function reportChart(container, weeks, series, valueFor, lines = false) {
-    const rows = weeks.map(week => series.map(item => week.snapshot ? valueFor(week.snapshot, item.key) : null));
+  function reportChart(container, periods, series, valueFor, lines = false) {
+    const rows = periods.map(({snapshot}) => series.map(item => snapshot ? valueFor(snapshot, item.key) : null));
     const sums = rows.map(row => row.some(value => value !== null) ? row.reduce((sum, value) => sum + (value || 0), 0) : null);
     const maximum = Math.max(4, ...(lines ? rows.flat() : sums).filter(value => value !== null));
     const interval = Math.ceil(maximum / 4);
@@ -1581,7 +1739,7 @@
       canvas.setAttribute("aria-hidden", "true");
       plot.append(canvas);
     }
-    for (const [index, week] of weeks.entries()) {
+    for (const [index, period] of periods.entries()) {
       const row = rows[index];
       const column = button("", "report-week");
       const marks = element("span", "", "report-week-stacks");
@@ -1595,14 +1753,17 @@
           marks.append(mark);
         }
       }
-      const zone = week.timezone || week.snapshot?.timezone;
-      column.append(marks, element("span", weekTime(week.end, zone, true), "report-week-label"));
+      // The day key is a calendar date. UTC here prevents the viewer's time zone from shifting the date label.
+      const dateLabel = period.date ? reportTime(period.date, "UTC", true)
+        : reportTime(period.end, period.timezone || period.snapshot?.timezone, true);
+      column.append(marks, element("span", dateLabel, "report-week-label"));
+      const absence = t(period.snapshot ? "未统计" : "无快照");
       if (sums[index] === 0) column.append(element("span", "0", "report-zero"));
-      if (sums[index] === null) column.append(element("span", t("无快照"), "report-missing"));
-      const breakdown = series.map((item, key) => item.label + " · " + (row[key] ?? t("无快照")));
-      const missing = unavailableProjects(week.snapshot);
-      const descriptions = [intervalLabel(week)];
-      if (sums[index] === null) descriptions.push(t("无快照"));
+      if (sums[index] === null) column.append(element("span", absence, "report-missing"));
+      const breakdown = series.map((item, key) => item.label + " · " + (row[key] ?? absence));
+      const missing = unavailableProjects(period.snapshot);
+      const descriptions = period.date ? [period.date, intervalLabel(period)] : [intervalLabel(period)];
+      if (sums[index] === null) descriptions.push(absence);
       else descriptions.push(String(sums[index]), ...breakdown);
       if (missing.length) descriptions.push(t("未统计项目") + " · " + missing.join("、"));
       column.setAttribute("aria-label", descriptions.join(". "));
@@ -1662,37 +1823,42 @@
     }));
   }
 
-  function renderWeekly() {
-    const weekly = dashboardData?.weekly || {};
-    const weeks = Array.isArray(weekly.weeks) ? weekly.weeks.slice(-6) : [];
-    const latest = weekly.latest;
-    const projectId = selectedProject ? scopedProjects()[0]?.id : null;
+  function renderReport(kind) {
+    const report = dashboardData?.[kind] || {};
+    const {grouping, metric} = reportChoices[kind];
+    const slots = kind === "weekly" ? report.weeks : report.days;
+    const periods = Array.isArray(slots) ? (kind === "weekly" ? slots.slice(-6) : slots) : [];
+    const latest = report.latest;
+    const project = selectedProject ? scopedProjects()[0] : null;
+    const reportNode = suffix => byId(kind + "-" + suffix);
     const aggregate = snapshot => {
-      if (projectId) return projectSnapshot(snapshot, projectId);
-      if (!(snapshot.projects || []).length && snapshot.missingProjects?.length) return null;
+      if (selectedProject) return project?.id ? projectSnapshot(snapshot, project.id) : null;
+      if (!snapshotProjects(snapshot).length && snapshot.missingProjects?.length) return null;
       return snapshot.totals;
     };
     const latestCounts = latest && aggregate(latest);
-    byId("weekly-period").textContent = latest ? intervalLabel(latest) : t("无快照");
-    byId("weekly-metrics").replaceChildren(...weeklyMetrics.map(([key, label]) => {
+    reportNode("period").textContent = latest ? intervalLabel(latest) : t("无快照");
+    reportNode("metrics").replaceChildren(...reportMetrics.map(([key, label]) => {
       const item = element("div");
       item.append(element("dt", t(label)), element("dd", String(metricCount(latestCounts, key) ?? "—")));
       return item;
     }));
-    const warning = byId("weekly-warning");
-    warning.hidden = !weekly.warning;
-    warning.textContent = weekly.warning || "";
-    const missing = byId("weekly-missing");
-    const missingProjects = unavailableProjects(latest);
-    missing.hidden = !missingProjects.length && (!latest || !!latestCounts);
-    missing.textContent = !latestCounts ? t("无快照")
-      : t("未统计项目") + " · " + missingProjects.join("、");
-    byId("weekly-grouping").hidden = Boolean(projectId);
+    const warning = reportNode("warning");
+    warning.hidden = !report.warning;
+    warning.textContent = report.warning || "";
+    const missing = reportNode("missing");
+    const missingProjects = selectedProject && project
+      ? (latest && !latestCounts ? [projectLabel(project)] : []) : unavailableProjects(latest);
+    missing.hidden = !missingProjects.length;
+    missing.textContent = t("未统计项目") + " · " + missingProjects.join("、");
+    reportNode("grouping").hidden = Boolean(selectedProject);
 
-    const comparing = !projectId && weeklyGrouping === "projects";
+    const comparing = !selectedProject && grouping === "projects";
     const projects = new Map();
-    for (const week of weeks) {
-      for (const project of snapshotProjects(week.snapshot)) projects.set(project.id, project.name);
+    if (comparing) {
+      for (const {snapshot} of periods) {
+        for (const project of snapshotProjects(snapshot)) projects.set(project.id, project.name);
+      }
     }
     const projectSeries = [...projects].sort(([a], [b]) => a.localeCompare(b))
       .map(([key, label], index) => ({
@@ -1702,26 +1868,146 @@
     const taskSeries = comparing ? projectSeries : [...priorityLabels].map(([priority, label], index) =>
       ({key: priority || "unset", label: t(label), color: chartColors[index]}));
     const recordSeries = comparing ? projectSeries : [{key: "records", label: t("会话记录"), color: chartColors[0]}];
-    const taskLegend = byId("weekly-tasks-legend");
-    const recordsLegend = byId("weekly-records-legend");
-    const taskChart = byId("weekly-tasks-chart");
-    const recordsChart = byId("weekly-records-chart");
-    if (!weeks.length) {
+    const taskLegend = reportNode("tasks-legend");
+    const recordsLegend = reportNode("records-legend");
+    const taskChart = reportNode("tasks-chart");
+    const recordsChart = reportNode("records-chart");
+    if (!periods.length) {
       taskChart.replaceChildren(element("p", t("无快照"), "empty"));
       recordsChart.replaceChildren(element("p", t("无快照"), "empty"));
       taskLegend.replaceChildren();
       recordsLegend.replaceChildren();
       return;
     }
-    reportChart(taskChart, weeks, taskSeries, (snapshot, key) => {
-      if (comparing) return metricCount(projectSnapshot(snapshot, key), weeklyMetric);
+    reportChart(taskChart, periods, taskSeries, (snapshot, key) => {
+      if (comparing) return metricCount(projectSnapshot(snapshot, key), metric);
       const data = aggregate(snapshot);
-      return data ? Number(data[weeklyMetric]?.[key] || 0) : null;
+      return data ? Number(data[metric]?.[key] || 0) : null;
     });
-    reportChart(recordsChart, weeks, recordSeries, (snapshot, key) =>
+    reportChart(recordsChart, periods, recordSeries, (snapshot, key) =>
       metricCount(comparing ? projectSnapshot(snapshot, key) : aggregate(snapshot), "records"), true);
     reportLegend(taskLegend, taskSeries);
     reportLegend(recordsLegend, comparing ? recordSeries : []);
+  }
+
+  function hideReportSettings() {
+    if (!reportSettings) return;
+    const {kind} = reportSettings;
+    reportSettings = null;
+    byId(kind + "-settings").hidden = true;
+    byId(kind + "-report").hidden = false;
+    byId("open-" + kind + "-settings").setAttribute("aria-expanded", "false");
+  }
+
+  function returnFromReportSettings() {
+    if (!reportSettings || reportSettings.saving) return;
+    const {kind} = reportSettings;
+    hideReportSettings();
+    changeDashboardTab(activeDashboardTab);
+    byId("open-" + kind + "-settings").focus();
+  }
+
+  function reportSettingsFeedback(kind, type, message = "") {
+    const feedback = byId(kind + "-settings-" + type);
+    feedback.hidden = !message;
+    feedback.textContent = message;
+  }
+
+  function reportSettingsArgs(kind) {
+    const viewId = dashboardData?.reportSettingsViewId;
+    return {group: kind + "Snapshot", ...(viewId ? {reportSettingsViewId: viewId} : {})};
+  }
+
+  function effectiveReportSettings(result, kind) {
+    const settings = result?.settings;
+    if (result?.state !== "ready" || result.group !== kind + "Snapshot" || !settings
+        || !Number.isInteger(settings.hour) || settings.hour < 0 || settings.hour > 23
+        || !Number.isInteger(settings.minute) || settings.minute < 0 || settings.minute > 59
+        || typeof settings.timezone !== "string" || !settings.timezone) return null;
+    if (kind === "weekly" && (typeof settings.enabled !== "boolean"
+        || !Number.isInteger(settings.weekday) || settings.weekday < 1 || settings.weekday > 7)) return null;
+    return settings;
+  }
+
+  function populateReportSettings(kind, settings) {
+    const {hour, minute, timezone} = settings;
+    byId(kind + "-update-time").value = [hour, minute].map(value => String(value).padStart(2, "0")).join(":");
+    const zones = new Set(["UTC", ...(Intl.supportedValuesOf?.("timeZone") || []), timezone]);
+    zones.delete("system");
+    const field = byId(kind + "-timezone");
+    field.replaceChildren(new Option(t("跟随系统"), "system"),
+      ...[...zones].sort().map(zone => new Option(zone, zone)));
+    field.value = timezone;
+    if (kind === "weekly") {
+      byId("weekly-enabled").checked = settings.enabled;
+      byId("weekly-weekday").value = String(settings.weekday);
+    }
+  }
+
+  async function readReportSettings(session) {
+    const {kind} = session;
+    const form = byId(kind + "-settings-form");
+    const retry = byId("retry-" + kind + "-settings");
+    const retryFocused = document.activeElement === retry;
+    retry.hidden = true;
+    reportSettingsFeedback(kind, "error");
+    reportSettingsFeedback(kind, "status", t("正在读取报表设置…"));
+    const result = await callTool("read_worklog_report_settings", reportSettingsArgs(kind));
+    if (reportSettings !== session) return;
+    reportSettingsFeedback(kind, "status");
+    const settings = effectiveReportSettings(result, kind);
+    if (!settings) {
+      reportSettingsFeedback(kind, "error", result.message || t("无法读取报表设置，请重试。"));
+      retry.hidden = false;
+      if (retryFocused) retry.focus();
+      return;
+    }
+    populateReportSettings(kind, settings);
+    form.hidden = false;
+    if (retryFocused) form.querySelector("input").focus();
+  }
+
+  function openReportSettings(kind) {
+    reportSettings = {kind, saving: false};
+    byId(kind + "-report").hidden = true;
+    byId("open-" + kind + "-settings").setAttribute("aria-expanded", "true");
+    byId(kind + "-settings-receipt").hidden = true;
+    byId(kind + "-settings-form").hidden = true;
+    projectPicker.hidden = true;
+    byId(kind + "-settings").hidden = false;
+    byId(kind + "-settings-heading").focus();
+    void readReportSettings(reportSettings);
+  }
+
+  async function saveReportSettings(kind, form, submit) {
+    const session = reportSettings;
+    if (session?.kind !== kind || session.saving || form.hidden || !form.reportValidity()) return;
+    const [hour, minute] = byId(kind + "-update-time").value.split(":").map(Number);
+    const settings = {hour, minute, timezone: byId(kind + "-timezone").value};
+    if (kind === "weekly") {
+      settings.enabled = byId("weekly-enabled").checked;
+      settings.weekday = Number(byId("weekly-weekday").value);
+    }
+    const controls = [
+      form.querySelector(".report-settings-fields"), submit,
+      byId("cancel-" + kind + "-settings"), byId("back-from-" + kind + "-settings"),
+    ];
+    session.saving = true;
+    controls.forEach(control => { control.disabled = true; });
+    reportSettingsFeedback(kind, "error");
+    reportSettingsFeedback(kind, "status", t("正在保存报表设置…"));
+    const result = await callTool("save_worklog_report_settings", {...reportSettingsArgs(kind), settings});
+    controls.forEach(control => { control.disabled = false; });
+    if (reportSettings !== session) return;
+    session.saving = false;
+    reportSettingsFeedback(kind, "status");
+    if (!effectiveReportSettings(result, kind)) {
+      reportSettingsFeedback(kind, "error", result.message || t("无法保存报表设置，请重试。"));
+      submit.focus();
+      return;
+    }
+    returnFromReportSettings();
+    reportSettingsFeedback(kind, "receipt", t("报表设置已保存。"));
   }
 
   if (dashboard) {
@@ -1730,14 +2016,17 @@
     tasksView.setAttribute("aria-labelledby", "tab-board");
     for (const tab of dashboardTabs) {
       tab.addEventListener("click", () => {
+        if (reportSettings?.saving) return;
         if (tab === dashboardTabs[0] && attentionReturn) restoreWorkbench();
         else changeDashboardTab(tab);
       });
       tab.addEventListener("keydown", (event) => {
         const index = dashboardTabs.indexOf(tab);
-        const targets = {ArrowLeft: (index + 2) % 3, ArrowRight: (index + 1) % 3, Home: 0, End: 2};
+        const length = dashboardTabs.length;
+        const targets = {ArrowLeft: (index + length - 1) % length, ArrowRight: (index + 1) % length, Home: 0, End: length - 1};
         if (!Object.hasOwn(targets, event.key)) return;
         event.preventDefault();
+        if (reportSettings?.saving) return;
         const next = dashboardTabs[targets[event.key]];
         next.click();
         next.focus({preventScroll: true});
@@ -1757,21 +2046,38 @@
       if (key) [...attentionList.querySelectorAll("button")].find(item => item.dataset.key === key)?.focus();
     });
     returnWorkbench.addEventListener("click", restoreWorkbench);
-    for (const [attribute, selectValue] of [
-      ["weeklyGrouping", value => { weeklyGrouping = value; }],
-      ["weeklyMetric", value => { weeklyMetric = value; }],
-    ]) {
-      const group = document.querySelectorAll("[data-" + attribute.replace(/[A-Z]/g, char => "-" + char.toLowerCase()) + "]");
-      for (const control of group) {
-        control.addEventListener("click", () => {
-          selectValue(control.dataset[attribute]);
-          for (const item of group) item.setAttribute("aria-pressed", String(item === control));
-          renderWeekly();
-        });
+    for (const kind of reportTabs.values()) {
+      for (const field of ["grouping", "metric"]) {
+        const attribute = "data-" + kind + "-" + field;
+        const controls = document.querySelectorAll("[" + attribute + "]");
+        for (const control of controls) {
+          control.addEventListener("click", () => {
+            reportChoices[kind][field] = control.getAttribute(attribute);
+            for (const item of controls) item.setAttribute("aria-pressed", String(item === control));
+            renderReport(kind);
+          });
+        }
       }
+      byId("open-" + kind + "-settings").addEventListener("click", () => openReportSettings(kind));
+      byId("back-from-" + kind + "-settings").addEventListener("click", returnFromReportSettings);
+      byId("cancel-" + kind + "-settings").addEventListener("click", returnFromReportSettings);
+      byId("retry-" + kind + "-settings").addEventListener("click", () => readReportSettings(reportSettings));
+      const form = byId(kind + "-settings-form");
+      const submit = byId("save-" + kind + "-settings");
+      const save = (event) => {
+        // DeepSeek Harness and OpenCode block native form submission in their sandboxed panels.
+        event.preventDefault();
+        void saveReportSettings(kind, form, submit);
+      };
+      submit.addEventListener("click", save);
+      form.addEventListener("submit", save);
+      byId(kind + "-update-time").addEventListener("keydown", event => {
+        if (event.key === "Enter" && !event.isComposing) save(event);
+      });
     }
     window.addEventListener("resize", () => {
-      if (!weeklyView.hidden) renderWeekly();
+      const report = reportTabs.get(activeDashboardTab);
+      if (report && !reportSettings && !byId("dashboard-" + report).hidden) renderReport(report);
     });
   }
 
@@ -2528,7 +2834,9 @@
 
   function showUnavailable(result) {
     tasksView.hidden = true;
-    dashboardNav.hidden = workbench.hidden = weeklyView.hidden = true;
+    hideReportSettings();
+    dashboardNav.hidden = workbench.hidden = true;
+    for (const kind of reportTabs.values()) byId("dashboard-" + kind).hidden = true;
     if (!dashboard) projectName.hidden = true;
     retryProject.hidden = dashboard;
     if (!dashboard && result?.code === "not_initialized") {
@@ -2631,7 +2939,8 @@
     if (selectedProject === projectFilter.value) return;
     selectedProject = projectFilter.value;
     archivedDrilldown = false;
-    if (dashboard && activeDashboardTab === dashboardTabs[2]) renderWeekly();
+    const report = reportTabs.get(activeDashboardTab);
+    if (dashboard && report) renderReport(report);
     else renderFirstPage();
   });
   byId("show-all").addEventListener("click", () => {

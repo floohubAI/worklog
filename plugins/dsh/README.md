@@ -4,19 +4,19 @@ workLog DSH 插件面向 DeepSeek Harness 桌面 `0.2.2-rc.5`。包内附 workLo
 
 ## 安装和升级
 
-启动一次桌面应用完成初始化并完全退出。使用桌面安装包随附的 `dsh`。可在桌面应用的「管理 dsh 命令」启用该命令。从发布页下载 TGZ 和 `SHA256SUMS`，在下载目录运行校验和安装命令。 [DSH 0.3.2 发布页](https://github.com/floohubAI/worklog/releases/tag/dsh-v0.3.2)
+启动一次桌面应用完成初始化并完全退出。使用桌面安装包随附的 `dsh`。可在桌面应用的「管理 dsh 命令」启用该命令。从发布页下载 TGZ 和 `SHA256SUMS`，在下载目录运行校验和安装命令。 [DSH 0.4.0 发布页](https://github.com/floohubAI/worklog/releases/tag/dsh-v0.4.0)
 
 ```sh
 dsh --version
 shasum -a 256 -c SHA256SUMS
-dsh plugin --profile desktop add "$PWD/worklog-dsh-0.3.2.tgz" --ignore-scripts
+dsh plugin --profile desktop add "$PWD/worklog-dsh-0.4.0.tgz" --ignore-scripts
 dsh plugin --profile desktop list
 ```
 
 已有 TGZ 或 npm 安装时，使用同一包名原地更新。
 
 ```sh
-dsh plugin --profile desktop add "$PWD/worklog-dsh-0.3.2.tgz" --ignore-scripts
+dsh plugin --profile desktop add "$PWD/worklog-dsh-0.4.0.tgz" --ignore-scripts
 dsh plugin --profile desktop list
 ```
 
@@ -24,12 +24,14 @@ dsh plugin --profile desktop list
 
 ## npm 和 Discover
 
-公共 npm 包名为 `worklog-dsh`。在桌面 Discover 中添加社区索引后，搜索 `worklog-dsh`，选择来源为 `floohubAI/worklog#dsh` 的条目，核对显示的版本并安装、启用。索引更新前可用 npm 或 GitHub TGZ 安装指定版本。 [公开 npm](https://www.npmjs.com/package/worklog-dsh) · [社区索引](https://awesome-dsh-plugin.com/index.json)首次成功打开 Dashboard 时，workLog 会注册或复用当前用户的周报后台任务。 [DSH 插件市场说明](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.2-rc.5/docs/user/guide/plugin-market.md)
+公共 npm 包名为 `worklog-dsh`。在桌面 Discover 中添加社区索引后，搜索 `worklog-dsh`，选择来源为 `floohubAI/worklog#dsh` 的条目，核对显示的版本并安装、启用。索引更新前可用 npm 或 GitHub TGZ 安装指定版本。 [公开 npm](https://www.npmjs.com/package/worklog-dsh) · [社区索引](https://awesome-dsh-plugin.com/index.json) · [DSH 插件市场说明](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.2-rc.5/docs/user/guide/plugin-market.md)
+
+首次成功打开 Dashboard 时，workLog 会注册或复用当前用户的日报和周报后台任务。
 
 也可退出桌面后用公共 npm 安装或升级到指定版本。
 
 ```sh
-dsh plugin --profile desktop add worklog-dsh@0.3.2 --registry https://registry.npmjs.org --ignore-scripts
+dsh plugin --profile desktop add worklog-dsh@0.4.0 --registry https://registry.npmjs.org --ignore-scripts
 dsh plugin --profile desktop list
 ```
 
@@ -41,7 +43,7 @@ dsh plugin --profile desktop list
 
 ## 构建候选包
 
-在完整代码仓里使用 Python 和 npm 构建自包含的 `worklog-dsh-0.3.2.tgz`。
+在完整代码仓里使用 Python 和 npm 构建自包含的 `worklog-dsh-0.4.0.tgz`。
 
 ```sh
 python3 -B plugins/dsh/build.py --output-dir dist

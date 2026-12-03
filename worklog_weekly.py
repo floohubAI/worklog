@@ -1,6 +1,6 @@
 """Read, build, and preserve the user's weekly Dashboard snapshots."""
 
-from contextlib import closing
+from contextlib import closing, contextmanager
 from datetime import datetime, time, timedelta, timezone
 import json
 import os
@@ -16,6 +16,8 @@ from worklog_store import (
 )
 
 DEFAULTS = {"enabled": True, "weekday": 6, "hour": 1, "minute": 0, "timezone": "system"}
+DAILY_DEFAULTS = {"hour": 0, "minute": 0, "timezone": "system"}
+REPORT_DEFAULTS = {"weeklySnapshot": DEFAULTS, "dailySnapshot": DAILY_DEFAULTS}
 SERIES = ("created", "advanced", "completed")
 PRIORITIES = (*TASK_PRIORITIES, "unset")
 WEEK = timedelta(weeks=1)
@@ -69,25 +71,102 @@ def resolve_timezone(name):
         return ZoneInfo.from_file(file, key=datetime.now().astimezone().tzname())
 
 
-def read_settings(directory=None):
-    root = user_dir() if directory is None else directory
-    try:
-        document = read_json(root / "config.json", {})
-        weekly = document.get("weeklySnapshot", {}) if isinstance(document, dict) else None
-        if not isinstance(weekly, dict):
-            raise ValueError("weeklySnapshot")
-        settings = {key: weekly.get(key, value) for key, value in DEFAULTS.items()}
+def read_config(path):
+    document = read_json(path, {})
+    if not isinstance(document, dict):
+        raise ValueError("config.json")
+    return document
+
+
+def config_error(group, *, saving=False):
+    code, kind = (("invalid_weekly_config", "周") if group == "weeklySnapshot"
+                  else ("invalid_daily_config", "日"))
+    action = "保存" if saving else "读取"
+    return WorklogError(code, f"无法{action}{kind}快照配置。请核对 config.json。")
+
+
+def validated_settings(group, values):
+    if not isinstance(values, dict):
+        raise ValueError(group)
+    settings = {key: values.get(key, value) for key, value in REPORT_DEFAULTS[group].items()}
+    limits = [("hour", 0, 23), ("minute", 0, 59)]
+    if group == "weeklySnapshot":
         if type(settings["enabled"]) is not bool:
             raise ValueError("enabled")
-        for key, low, high in (("weekday", 1, 7), ("hour", 0, 23), ("minute", 0, 59)):
-            if type(settings[key]) is not int or not low <= settings[key] <= high:
-                raise ValueError(key)
-        if not isinstance(settings["timezone"], str) or not settings["timezone"]:
-            raise ValueError("timezone")
-        zone = resolve_timezone(settings["timezone"])
-    except (OSError, ValueError, ZoneInfoNotFoundError) as error:
-        raise WorklogError("invalid_weekly_config", "无法读取周快照配置。请核对 config.json。") from error
-    return settings, zone
+        limits.append(("weekday", 1, 7))
+    for key, low, high in limits:
+        if type(settings[key]) is not int or not low <= settings[key] <= high:
+            raise ValueError(key)
+    if not isinstance(settings["timezone"], str) or not settings["timezone"]:
+        raise ValueError("timezone")
+    return settings, resolve_timezone(settings["timezone"])
+
+
+CONFIG_ERRORS = (OSError, ValueError, ZoneInfoNotFoundError, RuntimeError)
+
+
+def read_report_settings(group, directory=None):
+    if not isinstance(group, str) or group not in REPORT_DEFAULTS:
+        raise WorklogError("invalid_input", "报表设置请求无效。")
+    root = user_dir() if directory is None else directory
+    try:
+        return validated_settings(group, read_config(root / "config.json").get(group, {}))
+    except CONFIG_ERRORS as error:
+        raise config_error(group) from error
+
+
+def read_settings(directory=None):
+    return read_report_settings("weeklySnapshot", directory)
+
+
+@contextmanager
+def config_lock(path):
+    path.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
+    fd = os.open(path.with_suffix(".lock"), os.O_CREAT | os.O_RDWR, 0o600)
+    with os.fdopen(fd, "r+b") as lock:
+        if os.name == "nt":
+            import msvcrt
+            msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        yield
+
+
+def save_report_settings(group, values, directory=None):
+    if (not isinstance(group, str) or group not in REPORT_DEFAULTS or not isinstance(values, dict)
+            or values.keys() != REPORT_DEFAULTS[group].keys()):
+        raise WorklogError("invalid_input", "请填写该报表的全部设置。")
+    root = user_dir() if directory is None else directory
+    path = root / "config.json"
+    try:
+        with config_lock(path):
+            destination = path.resolve(strict=True) if path.is_symlink() else path
+            document = read_config(destination)
+            settings, _ = validated_settings(group, values)
+            previous = document.get(group)
+            document[group] = {**(previous if isinstance(previous, dict) else {}), **settings}
+            save_json(destination, document)
+            return validated_settings(group, read_config(destination)[group])[0]
+    except CONFIG_ERRORS as error:
+        raise config_error(group, saving=True) from error
+
+
+def initialize_daily_settings(directory):
+    path = directory / "config.json"
+    try:
+        with config_lock(path):
+            destination = path.resolve(strict=True) if path.is_symlink() else path
+            document = read_config(destination)
+            settings, zone = validated_settings("dailySnapshot", document.get("dailySnapshot", {}))
+            if "dailySnapshot" not in document:
+                if not destination.exists():
+                    document["weeklySnapshot"] = DEFAULTS
+                document["dailySnapshot"] = settings
+                save_json(destination, document)
+            return settings, zone
+    except CONFIG_ERRORS as error:
+        raise config_error("dailySnapshot") from error
 
 
 def timestamp(value):
@@ -106,6 +185,8 @@ def empty_totals():
 
 
 def parse_time(value):
+    if not isinstance(value, str):
+        raise ValueError("Expected an ISO 8601 timestamp")
     return datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(timezone.utc)
 
 
@@ -189,7 +270,7 @@ def collect_projects(registry, start, end):
                 require_project_id(project, project_id)
                 name = project["name"]
                 project_result = project_totals(db, start, end)
-        except (OSError, ValueError, TypeError, KeyError, sqlite3.Error, WorklogError):
+        except (OSError, RuntimeError, ValueError, TypeError, KeyError, sqlite3.Error, WorklogError):
             missing_by_id[project_id] = {"id": project_id, "name": name}
         else:
             missing_by_id.pop(project_id, None)

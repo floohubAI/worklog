@@ -119,6 +119,20 @@ test("DSH 宿主注册包内 Skill，并冻结会话的项目目录", async t =>
     const received = await call("tool", { ...material, arguments: args, binding });
     assert.deepEqual(received.structuredContent.payload, { client: "dsh", ...binding, name: material.name, arguments: args });
   }
+  const report = { name: "save_worklog_report_settings", arguments: { group: "dailySnapshot",
+    settings: { hour: 0, minute: 0, timezone: "system" } } };
+  assert.ok(dashboard.worklogTools.includes(report.name));
+  assert.ok(!a.worklogTools.includes(report.name));
+  const beforeReport = processes.length;
+  const sidebarReport = await call("tool", { ...report, binding: a.binding });
+  assert.equal(sidebarReport.structuredContent.code, "dashboard_required");
+  const { reportSettingsViewId, ...unbound } = dashboard.binding;
+  assert.ok(reportSettingsViewId);
+  assert.equal((await call("tool", { ...report, binding: unbound })).structuredContent.code, "stale_view");
+  assert.equal(processes.length, beforeReport);
+  const reportResult = await call("tool", { ...report, binding: dashboard.binding });
+  assert.deepEqual(reportResult.structuredContent.payload, { client: "dsh", ...dashboard.binding, ...report });
+
   const updateTools = [
     ["read_worklog_update_status", {}], ["run_worklog_update_check", { trigger: "auto" }],
     ["run_worklog_update_check", { trigger: "manual" }], ["set_worklog_update_auto", { enabled: false }],

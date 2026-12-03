@@ -20,9 +20,9 @@ from zipfile import BadZipFile, ZipFile
 if sys.version_info < (3, 9):
     sys.exit("安装需要 Python 3.9 或更新版本。")
 
-version = "v0.8.2"
+version = "v0.9.0"
 archive_name = f"worklog-skill-{version}.zip"
-archive_sha256 = "dd3ec3bbb856cdd4a6b63f6bec1cd2fdb452612e579ca03640ecb13d9ec43c24"
+archive_sha256 = "17b619e6c3d9faf5e1776ce4f25d5af65f21a0f548bda13a72f447292d121a1e"
 archive_url = f"https://github.com/floohubAI/worklog/releases/download/{version}/{archive_name}"
 guide_url = "https://github.com/floohubAI/worklog/blob/main/docs/user-guide.md#6-检查更新与升级"
 
