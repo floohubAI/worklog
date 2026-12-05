@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from worklog_projects import read_registry, registry_path
 from worklog_store import (
-    SCHEMA_VERSION, TASK_PRIORITIES, WorklogError, connect, metadata,
+    PROTOCOL_V2_SCHEMA_VERSION, SCHEMA_VERSION, TASK_PRIORITIES, WorklogError, connect, metadata,
     project_db, require_project_id, schema_version,
 )
 
@@ -225,7 +225,8 @@ def project_totals(db, start, end):
         if kind == "task-complete":
             events["completed"].add(task_id)
         elif (kind == "checkpoint" or (kind in ("claim", "task-start") and before == "TODO" and status == "IN_PROGRESS")
-              or kind == "task-resume" or (kind == "task-blockers" and was_blocked and not blocked)):
+              or (kind == "task-resume" and status == "IN_PROGRESS")
+              or (kind == "task-blockers" and was_blocked and not blocked)):
             events["advanced"].add(task_id)
 
     totals = empty_totals()
@@ -264,7 +265,7 @@ def collect_projects(registry, start, end):
             writable = os.access(database, os.W_OK) and os.access(database.parent, os.W_OK)
             with closing(connect(database, "rw" if writable else "ro")) as db, db:
                 db.execute("BEGIN IMMEDIATE" if writable else "BEGIN")
-                if schema_version(db) != SCHEMA_VERSION:
+                if not PROTOCOL_V2_SCHEMA_VERSION <= schema_version(db) <= SCHEMA_VERSION:
                     raise WorklogError("upgrade_required", "Project schema is unsupported.")
                 project = metadata(db)
                 require_project_id(project, project_id)

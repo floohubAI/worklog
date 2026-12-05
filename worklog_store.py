@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import sqlite3
 import tempfile
+import unicodedata
 from uuid import uuid4
 
 PROTOCOL_VERSION = "2.0"
@@ -17,7 +18,8 @@ KINDS = ("GOAL", "CONSTRAINT", "DECISION", "DOCUMENT", "PROGRESS", "QUESTION", "
 LEGACY_SCHEMA_VERSION = 1
 CONTEXT_SCHEMA_VERSION = 2
 LIFECYCLE_SCHEMA_VERSION = 3
-SCHEMA_VERSION = 4
+PROTOCOL_V2_SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 TASK_TRANSITIONS = {
     "task-start": ("TODO", "IN_PROGRESS"),
     "task-pause": ("IN_PROGRESS", "PAUSED"),
@@ -30,6 +32,7 @@ BLOCKED_DISPLAY_BASE_STATES = ("TODO", "IN_PROGRESS")
 OPEN_TASK_STATES = (*BLOCKED_DISPLAY_BASE_STATES, "PAUSED")
 TERMINAL_TASK_STATES = ("DONE", "CANCELLED")
 TASK_PRIORITIES = ("p0", "p1", "p2", "p3")
+TAG_COMMANDS = ("task-add-tags", "task-remove-tags")
 TASK_ACTIONS = ("TODO", "BLOCKER")
 
 OPEN_TASK_ACTIONS_SQL = f"""
@@ -158,7 +161,7 @@ def initialize(path, request, *, on_create=None):
     if not path.is_file():
         schema = "\n".join(
             Path(__file__).with_name(name).read_text(encoding="utf-8")
-            for name in ("schema.sql", "schema_context.sql", "schema_lifecycle.sql", "schema_v4.sql")
+            for name in ("schema.sql", "schema_context.sql", "schema_lifecycle.sql", "schema_v4.sql", "schema_v5.sql")
         )
         fd, filename = tempfile.mkstemp(prefix=".init-", dir=path.parent)
         os.close(fd)
@@ -253,7 +256,7 @@ def task_view(db, task):
 
 
 def effective_blockers_sql(db):
-    if schema_version(db) < SCHEMA_VERSION:
+    if schema_version(db) < PROTOCOL_V2_SCHEMA_VERSION:
         return f"SELECT b.* FROM ({OPEN_TASK_ACTIONS_SQL}) b WHERE b.kind = 'BLOCKER'"
     return EFFECTIVE_BLOCKERS_SQL
 
@@ -271,7 +274,7 @@ def effective_blockers(db, task_id=None):
 
 def effective_todos(db, task_id):
     projection = EFFECTIVE_TODOS_SQL
-    if schema_version(db) < SCHEMA_VERSION:
+    if schema_version(db) < PROTOCOL_V2_SCHEMA_VERSION:
         projection = f"SELECT * FROM ({OPEN_TASK_ACTIONS_SQL}) WHERE kind = 'TODO'"
     return db.execute(
         f"SELECT * FROM ({projection}) WHERE task_id = ? ORDER BY position",
@@ -316,9 +319,37 @@ def task_display_status(status, blocked):
     return "BLOCKED" if blocked and status in BLOCKED_DISPLAY_BASE_STATES else status
 
 
+def task_tags(db, task_id):
+    return [row[0] for row in db.execute(
+        "SELECT name FROM task_tags WHERE task_id = ? ORDER BY rowid", (task_id,),
+    )]
+
+
+def tag_names(values, *, allow_empty=False):
+    if not isinstance(values, list) or (not values and not allow_empty):
+        raise WorklogError("invalid_input", "tags must be an array of tag names.")
+    names = {}
+    for value in values:
+        if not isinstance(value, str):
+            raise WorklogError("invalid_input", "Each tag must be a string.")
+        name = value[1:] if value.startswith(("#", "＃")) else value
+        if not name or any(ch not in "_-" and unicodedata.category(ch)[0] not in "LMN" for ch in name):
+            raise WorklogError("invalid_input", "Use letters, marks, numbers, hyphens or underscores for tag names.")
+        names[name] = None
+    return list(names)
+
+
+def write_tags(db, command, task_id, names):
+    statement = ("DELETE FROM task_tags WHERE task_id = ? AND name = ?" if command == "task-remove-tags"
+                 else "INSERT INTO task_tags (task_id, name) VALUES (?, ?) ON CONFLICT(task_id, name) DO NOTHING")
+    db.executemany(statement, ((task_id, name) for name in names))
+
+
 def task_v2_view(db, task, base):
     blocker_refs = [origin("record-get", row["record_id"])
                     for row in effective_blockers(db, task["task_id"])]
+    if "paused_from_status" in task.keys() and "tags" not in base:
+        base = {**base, "tags": task_tags(db, task["task_id"])}
     return {
         **base,
         "display_status": task_display_status(task["status"], blocker_refs),
@@ -338,6 +369,8 @@ def create_task(db, request, at):
                (task_id, f"T{last + 1:03}", title, at, at))
     if priority is not None:
         db.execute("UPDATE tasks SET priority = ? WHERE task_id = ?", (priority, task_id))
+    if "tags" in request:
+        write_tags(db, "task-add-tags", task_id, tag_names(request["tags"], allow_empty=True))
     return task_id, None
 
 
@@ -362,6 +395,25 @@ def require_task_state(task, allowed):
     if task["status"] not in allowed:
         raise WorklogError("task_state_conflict", "This operation is unavailable in the current task state.",
                            status=task["status"], expected=list(allowed))
+
+
+def transition_task(db, command, task):
+    task_id = task["task_id"]
+    previous, target = TASK_TRANSITIONS[command]
+    if "paused_from_status" not in task.keys() or command == "task-start":
+        if command == "task-pause" and task["status"] == "TODO":
+            raise WorklogError("upgrade_required", "Back up and upgrade to schema 5 before pausing a TODO task.")
+        require_task_state(task, (previous,))
+        db.execute("UPDATE tasks SET status = ? WHERE task_id = ?", (target, task_id))
+    elif command == "task-pause":
+        require_task_state(task, ("TODO", "IN_PROGRESS"))
+        db.execute("UPDATE tasks SET paused_from_status = status, status = 'PAUSED' WHERE task_id = ?", (task_id,))
+    else:
+        require_task_state(task, ("PAUSED",))
+        if task["paused_from_status"] not in ("TODO", "IN_PROGRESS"):
+            raise WorklogError("invalid_database", "Paused task is missing its original status.")
+        db.execute("UPDATE tasks SET status = paused_from_status, paused_from_status = NULL WHERE task_id = ?",
+                   (task_id,))
 
 
 def completion_sources(db, task_id, evidence, *, allow_confirmation=False):
@@ -491,14 +543,19 @@ def write_request(db, project, command, request):
     task_fields = ("task_id", "expected_revision")
     lifecycle = command in TASK_LIFECYCLE_WRITES
     setting_priority = command == "task-set-priority"
-    minimum_schema = LIFECYCLE_SCHEMA_VERSION if command in ("task-start", "task-complete") else SCHEMA_VERSION
+    tagging = command in TAG_COMMANDS
+    if (tagging or (command == "task-create" and "tags" in request)) and schema_version(db) < 5:
+        raise WorklogError("upgrade_required", "Back up and upgrade to schema 5 before changing task tags.")
+    minimum_schema = LIFECYCLE_SCHEMA_VERSION if command in ("task-start", "task-complete") else PROTOCOL_V2_SCHEMA_VERSION
     if lifecycle and schema_version(db) < minimum_schema:
         raise WorklogError("upgrade_required", "Back up and upgrade before changing task status.")
     if (setting_priority or (command == "task-create" and "priority" in request)) \
-            and schema_version(db) < SCHEMA_VERSION:
+            and schema_version(db) < PROTOCOL_V2_SCHEMA_VERSION:
         raise WorklogError("upgrade_required", "Back up and upgrade before setting or clearing task priority.")
     if command == "task-create":
-        require_fields(request, common + ("title",), ("priority",))
+        require_fields(request, common + ("title",), ("priority", "tags"))
+    elif tagging:
+        require_fields(request, common + task_fields + ("tags",))
     elif setting_priority:
         require_fields(request, common + task_fields + ("priority",))
     elif command in (*TASK_TRANSITIONS, *TASK_VISIBILITY_WRITES):
@@ -534,7 +591,7 @@ def write_request(db, project, command, request):
         task_id, entry = create_task(db, request, at)
     else:
         expected_revision = integer(request["expected_revision"], "expected_revision", 1)
-        task = task_row(db, string_field(request, "task_id"), allow_number=lifecycle or setting_priority)
+        task = task_row(db, string_field(request, "task_id"), allow_number=lifecycle or setting_priority or tagging)
         task_id = task["task_id"]
         active = open_run(db, task_id)
         run_id = string_field(request, "run_id") if command in ("checkpoint", "handoff") else None
@@ -546,9 +603,7 @@ def write_request(db, project, command, request):
                                current_revision=task["revision"], active_run=active)
         entry = None
         if command in TASK_TRANSITIONS:
-            previous, status = TASK_TRANSITIONS[command]
-            require_task_state(task, (previous,))
-            db.execute("UPDATE tasks SET status = ? WHERE task_id = ?", (status, task_id))
+            transition_task(db, command, task)
         elif command == "task-complete":
             complete_task(db, task, request, at)
         elif command in TASK_CLOSURE_WRITES:
@@ -556,30 +611,39 @@ def write_request(db, project, command, request):
         elif setting_priority:
             db.execute("UPDATE tasks SET priority = ? WHERE task_id = ?",
                        (priority_value(request["priority"]), task_id))
+        elif tagging:
+            write_tags(db, command, task_id, tag_names(request["tags"]))
         elif command == "claim":
+            if task["status"] == "PAUSED" and "paused_from_status" in task.keys() and task["paused_from_status"] == "TODO":
+                raise WorklogError("task_state_conflict", "Resume this task before claiming it.", status="PAUSED")
             require_task_state(task, OPEN_TASK_STATES)
             claim_task(db, request, task_id, active, at)
         else:
             entry = record_entry(db, command, request, task_id, run_id, at)
+        if command in ("task-complete", "task-cancel") and "paused_from_status" in task.keys():
+            db.execute("UPDATE tasks SET paused_from_status = NULL WHERE task_id = ?", (task_id,))
         db.execute("UPDATE tasks SET revision = revision + 1, updated_at = ? WHERE task_id = ?",
                    (at, task_id))
 
-    return append_change(db, command, operation, digest, at, task_id, entry=entry, lifecycle=lifecycle_details)
+    return append_change(db, command, operation, digest, at, task_id, entry=entry, lifecycle=lifecycle_details,
+                         include_tags="tags" in request)
 
 
-def append_change(db, kind, operation_id, request_hash, at, task_id, *, entry=None, lifecycle=None):
+def append_change(db, kind, operation_id, request_hash, at, task_id, *, entry=None, lifecycle=None, include_tags=False):
     version = schema_version(db)
-    if version < SCHEMA_VERSION and kind == "task-blockers":
+    if version < PROTOCOL_V2_SCHEMA_VERSION and kind == "task-blockers":
         raise WorklogError("upgrade_required", "Back up and upgrade before saving blocker changes.")
     task = task_row(db, task_id)
     base = task_view(db, task)
+    if include_tags:
+        base["tags"] = task_tags(db, task_id)
     if kind == "task-set-priority":
         base["priority"] = task["priority"]
     payload = {"kind": kind, "committed_at": at, "task": base, "entry": entry}
     if lifecycle is not None:
         payload["lifecycle"] = lifecycle
     params = (uid(), operation_id, request_hash, json_text(payload))
-    if version >= SCHEMA_VERSION:
+    if version >= PROTOCOL_V2_SCHEMA_VERSION:
         # Keep the historical schema 4 field stable for existing database copies.
         seq = db.execute(
             "INSERT INTO changes (change_id, operation_id, request_hash, payload, visible_in_v1)"
@@ -634,9 +698,13 @@ def changes(db, project, args):
         (after, limit),
     )
     result = []
+    has_tags = schema_version(db) >= SCHEMA_VERSION
     for row in rows:
         change = change_view(row)
         change["task"] = json.loads(row["task_v2_json"])
+        if has_tags:
+            # Schema 4 events predate tags. Keep their stored projection and cursor intact.
+            change["task"].setdefault("tags", [])
         change.pop("lifecycle", None)
         result.append(change)
     cursor = result[-1]["seq"] if result else after
@@ -644,7 +712,7 @@ def changes(db, project, args):
 
 
 def read_request(db, project, command, args):
-    if schema_version(db) < SCHEMA_VERSION:
+    if schema_version(db) < PROTOCOL_V2_SCHEMA_VERSION:
         raise WorklogError("upgrade_required", "Back up and upgrade before using public protocol 2.0.")
     if command == "identity":
         return identity(project)

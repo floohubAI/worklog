@@ -126,9 +126,9 @@ class TaskLifecycleUpgradeTest(ContextCase):
 
         expected_tasks = [
             {**waiting, "display_status": waiting["status"], "archived": False, "priority": None,
-             "blocker_refs": []},
+             "blocker_refs": [], "tags": []},
             {**active, "display_status": "BLOCKED" if blocker_refs else active["status"], "archived": False,
-             "priority": None, "blocker_refs": blocker_refs},
+             "priority": None, "blocker_refs": blocker_refs, "tags": []},
         ]
 
         def verify_migrated_read(project_args):
@@ -181,12 +181,12 @@ class TaskLifecycleUpgradeTest(ContextCase):
             self.assertEqual(self.write(command, operation, identity, args=at, cli=old, **fields),
                              original_receipt)
 
-        expected = {"previous_schema_version": version, "schema_version": 4}
+        expected = {"previous_schema_version": version, "schema_version": 5}
         self.assertEqual(self.call("upgrade", "--backup", str(backup))["result"], expected)
         self.assertEqual(backup.read_bytes(), backup_bytes)
         verify_migrated_read(())
         with closing(connect(self.db, "ro")) as db:
-            self.assertEqual(schema_version(db), 4)
+            self.assertEqual(schema_version(db), 5)
             self.assertEqual(v2_min_after(db), old_watermark)
             self.assertEqual([tuple(row) for row in db.execute("SELECT priority, archived FROM tasks")],
                              [(None, 0), (None, 0)])
@@ -333,7 +333,7 @@ class TaskLifecycleUpgradeTest(ContextCase):
         log_id, todo_id, blocker_id = (row["record_id"] for row in saved["records"])
         with closing(connect(self.db, "rw")) as db, db:
             db.execute("BEGIN IMMEDIATE")
-            self.assertEqual(schema_version(db), 4)
+            self.assertEqual(schema_version(db), 5)
             self.assertEqual(v2_min_after(db), 0)
             with self.assertRaises(sqlite3.IntegrityError):
                 db.execute("UPDATE tasks SET priority = 'p9' WHERE task_id = ?", (task_id,))
@@ -343,7 +343,7 @@ class TaskLifecycleUpgradeTest(ContextCase):
             self.assertEqual(watermark(db), appended["seq"])
             db.execute("UPDATE tasks SET priority = 'p0' WHERE task_id = ?", (task_id,))
         refs = [{"command": "record-get", "id": blocker_id}]
-        projected = {**task, "display_status": "BLOCKED", "archived": False, "priority": None, "blocker_refs": refs}
+        projected = {**task, "display_status": "BLOCKED", "archived": False, "priority": None, "blocker_refs": refs, "tags": []}
         self.assertEqual(self.call("task-get", task["number"])["result"], {**projected, "priority": "p0"})
         self.assertEqual(self.call("snapshot")["result"]["watermark"], appended["seq"])
         page = ("changes", "--project-id", identity["project_id"], "--data-generation",
@@ -358,7 +358,7 @@ class TaskLifecycleUpgradeTest(ContextCase):
         start_change, = self.call(*page, str(appended["seq"]))["result"]["changes"]
         self.assertEqual(start_change, {**started, "task": {
             **started["task"], "display_status": "BLOCKED", "archived": False,
-            "priority": "p0", "blocker_refs": refs,
+            "priority": "p0", "blocker_refs": refs, "tags": [],
         }})
         evidence = [{"type": "RECORD", "target_record_id": log_id}]
         self.write("record", "resolve-blocker", identity, scope="TASK", task_id=task_id,
@@ -390,13 +390,13 @@ class TaskLifecycleUpgradeTest(ContextCase):
                 " WHERE operation_id IN ('create', 'test-only', 'start', 'claim', 'complete') ORDER BY seq"
             ).fetchall()
             projected = [
-                {**task, "display_status": "TODO", "archived": False, "priority": None, "blocker_refs": []},
+                {**task, "display_status": "TODO", "archived": False, "priority": None, "blocker_refs": [], "tags": []},
                 {**task, "display_status": "BLOCKED", "archived": False, "priority": None,
-                 "blocker_refs": [{"command": "record-get", "id": blocker_id}]},
+                 "blocker_refs": [{"command": "record-get", "id": blocker_id}], "tags": []},
                 {**started["task"], "display_status": "BLOCKED", "archived": False, "priority": "p0",
-                 "blocker_refs": [{"command": "record-get", "id": blocker_id}]},
-                {**claimed, "display_status": "IN_PROGRESS", "archived": False, "priority": "p0", "blocker_refs": []},
-                {**done["task"], "display_status": "DONE", "archived": False, "priority": "p0", "blocker_refs": []},
+                 "blocker_refs": [{"command": "record-get", "id": blocker_id}], "tags": []},
+                {**claimed, "display_status": "IN_PROGRESS", "archived": False, "priority": "p0", "blocker_refs": [], "tags": []},
+                {**done["task"], "display_status": "DONE", "archived": False, "priority": "p0", "blocker_refs": [], "tags": []},
             ]
             self.assertEqual([json.loads(row["task_v2_json"]) for row in rows], projected)
             self.assertEqual([row["visible_in_v1"] for row in rows], [1, 0, 1, 1, 1])

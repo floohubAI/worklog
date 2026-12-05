@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "worklog": {
+      "command": "python3",
+      "args": ["-B", "${PLUGIN_ROOT}/server.py"]
+    }
+  }
+}

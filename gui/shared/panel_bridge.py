@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import sys
 
+from panel_assets import BATCH_ERROR, RUNTIME_BATCH
 from panel_tools import (
     READ_ERRORS, REPORT_TOOLS, TASK_TOOLS, UPDATE_TOOLS, PanelError, adapter_result,
     run_report_tool, run_task_tool, run_update_tool, valid_arguments,
@@ -16,7 +17,7 @@ from worklog_schedule import register_schedule
 from worklog_weekly import dashboard_weekly
 
 
-CLIENTS = {"dsh", "opencode"}
+CLIENTS = {"dsh", "opencode", "agy"}
 DASHBOARD = "open_worklog_dashboard"
 PROJECT = "open_worklog_codex_panel"
 UPDATE = "check_worklog_update"
@@ -25,6 +26,8 @@ UPDATE = "check_worklog_update"
 def read_binding(request):
     if not isinstance(request, dict):
         raise PanelError("请求无效。", "invalid_input")
+    if request.get("runtimeBatch") != RUNTIME_BATCH:
+        raise PanelError(BATCH_ERROR, "runtime_batch_mismatch")
     client, surface, name = (request.get(key) for key in ("client", "surface", "name"))
     arguments = request.get("arguments")
     if (not isinstance(client, str) or client not in CLIENTS
@@ -51,7 +54,8 @@ def call(request):
         if name == (DASHBOARD if dashboard else PROJECT) and not arguments:
             if dashboard:
                 data = view_dashboard(weekly=dashboard_weekly(), daily=dashboard_daily())
-                data["schedule"] = register_schedule(source[0].removesuffix("-dashboard"))
+                if request["client"] != "agy":
+                    data["schedule"] = register_schedule(request["client"])
             else:
                 data = view_project(directory)[0]
         elif name == UPDATE and arguments == {"component": "cli"}:

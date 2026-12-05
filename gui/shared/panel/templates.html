@@ -1,0 +1,156 @@
+<template id="task-template">
+  <article class="task">
+    <div class="task-heading">
+      <button type="button" class="task-toggle" aria-expanded="false">
+        <svg class="icon icon-chevron" aria-hidden="true"><use href="#icon-chevron"/></svg>
+        <span class="task-number"></span>
+        <span class="task-title"></span>
+      </button>
+      <button type="button" class="task-priority" aria-haspopup="menu" aria-expanded="false" aria-controls="status-menu"></button>
+      <button type="button" class="task-status" aria-expanded="false" aria-controls="status-menu"></button>
+      <time class="task-updated" hidden><span class="task-day"></span><span class="task-clock"></span></time>
+    </div>
+    <section class="task-detail" aria-label="任务详情" hidden>
+      <section class="blocker-reason" hidden>
+        <h3 class="fact-key">阻塞原因</h3>
+        <div class="blocker-reasons"></div>
+      </section>
+      <div class="facts">
+        <div class="priority-fact"><h3 class="fact-key">优先级</h3><span class="priority-value"></span></div>
+        <div class="progress">
+          <div class="progress-heading">
+            <h3 class="fact-key">当前进展</h3>
+            <p class="progress-meta meta"></p>
+          </div>
+          <p class="progress-value"></p>
+        </div>
+        <div class="next">
+          <svg class="icon" aria-hidden="true"><use href="#icon-next"/></svg>
+          <div>
+            <h3 class="fact-key">下一步</h3>
+            <p class="next-value"></p>
+          </div>
+          <button type="button" class="continue-task icon-button" hidden><svg class="icon" aria-hidden="true"><use href="#icon-resume"/></svg></button>
+        </div>
+        <p class="continue-feedback error-text" role="status" hidden></p>
+      </div>
+      <div class="task-extra">
+        <div class="handoff">
+          <div class="handoff-header">
+            <span class="handoff-icon"><svg class="icon" aria-hidden="true"><use href="#icon-handoff"/></svg></span>
+            <h3>上次交接</h3>
+            <span class="handoff-meta meta"></span>
+            <button type="button" class="original-toggle icon-button" aria-label="查看交接原文" title="查看交接原文" aria-expanded="false">
+              <svg class="icon icon-chevron" aria-hidden="true"><use href="#icon-chevron"/></svg>
+            </button>
+          </div>
+          <p class="handoff-summary"></p>
+          <div class="original" hidden>
+            <h4><svg class="icon" aria-hidden="true"><use href="#icon-file"/></svg>交接原文</h4>
+            <p class="original-state empty" role="status"></p>
+            <button type="button" class="original-retry text-button" hidden>重试</button>
+            <p class="original-text" hidden></p>
+            <section class="original-next" hidden>
+              <h4><svg class="icon" aria-hidden="true"><use href="#icon-handoff-next"/></svg>交接时的下一步</h4>
+              <p></p>
+            </section>
+          </div>
+        </div>
+        <p class="details-state empty" role="status" hidden></p>
+        <button type="button" class="details-retry text-button" hidden>重试读取任务详情</button>
+        <div class="task-sections" hidden>
+          <details class="task-section todos-section">
+            <summary class="section-toggle">
+              <svg class="icon" aria-hidden="true"><use href="#icon-list"/></svg>
+              <span class="section-heading">待办<span class="meta todo-count"></span></span>
+              <svg class="icon icon-chevron" aria-hidden="true"><use href="#icon-chevron"/></svg>
+            </summary>
+            <div class="section-content">
+              <p class="empty todos-empty">暂无未完成待办</p>
+              <ul class="todo-items open-todos" aria-label="未完成待办"></ul>
+              <details class="processed-section">
+                <summary class="processed-toggle">
+                  <svg class="icon icon-chevron" aria-hidden="true"><use href="#icon-chevron"/></svg>
+                  <span class="processed-count"></span>
+                </summary>
+                <ul class="todo-items processed-todos" aria-label="已处理待办"></ul>
+              </details>
+            </div>
+          </details>
+          <details class="task-section materials-section" hidden>
+            <summary class="section-toggle">
+              <svg class="icon" aria-hidden="true"><use href="#icon-file"/></svg>
+              <span class="section-heading">资料汇总<span class="meta materials-count"></span></span>
+              <svg class="icon icon-chevron" aria-hidden="true"><use href="#icon-chevron"/></svg>
+            </summary>
+            <div class="section-content">
+              <ul class="material-list" aria-label="任务资料"></ul>
+            </div>
+          </details>
+          <details class="task-section history-section">
+            <summary class="section-toggle">
+              <svg class="icon" aria-hidden="true"><use href="#icon-history"/></svg>
+              <span class="section-heading">全部历史<span class="meta history-count"></span></span>
+              <svg class="icon icon-chevron" aria-hidden="true"><use href="#icon-chevron"/></svg>
+            </summary>
+            <div class="section-content">
+              <p class="empty history-empty">暂无历史记录</p>
+              <ol class="history-entries" aria-label="历史记录，时间倒序"></ol>
+            </div>
+          </details>
+          <details class="task-section sessions-section" hidden>
+            <summary class="section-toggle">
+              <svg class="icon" aria-hidden="true"><use href="#icon-history"/></svg>
+              <span class="section-heading">参与会话<span class="meta sessions-count"></span></span>
+              <svg class="icon icon-chevron" aria-hidden="true"><use href="#icon-chevron"/></svg>
+            </summary>
+            <div class="section-content">
+              <ul class="session-items" aria-label="参与会话"></ul>
+            </div>
+          </details>
+        </div>
+      </div>
+    </section>
+  </article>
+</template>
+<template id="history-template">
+  <li>
+    <details class="history-entry">
+      <summary class="history-toggle">
+        <span class="history-icon" aria-hidden="true"></span>
+        <span>
+          <span class="history-caption"></span>
+          <span class="meta history-meta">
+            <span class="history-kind"></span>
+            <time></time>
+            <span class="history-source"></span>
+            <span class="history-superseded" hidden>已被替换</span>
+          </span>
+        </span>
+        <svg class="icon icon-chevron" aria-hidden="true"><use href="#icon-chevron"/></svg>
+      </summary>
+      <div class="original">
+        <p class="original-state empty" role="status"></p>
+        <button type="button" class="original-retry text-button" hidden>重试</button>
+        <p class="original-text" hidden></p>
+        <section class="original-next" hidden>
+          <h4>交接时的下一步</h4>
+          <p></p>
+        </section>
+      </div>
+    </details>
+  </li>
+</template>
+<template id="update-template">
+  <section class="update-component">
+    <h2 class="update-name"></h2>
+    <dl>
+      <div><dt>当前使用版本</dt><dd class="installed-version"></dd></div>
+      <div><dt>目标版本</dt><dd class="target-version"></dd></div>
+      <div><dt>更新状态</dt><dd class="update-status"></dd></div>
+      <div><dt>最近一次成功检查</dt><dd><time class="update-success"></time></dd></div>
+      <div class="update-previous" hidden><dt>上次成功结果</dt><dd></dd></div>
+    </dl>
+    <p class="meta update-error" hidden></p>
+  </section>
+</template>

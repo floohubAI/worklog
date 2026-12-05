@@ -27,7 +27,7 @@ class TaskPriorityTest(SeededContextCase):
                                      title=value, priority=value)["result"]
                 number = receipt["task"]["number"]
                 projected = {**receipt["task"], "display_status": "TODO", "archived": False,
-                             "priority": value, "blocker_refs": []}
+                             "priority": value, "blocker_refs": [], "tags": []}
                 self.assertEqual(self.call("task-get", number)["result"], projected)
                 self.assertNotIn("priority", receipt["task"])
                 created_changes.append({**receipt, "task": projected})
@@ -50,7 +50,7 @@ class TaskPriorityTest(SeededContextCase):
                                  (value, existing["revision"] + 1))
                 self.assertEqual(len(self.list_tasks("--priority", value)), 2)
                 projected = {**change["task"], "display_status": "TODO", "archived": False,
-                             "blocker_refs": []}
+                             "blocker_refs": [], "tags": []}
                 self.assertEqual(self.changes(after)["result"]["changes"], [{**change, "task": projected}])
                 after, existing = change["seq"], selected
 

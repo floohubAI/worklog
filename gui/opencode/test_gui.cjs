@@ -29,6 +29,9 @@ function setup(assetReply, onBridgeProcess, useBackend = false) {
   vm.runInNewContext(fs.readFileSync(`${__dirname}/gui-experimental.cjs`, "utf8"), {
     require: (id) => {
       if (id === "@opencode/plugin/gui") return sdk;
+      if (assetReply && id === "node:fs/promises") return {
+        ...require(id), readFile: async () => JSON.stringify({ runtimeBatch: "worklog-schema5-v10" }),
+      };
       if (id === "effect") return { Schema: {} };
       if (assetReply && id === "node:child_process") {
         return { execFile: (_command, args, options, callback) => {
@@ -170,7 +173,7 @@ test("报表设置在 OpenCode 宿主校验 Dashboard 绑定", async () => {
     .structuredContent.code, "dashboard_required");
   assert.equal(calls.length, 0);
   await call(authorized);
-  assert.deepEqual(calls, [{ client: "opencode", ...request }]);
+  assert.deepEqual(calls, [{ runtimeBatch: "worklog-schema5-v10", client: "opencode", ...request }]);
 });
 
 test("Dashboard iframe 的设置请求携带主进程签发的绑定", async () => {

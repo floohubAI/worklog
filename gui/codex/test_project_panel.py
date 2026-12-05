@@ -27,6 +27,11 @@ from server import main, respond
 
 
 class ProjectPanelTests(unittest.TestCase):
+    def setUp(self):
+        batch = patch("server.require_runtime_batch")
+        batch.start()
+        self.addCleanup(batch.stop)
+
     def test_read_projects_and_isolate_handoffs(self):
         with TemporaryDirectory() as folder:
             root = Path(folder).resolve()
@@ -207,7 +212,7 @@ class ProjectPanelTests(unittest.TestCase):
                        "params": {"name": "open_worklog_codex_panel", "_meta": {"threadId": "test-chat"}}}
             with patch("server.Path.cwd", return_value=root), \
                     patch("project_panel.registry_path", return_value=root / "test-registry.json"):
-                for version in (3, 5):
+                for version in (3, 4, 6):
                     with closing(connect(project_db(root), "rw")) as db:
                         db.execute(f"PRAGMA user_version = {version}")
                     before = hashlib.sha256(project_db(root).read_bytes()).digest()
@@ -215,7 +220,7 @@ class ProjectPanelTests(unittest.TestCase):
                         result = respond(request, {})["result"]["structuredContent"]
                     self.assertEqual(result["state"], "unavailable")
                     self.assertEqual(result["schemaVersion"], version)
-                    self.assertEqual(result["supportedSchemas"], [4])
+                    self.assertEqual(result["supportedSchemas"], [5])
                     read_tasks.assert_not_called()
                     self.assertEqual(hashlib.sha256(project_db(root).read_bytes()).digest(), before)
 

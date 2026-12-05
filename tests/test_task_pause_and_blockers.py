@@ -44,7 +44,7 @@ class TaskPauseAndBlockersTest(SeededContextCase):
             self.assertEqual(json.loads(rows[0]["payload"])["task"], task)
             projected = {
                 **task, "display_status": "BLOCKED", "archived": False, "priority": None,
-                "blocker_refs": [{"command": "record-get", "id": blockers[number]}],
+                "blocker_refs": [{"command": "record-get", "id": blockers[number]}], "tags": [],
             }
             self.assertEqual(json.loads(rows[0]["task_v2_json"]), projected)
             blocker_changes.append({
@@ -107,9 +107,53 @@ class TaskPauseAndBlockersTest(SeededContextCase):
         self.call("summaries", "--type", "task", "--display-status", "BLOCKED", "--blocked",
                   "--cursor", cursor, error="cursor_stale")
 
+    def test_pause_todo_preserves_blocker_and_requires_resume_before_claim(self):
+        blocker = self.store("block-todo", [item("BLOCKER", "等待材料", details=BLOCKER_DETAILS)],
+                             task=self.task)["result"]["records"][0]
+        paused = self.transition("task-pause", "pause-todo", self.task)
+        task = paused["result"]["task"]
+        self.assertEqual(self.task_context()["task"]["paused_from_status"], "TODO")
+        self.transition("task-start", "start-paused", task, error="task_state_conflict")
+        claim = {"task_id": task["task_id"], "client": "test", "session_id": "todo-claim"}
+        self.write("claim", "cannot-claim", self.identity, **claim,
+                   expected_revision=task["revision"], error="task_state_conflict")
+        self.write("task-resume", "cannot-set-target", self.identity, task_id=task["task_id"],
+                   expected_revision=task["revision"], status="IN_PROGRESS", error="invalid_input")
+        self.assertEqual(self.task_context()["task"]["revision"], task["revision"])
+        restored = self.transition("task-resume", "restore-todo", task)
+        ready = restored["result"]["task"]
+        self.assertEqual((ready["status"], ready["revision"]), ("TODO", task["revision"] + 1))
+        detail = self.task_context()["task"]
+        self.assertEqual((detail["display_status"], detail["paused_from_status"]), ("BLOCKED", None))
+        evidence = [{"type": "USER_CONFIRMATION", "note": "材料已到"}]
+        self.store("unblock", [resolved_blocker(blocker["record_id"], evidence)], task=detail)
+        self.assertEqual(self.task_context()["task"]["display_status"], "TODO")
+        self.assertEqual(self.transition("task-pause", "pause-todo", self.task), paused)
+        self.assertEqual(self.transition("task-resume", "restore-todo", task), restored)
+        claimed = self.write("claim", "claim-restored", self.identity, **claim, expected_revision=ready["revision"])
+        self.assertEqual(claimed["result"]["task"]["status"], "IN_PROGRESS")
+
+    def test_cancel_and_complete_clear_pause_source_across_new_cycles(self):
+        task = self.task
+        evidence = [{"type": "USER_CONFIRMATION", "note": "继续验证"}]
+        paused = self.transition("task-pause", "pause-before-cancel", task)["result"]["task"]
+        cancelled = self.write("task-cancel", "cancel", self.identity, task_id=task["number"],
+                               expected_revision=paused["revision"], reason="范围变化")["result"]["task"]
+        self.assertIsNone(self.task_context()["task"]["paused_from_status"])
+        reopened = self.write("task-reopen", "reopen", self.identity, task_id=task["number"],
+                              expected_revision=cancelled["revision"], reason="范围恢复", evidence=evidence)["result"]["task"]
+        todo = self.transition("task-pause", "new-cycle", reopened)["result"]["task"]
+        restored = self.transition("task-resume", "back-to-todo", todo)["result"]["task"]
+        started = self.transition("task-start", "start", restored)["result"]["task"]
+        saved = self.store("evidence", [progress("新一轮成果")], task=started)["result"]["records"][0]
+        paused = self.transition("task-pause", "pause-before-complete", started)["result"]["task"]
+        self.assertEqual(self.task_context()["task"]["paused_from_status"], "IN_PROGRESS")
+        self.write("task-complete", "complete", self.identity, task_id=task["number"],
+                   expected_revision=paused["revision"], completed_scope="成果已核对", evidence=[record_ref(saved["record_id"])])
+        self.assertIsNone(self.task_context()["task"]["paused_from_status"])
+
     def test_pause_keeps_owner_and_blockers_then_resumes_and_completes(self):
-        for command in ("task-pause", "task-resume"):
-            self.transition(command, command, self.task, error="task_state_conflict")
+        self.transition("task-resume", "invalid-resume", self.task, error="task_state_conflict")
         owner = self.write("claim", "owner", self.identity, task_id=self.task["task_id"],
                            expected_revision=self.task["revision"], client="codex",
                            session_id="owner")["result"]["task"]
@@ -131,7 +175,7 @@ class TaskPauseAndBlockersTest(SeededContextCase):
         self.assertEqual(self.task_summaries("--blocked", "--status", "PAUSED")["items"][0]["display_status"],
                          "PAUSED")
         projected = {**current, "display_status": "PAUSED", "archived": False, "priority": None,
-                     "blocker_refs": [{"command": "record-get", "id": blocker_id}]}
+                     "blocker_refs": [{"command": "record-get", "id": blocker_id}], "tags": []}
         self.assertEqual(self.call("task-get", "T001")["result"], projected)
         self.assertEqual(self.call("snapshot")["result"]["tasks"], [projected])
         self.transition("task-pause", "pause-again", current, error="task_state_conflict")

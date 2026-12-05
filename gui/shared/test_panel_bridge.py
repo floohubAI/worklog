@@ -47,9 +47,9 @@ class PanelBridgeTests(unittest.TestCase):
         return root, {key: response[key] for key in ("project_id", "data_generation")}
 
     def bridge(self, client, surface, name, arguments, project=None):
-        binding = {} if project is None else {"sessionId": project[0].name, "directory": str(project[0])}
+        binding = {} if surface == "dashboard" or project is None else {"sessionId": project[0].name, "directory": str(project[0])}
         return self.invoke("panel_bridge.py", request={
-            "client": client, "surface": surface, "name": name, "arguments": arguments, **binding,
+            "runtimeBatch": "worklog-schema5-v10", "client": client, "surface": surface, "name": name, "arguments": arguments, **binding,
         })["structuredContent"]
 
     def write(self, client, surface, project, command, task=None, **fields):
@@ -72,6 +72,23 @@ class PanelBridgeTests(unittest.TestCase):
         view = self.ready(self.bridge(client, "project", "open_worklog_codex_panel", {}, project))
         task, = view["tasks"]
         return task
+
+    def test_agy_reads_existing_reports_without_registering_a_scheduler_and_writes_selected_project(self):
+        dashboard = self.ready(self.bridge("agy", "dashboard", "open_worklog_dashboard", {}))
+        self.assertEqual({p["id"] for p in dashboard["projects"]}, {self.a[1]["project_id"], self.b[1]["project_id"]})
+        self.assertIn("days", dashboard["daily"])
+        self.assertIn("weeks", dashboard["weekly"])
+        self.assertNotIn("schedule", dashboard)
+        self.assertFalse(list(self.home.rglob("schedule.json")))
+        for project in (self.a, self.b):
+            self.ready(self.write("agy", "project", project, "task-create", title=project[0].name))
+        alpha = self.card("agy", self.a)
+        beta = self.card("agy", self.b)
+        self.assertEqual((alpha["number"], beta["number"]), ("T001", "T001"))
+        self.assertNotEqual(alpha["id"], beta["id"])
+        self.ready(self.write("agy", "project", self.a, "task-add-tags", alpha, tags=["客户"]))
+        self.assertEqual(self.task(self.a, "T001")["tags"], ["客户"])
+        self.assertEqual(self.task(self.b, "T001")["tags"], [])
 
     def test_two_clients_write_all_operations_with_identity_and_revision_guards(self):
         for client, project in (("dsh", self.a), ("opencode", self.b)):

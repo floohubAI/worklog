@@ -10,7 +10,7 @@ async function writeSkill(skill, version, contract) {
   await mkdir(join(skill, "scripts"), { recursive: true });
   await writeFile(join(skill, "SKILL.md"), "---\nname: worklog\ndescription: Synthetic test.\n---\n\nWorklog.\n");
   await writeFile(join(skill, "gui-resource.json"), JSON.stringify({ version: contract }));
-  await writeFile(join(skill, "scripts", "release-version.json"), JSON.stringify({ version }));
+  await writeFile(join(skill, "scripts", "release-version.json"), JSON.stringify({ version, runtimeBatch: "worklog-schema5-v10" }));
   await writeFile(join(skill, "scripts", "worklog.py"), "# fixture\n");
   await writeFile(join(skill, "scripts", "panel_assets.py"), `
 import json, sys
@@ -106,7 +106,7 @@ test("DSH 宿主注册包内 Skill，并冻结会话的项目目录", async t =>
   const request = { name: "mutate_worklog_task", arguments: { command: "task-set-priority",
     request: { expected_revision: 1, task_id: "uuid-A" } } };
   const saved = await call("tool", { ...request, binding: a.binding });
-  assert.deepEqual(saved.structuredContent.payload, { client: "dsh", ...a.binding, ...request });
+  assert.deepEqual(saved.structuredContent.payload, { runtimeBatch: "worklog-schema5-v10", client: "dsh", ...a.binding, ...request });
   const unsafeTool = await call("tool", { ...request, binding: a.binding, name: "shell" });
   assert.equal(unsafeTool.structuredContent.code, "invalid_input");
 
@@ -117,7 +117,7 @@ test("DSH 宿主注册包内 Skill，并冻结会话的项目目录", async t =>
   for (const binding of [a.binding, dashboard.binding]) {
     const args = binding.surface === "dashboard" ? { ...material.arguments, projectId: "project-A" } : material.arguments;
     const received = await call("tool", { ...material, arguments: args, binding });
-    assert.deepEqual(received.structuredContent.payload, { client: "dsh", ...binding, name: material.name, arguments: args });
+    assert.deepEqual(received.structuredContent.payload, { runtimeBatch: "worklog-schema5-v10", client: "dsh", ...binding, name: material.name, arguments: args });
   }
   const report = { name: "save_worklog_report_settings", arguments: { group: "dailySnapshot",
     settings: { hour: 0, minute: 0, timezone: "system" } } };
@@ -131,7 +131,7 @@ test("DSH 宿主注册包内 Skill，并冻结会话的项目目录", async t =>
   assert.equal((await call("tool", { ...report, binding: unbound })).structuredContent.code, "stale_view");
   assert.equal(processes.length, beforeReport);
   const reportResult = await call("tool", { ...report, binding: dashboard.binding });
-  assert.deepEqual(reportResult.structuredContent.payload, { client: "dsh", ...dashboard.binding, ...report });
+  assert.deepEqual(reportResult.structuredContent.payload, { runtimeBatch: "worklog-schema5-v10", client: "dsh", ...dashboard.binding, ...report });
 
   const updateTools = [
     ["read_worklog_update_status", {}], ["run_worklog_update_check", { trigger: "auto" }],
@@ -142,7 +142,7 @@ test("DSH 宿主注册包内 Skill，并冻结会话的项目目录", async t =>
     for (const [name, args] of updateTools) {
       assert.ok(worklogTools.includes(name));
       const received = await call("tool", { name, arguments: args, binding });
-      assert.deepEqual(received.structuredContent.payload, { client: "dsh", ...binding, name, arguments: args });
+      assert.deepEqual(received.structuredContent.payload, { runtimeBatch: "worklog-schema5-v10", client: "dsh", ...binding, name, arguments: args });
       assert.equal(processes.at(-1).timeout, name === "run_worklog_update_check" ? 120_000 : 30_000);
     }
     await call("tool", { name: "check_worklog_update", arguments: { component: "cli" }, binding });

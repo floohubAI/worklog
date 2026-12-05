@@ -17,7 +17,7 @@ workLog 把和 Agent 聊天时确认的工作整理成任务、待办和进展�
 - **从任务历史打开资料**。在 Dashboard 和项目侧栏点开原文中的网页或本机文件，也可以从「资料汇总」直接打开并跳回每条来源。文件移动或保存的相对路径缺少基准时，可以复制原路径。 [查看任务资料](docs/user-guide.md#打开任务历史中的资料)
 - **在普通聊天中自动记录工作成果**。功能默认关闭。你明确授权后，同一 macOS 用户可在已绑定目录中的 Codex、DeepSeek Harness 或 OpenCode 聊天里，把新进展、具体待办和实际阻塞保存到对应的开放任务。授权可撤销，整项任务完成仍需单独确认。 [设置和撤销授权](docs/user-guide.md#在普通聊天中自动记录工作成果)
 - **在 macOS 上检查和安装更新**。从 Dashboard 或项目侧栏检查各组件，点「打开更新详情」查看可以安装的目标。后台可自动检查，有新版时可在授权后发出系统通知。安装前会显示更新计划并等待你确认。 [更新入口和支持范围](docs/user-guide.md#6-检查更新与升级)
-- **继续使用已有项目**。已有 schema 4 项目可直接打开。公开只读协议沿用 2.0。
+- **继续使用已有项目**。v0.10.0 CLI 支持 schema 4 和 5。新版 GUI 要求项目升级到 schema 5，并使用同批 CLI／Skill。公开只读协议沿用 2.0。
 
 ## 上一版的主要功能
 
@@ -28,7 +28,7 @@ workLog 把和 Agent 聊天时确认的工作整理成任务、待办和进展�
 
 本次补丁修复了「需关注」卡片在宽屏中的文字裁切。Dashboard 和项目侧栏共用页面，支持简体中文和英文。已有 schema 4 项目可继续使用，公开只读协议为 2.0。
 
-## 上一版的主要功能
+## 更早版本的主要功能
 
 - **跨聊天继续任务**。明确授权后，workLog 可以在一个 Codex 聊天跟进一个或多个任务。换到新聊天可以读回进展、待办和阻塞，再保存带来源的成果。整项任务完成仍需单独确认。
 - **在两个面板管理阻塞和待办**。Dashboard 和项目侧栏均可设置和逐条解除阻塞，显示待办的「已处置」或「已解决」及说明。补录旧待办时保留原文和原完成依据。
@@ -41,10 +41,11 @@ workLog 把和 Agent 聊天时确认的工作整理成任务、待办和进展�
 
 | 组件 | 正式版 | 接下来怎么装 |
 | --- | --- | --- |
-| 通用 CLI／Skill | [v0.9.0](https://github.com/floohubAI/worklog/releases/tag/v0.9.0) | [运行通用安装脚本](#cli-版通用-skill)，适用于 macOS 和 Linux |
-| Codex GUI | [0.6.0](https://github.com/floohubAI/worklog/releases/tag/gui-codex-v0.6.0) | [从仓库 Marketplace 安装](#gui-版codex-桌面端)，也可使用完整包 |
-| DSH 插件 | [0.4.0](https://github.com/floohubAI/worklog/releases/tag/dsh-v0.4.0) | [从 npm 或 GitHub TGZ 安装](#deepseek-harness-桌面插件)，随包提供 CLI／Skill |
-| OpenCode GUI | [0.4.0](https://github.com/floohubAI/worklog/releases/tag/gui-opencode-v0.4.0) | 先安装通用 CLI／Skill，再[从 Git 子目录安装](#opencode-桌面插件) |
+| 通用 CLI／Skill | [v0.10.0](https://github.com/floohubAI/worklog/releases/tag/v0.10.0) | [运行通用安装脚本](#cli-版通用-skill)，适用于 macOS 和 Linux |
+| Codex GUI | [0.7.0](https://github.com/floohubAI/worklog/releases/tag/gui-codex-v0.7.0) | [从仓库 Marketplace 安装](#gui-版codex-桌面端)，也可使用完整包 |
+| DSH 插件 | [0.5.0](https://github.com/floohubAI/worklog/releases/tag/dsh-v0.5.0) | [从 npm 或 GitHub TGZ 安装](#deepseek-harness-桌面插件)，随包提供 CLI／Skill |
+| OpenCode GUI | [0.5.0](https://github.com/floohubAI/worklog/releases/tag/gui-opencode-v0.5.0) | 先安装通用 CLI／Skill，再[从 Git 子目录安装](#opencode-桌面插件) |
+| Antigravity（Agy）插件 | [0.1.0](https://github.com/floohubAI/worklog/releases/tag/agy-v0.1.0) | [下载本地安装包](#antigravity-桌面插件)，随包提供 CLI／Skill |
 
 ### CLI 版（通用 Skill）
 
@@ -66,14 +67,14 @@ codex plugin marketplace add https://github.com/floohubAI/worklog.git --ref code
 codex plugin add worklog-codex@worklog-codex --json
 ```
 
-安装后重启 Codex，从主侧栏应用列表打开 **workLog Dashboard**，或在项目的本地聊天右侧打开 workLog 项目侧栏。旧 ZIP 安装的迁移步骤和完整包安装入口见用户指南。 [安装与迁移](docs/user-guide.md#在-macos-上安装-codex-gui) · [Codex GUI 0.6.0 完整包](https://github.com/floohubAI/worklog/releases/tag/gui-codex-v0.6.0)
+安装后重启 Codex，从主侧栏应用列表打开 **workLog Dashboard**，或在项目的本地聊天右侧打开 workLog 项目侧栏。旧 ZIP 安装的迁移步骤和完整包安装入口见用户指南。 [安装与迁移](docs/user-guide.md#在-macos-上安装-codex-gui) · [Codex GUI 0.7.0 完整包](https://github.com/floohubAI/worklog/releases/tag/gui-codex-v0.7.0)
 
 ### DeepSeek Harness 桌面插件
 
 退出 DeepSeek Harness 后，可用桌面随附的 `dsh` 从公共 npm 安装。也可下载并校验 GitHub 发布的 TGZ。Discover 显示的版本取决于社区索引的同步情况，安装前请核对。 [安装步骤](docs/user-guide.md#在-deepseek-harness-桌面安装插件)
 
 ```sh
-dsh plugin --profile desktop add worklog-dsh@0.4.0 --registry https://registry.npmjs.org --ignore-scripts
+dsh plugin --profile desktop add worklog-dsh@0.5.0 --registry https://registry.npmjs.org --ignore-scripts
 dsh plugin --profile desktop list
 ```
 
@@ -81,12 +82,16 @@ dsh plugin --profile desktop list
 
 ### OpenCode 桌面插件
 
-先将 CLI／Skill v0.9.0 安装到 `~/.agents/skills/worklog/`，再用桌面随附的 `opencode` 从对应标签安装。 [安装步骤](docs/user-guide.md#在-opencode-桌面安装-gui)
+先将 CLI／Skill v0.10.0 安装到 `~/.agents/skills/worklog/`，再用桌面随附的 `opencode` 从对应标签安装。 [安装步骤](docs/user-guide.md#在-opencode-桌面安装-gui)
 
 ```sh
-opencode plugin add 'github:floohubAI/worklog#gui-opencode-v0.4.0::path:gui/opencode'
+opencode plugin add 'github:floohubAI/worklog#gui-opencode-v0.5.0::path:gui/opencode'
 opencode plugin list
 ```
+
+### Antigravity 桌面插件
+
+下载并校验 Antigravity 本地安装 ZIP，退出应用后按包内说明安装。已验证 Antigravity App 2.38.0。Dashboard 从插件列表打开，项目侧栏需要手选已登记项目。[安装步骤](gui/agy/INSTALL.md)
 
 ## 三个使用场景
 

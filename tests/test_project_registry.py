@@ -191,7 +191,7 @@ class ProjectRegistryTest(ContextCase):
         self.call(*upgrade, unselected["project_id"], error="project_mismatch")
         with closing(connect(self.db, "ro")) as db:
             self.assertEqual(schema_version(db), 1)
-        self.assertEqual(self.call(*upgrade, selected["project_id"])["result"]["schema_version"], 4)
+        self.assertEqual(self.call(*upgrade, selected["project_id"])["result"]["schema_version"], 5)
         self.assertEqual(other_db.read_bytes(), original_other)
         self.assertEqual({item["project_id"] for item in self.projects()},
                          {selected["project_id"], unselected["project_id"]})

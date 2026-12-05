@@ -41,6 +41,10 @@ class DashboardTests(unittest.TestCase):
         registry = patch("project_panel.registry_path", return_value=self.registry)
         registry.start()
         self.addCleanup(registry.stop)
+        # Most tests exercise data binding. Archive-level tests exercise actual installed batches.
+        batch = patch("server.require_runtime_batch")
+        batch.start()
+        self.addCleanup(batch.stop)
         self.global_panel = {}
         self.thread_panel = {}
 
@@ -88,6 +92,20 @@ class DashboardTests(unittest.TestCase):
                 self.thread_panel if folder is not None else self.global_panel,
             )["result"]["structuredContent"]
 
+    def test_both_views_show_server_pause_source_and_accept_resume_without_a_target(self):
+        task = self.write(self.alpha, "task-pause")
+        self.assertEqual(task["task"]["status"], "PAUSED")
+        card = self.call(TOOL, folder=self.alpha)["tasks"][0]
+        self.assertEqual((card["lifecycle"], card["pausedFromStatus"]), ("PAUSED", "TODO"))
+        dashboard = self.by_project()[str(self.alpha)]["tasks"][0]
+        self.assertEqual((dashboard["id"], dashboard["pausedFromStatus"]), (card["id"], "TODO"))
+        request = {"operation_id": str(uuid4()), "task_id": card["id"], "expected_revision": card["revision"],
+                   **{k: self.keys[self.alpha][k] for k in ("project_id", "data_generation")}}
+        receipt = self.call(MUTATE, {"command": "task-resume", "request": request}, folder=self.alpha)
+        self.assertEqual(receipt["task"]["status"], "TODO")
+        restored = self.by_project()[str(self.alpha)]["tasks"][0]
+        self.assertEqual((restored["lifecycle"], restored["pausedFromStatus"]), ("TODO", None))
+
     def test_report_settings_are_dashboard_bound_and_shared_across_hosts(self):
         with patch("worklog_weekly.user_dir", return_value=self.root), patch(
             "worklog_daily.user_dir", return_value=self.root,
@@ -123,14 +141,52 @@ class DashboardTests(unittest.TestCase):
             self.assertIn("config.json", invalid["message"])
 
             for client in ("dsh", "opencode"):
-                call = {"client": client, "name": REPORT_READ["name"], "arguments": {"group": "dailySnapshot"}}
+                call = {"runtimeBatch": "worklog-schema5-v10", "client": client, "name": REPORT_READ["name"], "arguments": {"group": "dailySnapshot"}}
                 rejected = call_bridge({**call, "surface": "project", "sessionId": "active", "directory": str(self.alpha)})
                 self.assertEqual(rejected["structuredContent"]["code"], "dashboard_required")
                 self.assertEqual(call_bridge({**call, "surface": "dashboard"})["structuredContent"],
                                  {**report, "settings": valid})
-                bridge_dashboard = call_bridge({"client": client, "name": DASHBOARD["name"],
+                bridge_dashboard = call_bridge({"runtimeBatch": "worklog-schema5-v10", "client": client, "name": DASHBOARD["name"],
                                                 "arguments": {}, "surface": "dashboard"})
                 self.assertEqual(len(bridge_dashboard["structuredContent"]["daily"]["days"]), 7)
+
+    def test_cli_and_both_gui_views_share_task_tags_and_project_identity(self):
+        def cli(project, command, *args, data=None):
+            result = subprocess.check_output(
+                [sys.executable, "-B", str(GUI.parent.parent / "worklog.py"), "--project", str(project), command, *args],
+                input=json.dumps(data).encode(), env={**os.environ, "HOME": str(self.root)},
+            )
+            return json.loads(result)["result"]
+
+        self.call(TOOL, folder=self.alpha)
+        groups = self.by_project()
+        alpha = groups[str(self.alpha)]["tasks"][0]
+        beta = groups[str(self.beta)]["tasks"][0]
+        self.assertEqual((alpha["number"], beta["number"]), ("T001", "T001"))
+        self.assertNotEqual(alpha["id"], beta["id"])
+        guards = {key: self.keys[self.alpha][key] for key in ("project_id", "data_generation")}
+        created = self.call(MUTATE, {
+            "command": "task-create", "projectId": guards["project_id"],
+            "request": {**guards, "operation_id": "tag-create", "title": "另一个任务", "tags": ["共同"]},
+        })
+        self.assertEqual(created["task"]["tags"], ["共同"])
+        ref = {**guards, "task_id": alpha["id"], "expected_revision": alpha["revision"]}
+        tagged = self.call(MUTATE, {"command": "task-add-tags", "request": {
+            **ref, "operation_id": "tag-add", "tags": ["#共同", "＃客户A", "共同"],
+        }}, folder=self.alpha)
+        self.assertEqual(tagged["task"]["tags"], ["共同", "客户A"])
+        self.assertEqual(cli(self.alpha, "task-get", "T001")["tags"], ["共同", "客户A"])
+        self.assertEqual(cli(self.beta, "task-get", "T001")["tags"], [])
+        cli(self.alpha, "task-remove-tags", data={**ref, "operation_id": "tag-remove",
+            "expected_revision": tagged["task"]["revision"], "tags": ["共同"]})
+        groups = self.by_project()
+        by_id = {task["id"]: task["tags"] for task in groups[str(self.alpha)]["tasks"]}
+        self.assertEqual(by_id, {alpha["id"]: ["客户A"], created["task"]["id"]: ["共同"]})
+        self.assertEqual(groups[str(self.beta)]["tasks"][0]["tags"], [])
+        sidebar = self.call(TOOL, folder=self.alpha)
+        self.assertEqual({task["id"]: task["tags"] for task in sidebar["tasks"]}, by_id)
+        selected = cli(self.alpha, "summaries", "--type", "task", "--tag", "共同")
+        self.assertEqual([task["task_id"] for task in selected["items"]], [created["task"]["id"]])
 
     def by_project(self):
         return {project["path"]: project for project in self.call(DASHBOARD)["projects"]}

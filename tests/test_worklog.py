@@ -117,7 +117,7 @@ class ProjectCase(unittest.TestCase):
         self.project.rename(moved)
         reply = self.call("task-get", "T001", project=moved, cwd=self.root)
         self.assertEqual(reply["result"], {
-            **original, "display_status": "TODO", "archived": False, "priority": None, "blocker_refs": [],
+            **original, "display_status": "TODO", "archived": False, "priority": None, "blocker_refs": [], "tags": [],
         })
         self.assertEqual(reply["project_id"], first["project_id"])
         self.assertEqual(reply["data_generation"], first["data_generation"])
@@ -284,7 +284,7 @@ sys.exit(worklog.main())
                     writer.communicate()
         self.assertEqual(transactions, [True, True], "Snapshot did not overlap the writer's commit attempt.")
         self.assertEqual(baseline["watermark"], 1)
-        fields = {"display_status": "TODO", "archived": False, "priority": None, "blocker_refs": []}
+        fields = {"display_status": "TODO", "archived": False, "priority": None, "blocker_refs": [], "tags": []}
         self.assertEqual(baseline["tasks"], [{**task, **fields}])
         after = self.page(identity, baseline["watermark"])["result"]
         self.assertEqual(after["changes"], [{**change, "task": {**change["task"], **fields}}])

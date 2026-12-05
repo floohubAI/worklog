@@ -13,6 +13,7 @@ import unittest
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
+import worklog_daily as daily
 import worklog_schedule as schedule
 import worklog_weekly as weekly
 from worklog_context import record
@@ -39,6 +40,24 @@ class WeeklyTests(unittest.TestCase):
         ]})
         self.settings = {"enabled": True, "timezone": "Etc/UTC"}
         self.write_settings()
+
+    def test_only_resume_to_in_progress_counts_in_daily_and_weekly_snapshots(self):
+        before = at("2026-11-01T10:00:00")
+        inside = at("2026-11-27T10:00:00")
+        end = at("2026-11-28T00:00:00")
+        zone = ZoneInfo("Etc/UTC")
+        for name, priority in (("todo", "p0"), ("working", "p1")):
+            task = self.write(before, "task-create", name, title=name, priority=priority)["task"]
+            if name == "working":
+                task = self.change(before, "task-start", "start", task)
+            task = self.change(before, "task-pause", f"pause-{name}", task)
+            self.change(inside, "task-resume", f"resume-{name}", task)
+        weekly.make_snapshot(self.directory, end, zone, end)
+        daily.update_snapshots(self.directory, end, {"hour": 0, "minute": 0}, zone, backfill=True)
+        week = weekly.read_json(weekly.snapshot_path(self.directory, end), {})
+        day = daily.read_snapshot(self.directory, inside.date())
+        for report in (day, week):
+            self.assertEqual(report["totals"]["advanced"], {"p0": 0, "p1": 1, "p2": 0, "p3": 0, "unset": 0})
 
     def write_settings(self):
         weekly.save_json(self.directory / "config.json", {"weeklySnapshot": self.settings})

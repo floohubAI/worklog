@@ -1,0 +1,6 @@
+{
+  "name": "worklog",
+  "displayName": "workLog",
+  "version": "0.0.0",
+  "description": "在 Dashboard 查看已登记项目，在聊天侧栏选择项目并管理任务。"
+}

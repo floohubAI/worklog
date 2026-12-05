@@ -95,7 +95,7 @@ class Relay:
         replay = self.call("checkpoint", data=request)
         recorded = events[2]
         # Public reads enrich the task projection while writes replay the stored receipt.
-        public_task_fields = {"display_status", "archived", "priority", "blocker_refs"}
+        public_task_fields = {"display_status", "archived", "priority", "blocker_refs", "tags"}
         recorded_task = {key: value for key, value in recorded["task"].items() if key not in public_task_fields}
         require(replay["result"] == {**recorded, "task": recorded_task},
                 "Successful retry did not match the stored change.")

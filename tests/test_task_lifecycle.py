@@ -59,7 +59,7 @@ class TaskLifecycleTest(SeededContextCase):
         other = self.write("task-create", "create-later", self.identity, title="另一项任务")
         next_page = self.call(*changes, "--after", str(fresh_snapshot["watermark"]))["result"]
         projected = {**other["result"]["task"], "display_status": "TODO", "archived": False,
-                     "priority": None, "blocker_refs": []}
+                     "priority": None, "blocker_refs": [], "tags": []}
         self.assertEqual(next_page["changes"], [{**other["result"], "task": projected}])
 
         task_log = progress("任务进展")
@@ -218,7 +218,7 @@ class TaskLifecycleTest(SeededContextCase):
                    expected_revision=done["revision"], client="opencode", session_id="next-owner",
                    error="task_state_conflict")
         projected = {**done, "display_status": "DONE", "archived": False, "priority": None,
-                     "blocker_refs": []}
+                     "blocker_refs": [], "tags": []}
         self.assertEqual(self.call("task-get", "T001")["result"], projected)
         self.assertEqual(self.call("snapshot")["result"]["tasks"], [projected])
         page = self.call("changes", "--project-id", self.identity["project_id"], "--data-generation",

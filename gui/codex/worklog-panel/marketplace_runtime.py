@@ -7,7 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import BadZipFile
 
-from panel_assets import INCOMPATIBLE, UNAVAILABLE, SharedResourceError, load_panel_assets, user_skill_path
+from panel_assets import INCOMPATIBLE, UNAVAILABLE, SharedResourceError, load_panel_assets, require_runtime_batch, user_skill_path
 from worklog_release import parse_version, read_release_version
 
 
@@ -39,6 +39,7 @@ def marketplace_panel_assets(surface):
                     validate_skill(candidate, expected)
                     load_panel_assets(candidate, "project")
                     candidate.rename(skill)
+            require_runtime_batch(skill)
             version = read_release_version(skill / "scripts/release-version.json")
             current = parse_version(version)
             if current is None or current < minimum:

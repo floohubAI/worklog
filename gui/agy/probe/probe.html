@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>workLog 会话验证</title>
+<h1>workLog 会话验证</h1>
+<p id="view"></p>
+<label>手选测试项目
+  <select id="project" disabled>
+    <option value="">请选择</option><option>Alpha</option><option>Beta</option>
+  </select>
+</label>
+<pre id="task"></pre>
+<script>
+const view = crypto.randomUUID();
+document.querySelector("#view").textContent = "视图 " + view;
+const select = document.querySelector("#project");
+const task = document.querySelector("#task");
+let nextId = 1;
+let epoch = 0;
+const pending = new Map();
+function send(payload) {
+  window.parent.postMessage({jsonrpc: "2.0", ...payload}, "*");
+}
+function request(method, params) {
+  const id = nextId++;
+  return new Promise((resolve, reject) => {
+    pending.set(id, {resolve, reject});
+    send({id, method, params});
+  });
+}
+function report(event, fields) {
+  return request("tools/call", {name: "record_probe_observation", arguments: {view, event, ...fields}});
+}
+function clearSelection() {
+  epoch++;
+  select.value = "";
+  task.textContent = "";
+}
+select.addEventListener("change", async () => {
+  const selected = select.value;
+  const choiceEpoch = ++epoch;
+  task.textContent = "";
+  if (!selected) return;
+  try {
+    const response = await report("select", {project: selected});
+    if (choiceEpoch === epoch) task.textContent = JSON.stringify(response.structuredContent, null, 2);
+  } catch (error) {
+    if (choiceEpoch === epoch) task.textContent = error.message;
+  }
+});
+const events = {
+  "ui/notifications/tool-input": "toolInput",
+  "ui/notifications/tool-result": "toolResult",
+  "ui/notifications/host-context-changed": "contextChanged"
+};
+window.addEventListener("message", event => {
+  const message = event.data;
+  if (event.source !== window.parent || message?.jsonrpc !== "2.0") return;
+  if (!message.method && pending.has(message.id)) {
+    const {resolve, reject} = pending.get(message.id);
+    pending.delete(message.id);
+    if (message.error) reject(new Error(message.error.message));
+    else resolve(message.result);
+  } else if (events[message.method]) {
+    const type = events[message.method];
+    if (type === "toolInput") clearSelection();
+    void report(type, {signal: message.params || {}}).catch(error => { task.textContent = error.message; });
+  }
+});
+request("ui/initialize", {appInfo: {name: "worklog-session-probe", version: "0.1.0"},
+  appCapabilities: {}, protocolVersion: "2026-01-26"}).then(response => {
+  send({method: "ui/notifications/initialized"});
+  select.disabled = false;
+  return report("initialize", {signal: response.hostContext || {}});
+}).catch(error => {task.textContent = error.message;});
+</script>
+</html>

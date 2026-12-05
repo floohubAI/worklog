@@ -1,14 +1,14 @@
 // 在临时 Chromium 用户目录中验证 HTML 分页。面板宿主和任务数据使用合成样本。
 import { strict as assert } from "node:assert";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const [chromium, panelPath, screenshotDir] = process.argv.slice(2);
-if (!chromium || !panelPath) {
-  throw new Error("Usage: node gui/codex/test_pagination.mjs <Chromium> <panel.html> [existing screenshot directory]");
+if (!chromium) {
+  throw new Error("Usage: node gui/codex/test_pagination.mjs <Chromium> [panel.html] [existing screenshot directory]");
 }
 
 const task = (project, number, status) => ({
@@ -127,7 +127,8 @@ const updateFixture = [
   {component: "cli", installed_version: "v0.6.0", status: "pending"},
 ];
 
-const source = readFileSync(panelPath, "utf8");
+const builder = fileURLToPath(new URL("../shared/build_panel.py", import.meta.url));
+const source = panelPath ? readFileSync(panelPath, "utf8") : execFileSync("python3", ["-B", builder], {encoding: "utf8"});
 const directory = mkdtempSync(join(tmpdir(), "worklog-pagination-"));
 writeFileSync(join(directory, "project.html"), source);
 writeFileSync(join(directory, "dashboard.html"), source.replace('data-surface="project"', 'data-surface="dashboard"'));

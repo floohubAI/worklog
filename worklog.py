@@ -16,7 +16,7 @@ from worklog_context import context, record, record_get
 import worklog_followup
 
 from worklog_store import (
-    CAPABILITIES, PROTOCOL_VERSION, TASK_LIFECYCLE_WRITES, TASK_PRIORITIES, WorklogError,
+    CAPABILITIES, PROTOCOL_VERSION, TAG_COMMANDS, TASK_LIFECYCLE_WRITES, TASK_PRIORITIES, WorklogError,
     connect, initialize, json_text, metadata, project_db, read_request, write_request,
 )
 from worklog_projects import list_projects, move_project, register_new_project, register_project, remove_project
@@ -25,7 +25,7 @@ from worklog_upgrade import backup, upgrade
 from worklog_summaries import summaries
 from worklog_weekly import read_settings
 
-WRITES = ("task-create", *TASK_LIFECYCLE_WRITES, "task-set-priority", "claim", "checkpoint", "handoff", "record")
+WRITES = ("task-create", *TASK_LIFECYCLE_WRITES, "task-set-priority", *TAG_COMMANDS, "claim", "checkpoint", "handoff", "record")
 EXIT_CODES = {
     "invalid_input": 2, "invalid_project_path": 2,
     "not_initialized": 3, "task_not_found": 3, "entry_not_found": 3, "record_not_found": 3,
@@ -97,6 +97,7 @@ def arguments(argv):
     summary.add_argument("--display-status")
     summary.add_argument("--view", choices=("pending", "archived"))
     summary.add_argument("--priority", choices=TASK_PRIORITIES)
+    summary.add_argument("--tag", action="append", help="match any of the supplied full tag names")
     summary.add_argument("--kind")
     summary.add_argument("--blocked", action="store_true")
     summary.add_argument("--cursor")

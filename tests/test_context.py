@@ -126,12 +126,12 @@ class UpgradeTest(ContextCase):
         for query in old_queries:
             self.call(*query, error="upgrade_required")
         self.assertEqual(self.call("upgrade", "--backup", str(backup))["result"],
-                         {"previous_schema_version": 1, "schema_version": 4})
+                         {"previous_schema_version": 1, "schema_version": 5})
         self.assertEqual(backup.read_bytes(), original_backup)
         identity_reply, task_reply, snapshot_reply, *entry_replies = before[:-1]
         self.assertEqual(self.call("identity"), {**identity_reply, "protocol_version": "2.0"})
         projected = {**task_reply["result"], "display_status": "IN_PROGRESS", "archived": False,
-                     "priority": None, "blocker_refs": []}
+                     "priority": None, "blocker_refs": [], "tags": []}
         self.assertEqual(self.call("task-get", "T001")["result"], projected)
         baseline = snapshot_reply["result"]
         self.assertEqual(self.call("snapshot")["result"], {**baseline, "tasks": [projected]})

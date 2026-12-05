@@ -1,0 +1,306 @@
+<!doctype html>
+<html data-surface="project">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>workLog</title>
+<style>
+<!-- include styles.css -->
+</style>
+</head>
+<body>
+<svg aria-hidden="true" width="0" height="0" style="position:absolute">
+  <symbol id="icon-list" viewBox="0 0 24 24"><rect x="3" y="4" width="5" height="5" rx="1"/><path d="M12 5h8m-8 6h8M3 15l2 2 4-4m3 5h8"/></symbol>
+  <symbol id="icon-all" viewBox="0 0 24 24"><path d="m12 3 9 4.5-9 4.5-9-4.5L12 3ZM3 12l9 4.5 9-4.5M3 16.5l9 4.5 9-4.5"/></symbol>
+  <symbol id="icon-todo" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" stroke-dasharray="3 3"/></symbol>
+  <symbol id="icon-play" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m10 8 6 4-6 4V8Z"/></symbol>
+  <symbol id="icon-blocked" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 8v4m0 4h.01"/></symbol>
+  <symbol id="icon-paused" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M10 9v6m4-6v6"/></symbol>
+  <symbol id="icon-done" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m9 12 2 2 4-4"/></symbol>
+  <symbol id="icon-cancelled" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m9 9 6 6m0-6-6 6"/></symbol>
+  <symbol id="icon-unset-priority" viewBox="0 0 24 24"><path d="M6 12h12"/></symbol>
+  <symbol id="icon-check" viewBox="0 0 24 24"><path d="m5 12 5 5 9-10"/></symbol>
+  <symbol id="icon-chevron" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+  <symbol id="icon-progress" viewBox="0 0 24 24"><path d="M2 12h4L9 3l5 18 3-9h5"/></symbol>
+  <symbol id="icon-next" viewBox="0 0 24 24"><path d="M4 12h15m-6-6 6 6-6 6"/></symbol>
+  <symbol id="icon-history" viewBox="0 0 24 24"><path d="M3 4v5h5m-5 0a9 9 0 1 1 .9 8M12 7v5l3 2"/></symbol>
+  <symbol id="icon-handoff" viewBox="0 0 24 24"><path d="M20 7H4m4-4L4 7l4 4m-4 6h16m-4-4 4 4-4 4"/></symbol>
+  <symbol id="icon-file" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6zM13 3v5h5M9 11h6m-6 4h6m-6 3h4"/></symbol>
+  <symbol id="icon-handoff-next" viewBox="0 0 24 24"><path d="M4 4v7a4 4 0 0 0 4 4h11m-5-5 5 5-5 5"/></symbol>
+  <symbol id="icon-refresh" viewBox="0 0 24 24"><path d="M20 10a8 8 0 1 0 0 5m0-11v6h-6"/></symbol>
+  <symbol id="icon-version-check" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></symbol>
+  <symbol id="icon-version-update" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></symbol>
+  <symbol id="icon-back" viewBox="0 0 24 24"><path d="M19 12H5m7-7-7 7 7 7"/></symbol>
+  <symbol id="icon-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></symbol>
+  <symbol id="icon-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></symbol>
+  <symbol id="icon-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="icon-resume" viewBox="0 0 24 24"><path d="M7 17 17 7M7 7h10v10"/></symbol>
+</svg>
+<header class="project-header">
+  <span class="wordmark">workLog</span>
+  <span id="project-name" tabindex="-1" hidden></span>
+  <div class="header-actions" id="workspace-actions">
+    <button type="button" id="refresh" class="text-button" aria-label="刷新任务列表" disabled>
+      <svg class="icon" aria-hidden="true"><use href="#icon-refresh"/></svg>刷新
+    </button>
+    <button type="button" id="check-updates" class="text-button" aria-controls="updates-view" hidden><svg class="icon" aria-hidden="true"><use href="#icon-version-check"/></svg><span>检查版本</span></button>
+  </div>
+</header>
+<section id="updates-view" aria-labelledby="update-heading" hidden>
+  <button type="button" id="return-from-updates" class="text-button"><svg class="icon" aria-hidden="true"><use href="#icon-back"/></svg><span>返回</span></button>
+  <h1 id="update-heading" tabindex="-1">workLog 更新</h1>
+  <div class="update-summary" id="update-summary">
+    <div role="status">
+      <p id="update-summary-label">尚未成功检查</p>
+      <p id="update-summary-time" class="meta" hidden></p>
+      <p id="update-feedback" class="meta" hidden></p>
+    </div>
+    <div class="update-actions">
+      <button type="button" id="run-update-check" class="action-button">检查版本</button>
+      <button type="button" id="open-update-detail" class="action-button" hidden>打开更新详情</button>
+    </div>
+  </div>
+  <p id="update-detail-feedback" class="meta" role="status" hidden></p>
+  <details class="update-disclosure">
+    <summary>已安装版本</summary>
+    <p id="update-empty" class="meta" hidden>暂未识别到已安装的 workLog 组件。</p>
+    <div id="update-results"></div>
+  </details>
+  <details class="update-disclosure" id="update-settings" hidden>
+    <summary>更新设置</summary>
+    <div class="update-controls">
+      <label id="update-auto-control"><input type="checkbox" id="update-auto" disabled><span>自动检查更新</span></label>
+    </div>
+  </details>
+</section>
+<main id="workspace">
+  <p id="refresh-status" class="meta" role="status"></p>
+  <p id="panel-status" role="status">正在读取 workLog 任务…</p>
+  <section id="empty-worklog" class="guide-empty" hidden></section>
+  <button type="button" id="retry-project" class="text-button" hidden><svg class="icon" aria-hidden="true"><use href="#icon-refresh"/></svg>重试读取任务</button>
+
+  <nav id="dashboard-nav" class="dashboard-nav" hidden>
+    <div id="dashboard-tabs" class="dashboard-tabs" role="tablist" aria-label="Dashboard 视图">
+      <button type="button" id="tab-workbench" class="text-button" role="tab" aria-selected="true" aria-controls="dashboard-workbench">工作台</button>
+      <button type="button" id="tab-board" class="text-button" role="tab" aria-selected="false" aria-controls="tasks-view" tabindex="-1">任务</button>
+      <button type="button" id="tab-weekly" class="text-button" role="tab" aria-selected="false" aria-controls="dashboard-weekly" tabindex="-1">周报</button>
+      <button type="button" id="tab-daily" class="text-button" role="tab" aria-selected="false" aria-controls="dashboard-daily" tabindex="-1">日报</button>
+    </div>
+  </nav>
+  <section id="dashboard-workbench" role="tabpanel" aria-labelledby="tab-workbench" hidden>
+    <section class="dashboard-card" aria-labelledby="dashboard-progress-heading">
+      <h1 class="dashboard-heading" id="dashboard-progress-heading">项目任务状态</h1>
+      <p class="meta" id="dashboard-read-at" hidden><span>任务读取时间</span><time></time></p>
+      <table class="dashboard-table">
+        <thead><tr><th scope="col">项目</th><th scope="col">已完成</th><th scope="col">待完成</th><th scope="col">受阻</th></tr></thead>
+        <tbody id="dashboard-project-rows"></tbody>
+        <tfoot id="dashboard-totals"></tfoot>
+      </table>
+    </section>
+    <section class="dashboard-card" aria-labelledby="dashboard-attention-heading">
+      <h2 class="dashboard-heading" id="dashboard-attention-heading">需关注</h2>
+      <p class="empty" id="dashboard-attention-empty" hidden>当前没有需关注的任务。</p>
+      <ul id="dashboard-attention-list" aria-label="需关注任务"></ul>
+      <nav id="dashboard-attention-nav" class="attention-controls" aria-label="需关注任务分页" hidden>
+        <button type="button" class="text-button" id="attention-prev" aria-controls="dashboard-attention-list">上一页</button>
+        <span id="attention-page" class="meta" role="status"></span>
+        <button type="button" class="text-button" id="attention-next" aria-controls="dashboard-attention-list">下一页</button>
+      </nav>
+    </section>
+  </section>
+  <section id="dashboard-weekly" role="tabpanel" aria-labelledby="tab-weekly" hidden>
+    <div id="weekly-report">
+      <section class="dashboard-card" aria-labelledby="weekly-heading">
+        <div class="report-card-header">
+          <h1 class="dashboard-heading" id="weekly-heading">最近已保存快照</h1>
+          <button type="button" class="text-button" id="open-weekly-settings" aria-controls="weekly-settings" aria-expanded="false">统计设置</button>
+        </div>
+        <p class="meta" id="weekly-period"></p>
+        <dl class="dashboard-metrics" id="weekly-metrics"></dl>
+        <p class="meta" id="weekly-missing" hidden></p>
+        <p class="meta" id="weekly-warning" hidden></p>
+        <p class="meta report-settings-receipt" id="weekly-settings-receipt" role="status" hidden></p>
+      </section>
+      <div id="weekly-grouping" class="report-options" role="group" aria-label="周统计分组">
+        <button type="button" class="text-button" data-weekly-grouping="summary" aria-pressed="true">汇总</button>
+        <button type="button" class="text-button" data-weekly-grouping="projects" aria-pressed="false">项目对比</button>
+      </div>
+      <section class="dashboard-card" aria-labelledby="weekly-tasks-heading">
+        <h2 class="dashboard-heading" id="weekly-tasks-heading">近六周任务数</h2>
+        <div class="report-options" role="group" aria-label="任务统计类型">
+          <button type="button" class="text-button" data-weekly-metric="created" aria-pressed="true">新增</button>
+          <button type="button" class="text-button" data-weekly-metric="advanced" aria-pressed="false">推进</button>
+          <button type="button" class="text-button" data-weekly-metric="completed" aria-pressed="false">完成</button>
+        </div>
+        <div id="weekly-tasks-chart"></div>
+        <ul class="report-legend" id="weekly-tasks-legend"></ul>
+      </section>
+      <section class="dashboard-card" aria-labelledby="weekly-records-heading">
+        <h2 class="dashboard-heading" id="weekly-records-heading">近六周会话记录</h2>
+        <div id="weekly-records-chart"></div>
+        <ul class="report-legend" id="weekly-records-legend"></ul>
+      </section>
+    </div>
+    <section id="weekly-settings" aria-labelledby="weekly-settings-heading" hidden>
+      <button type="button" class="text-button" id="back-from-weekly-settings"><svg class="icon" aria-hidden="true"><use href="#icon-back"/></svg><span>返回周报</span></button>
+      <h1 id="weekly-settings-heading" class="report-settings-title" tabindex="-1">周报统计设置</h1>
+      <p id="weekly-settings-status" class="meta" role="status" hidden></p>
+      <p id="weekly-settings-error" class="meta report-settings-error" role="alert" hidden></p>
+      <button type="button" class="action-button" id="retry-weekly-settings" hidden>重试</button>
+      <form id="weekly-settings-form" class="dashboard-card report-settings-form" hidden>
+        <fieldset class="report-settings-fields">
+          <label class="weekly-enabled"><input type="checkbox" id="weekly-enabled">自动生成周报</label>
+          <fieldset class="report-schedule">
+            <legend>每周生成时间</legend>
+            <div class="report-schedule-fields">
+              <select id="weekly-weekday" aria-label="周报生成星期">
+                <option value="1">周一</option><option value="2">周二</option><option value="3">周三</option>
+                <option value="4">周四</option><option value="5">周五</option><option value="6">周六</option><option value="7">周日</option>
+              </select>
+              <input type="time" id="weekly-update-time" aria-label="周报生成时间" aria-describedby="weekly-update-note" required>
+            </div>
+            <p class="meta" id="weekly-update-note">生成时间也是每周统计的截止时间。</p>
+          </fieldset>
+          <div class="modal-fields">
+            <label for="weekly-timezone">时区</label>
+            <select id="weekly-timezone" aria-label="周报时区"></select>
+          </div>
+        </fieldset>
+        <div class="modal-actions">
+          <button type="button" class="action-button" id="cancel-weekly-settings">取消</button>
+          <button type="submit" id="save-weekly-settings" class="action-button primary-button">保存设置</button>
+        </div>
+      </form>
+    </section>
+  </section>
+  <section id="dashboard-daily" role="tabpanel" aria-labelledby="tab-daily" hidden>
+    <div id="daily-report">
+      <section class="dashboard-card" aria-labelledby="daily-heading">
+        <div class="report-card-header">
+          <h1 class="dashboard-heading" id="daily-heading">最近已保存快照</h1>
+          <button type="button" class="text-button" id="open-daily-settings" aria-controls="daily-settings" aria-expanded="false">统计设置</button>
+        </div>
+        <p class="meta" id="daily-period"></p>
+        <dl class="dashboard-metrics" id="daily-metrics"></dl>
+        <p class="meta" id="daily-missing" hidden></p>
+        <p class="meta" id="daily-warning" hidden></p>
+        <p class="meta report-settings-receipt" id="daily-settings-receipt" role="status" hidden></p>
+      </section>
+      <div id="daily-grouping" class="report-options" role="group" aria-label="日统计分组">
+        <button type="button" class="text-button" data-daily-grouping="summary" aria-pressed="true">汇总</button>
+        <button type="button" class="text-button" data-daily-grouping="projects" aria-pressed="false">项目对比</button>
+      </div>
+      <section class="dashboard-card" aria-labelledby="daily-tasks-heading">
+        <h2 class="dashboard-heading" id="daily-tasks-heading">近七天任务数</h2>
+        <div class="report-options" role="group" aria-label="任务统计类型">
+          <button type="button" class="text-button" data-daily-metric="created" aria-pressed="true">新增</button>
+          <button type="button" class="text-button" data-daily-metric="advanced" aria-pressed="false">推进</button>
+          <button type="button" class="text-button" data-daily-metric="completed" aria-pressed="false">完成</button>
+        </div>
+        <div id="daily-tasks-chart"></div>
+        <ul class="report-legend" id="daily-tasks-legend"></ul>
+      </section>
+      <section class="dashboard-card" aria-labelledby="daily-records-heading">
+        <h2 class="dashboard-heading" id="daily-records-heading">近七天会话记录</h2>
+        <div id="daily-records-chart"></div>
+        <ul class="report-legend" id="daily-records-legend"></ul>
+      </section>
+    </div>
+    <section id="daily-settings" aria-labelledby="daily-settings-heading" hidden>
+      <button type="button" class="text-button" id="back-from-daily-settings"><svg class="icon" aria-hidden="true"><use href="#icon-back"/></svg><span>返回日报</span></button>
+      <h1 id="daily-settings-heading" class="report-settings-title" tabindex="-1">日报统计设置</h1>
+      <p id="daily-settings-status" class="meta" role="status" hidden></p>
+      <p id="daily-settings-error" class="meta report-settings-error" role="alert" hidden></p>
+      <button type="button" class="action-button" id="retry-daily-settings" hidden>重试</button>
+      <form id="daily-settings-form" class="dashboard-card report-settings-form" hidden>
+        <fieldset class="report-settings-fields">
+          <div class="modal-fields">
+            <label>每日更新时间
+              <input type="time" id="daily-update-time" aria-describedby="daily-update-note" required>
+            </label>
+            <p class="meta" id="daily-update-note">每天更新昨天 00:00 至今天 00:00 的数据，保留最近 7 个完整自然日。</p>
+          </div>
+          <div class="modal-fields">
+            <label for="daily-timezone">时区</label>
+            <select id="daily-timezone" aria-label="日报时区"></select>
+          </div>
+        </fieldset>
+        <div class="modal-actions">
+          <button type="button" class="action-button" id="cancel-daily-settings">取消</button>
+          <button type="submit" id="save-daily-settings" class="action-button primary-button">保存设置</button>
+        </div>
+      </form>
+    </section>
+  </section>
+
+  <section id="tasks-view" aria-labelledby="list-heading" hidden>
+    <button type="button" class="text-button" id="return-workbench" hidden>返回工作台</button>
+    <header class="list-header">
+      <h1 id="list-heading" class="list-title"><svg class="icon" aria-hidden="true"><use href="#icon-list"/></svg>任务列表</h1>
+      <div class="list-actions">
+        <label id="project-picker">项目 <select id="project-filter" aria-label="筛选项目"></select></label>
+        <button type="button" id="add-task" class="icon-button" aria-label="添加任务" aria-haspopup="dialog" title="添加任务"><svg class="icon" aria-hidden="true"><use href="#icon-plus"/></svg></button>
+      </div>
+    </header>
+    <div id="filters" class="filters" role="group" aria-label="按状态筛选任务"></div>
+    <div id="priority-filters" class="filters" role="group" aria-label="按优先级筛选任务"></div>
+    <div id="hash-filters" class="hash-filters" role="group" aria-label="按标签筛选任务">
+      <button type="button" id="hash-trigger" class="text-button hash-trigger" popovertarget="hash-picker" aria-controls="hash-picker" aria-expanded="false"><strong aria-hidden="true">#</strong> 标签 <svg class="icon" aria-hidden="true"><use href="#icon-chevron"/></svg></button>
+      <span id="hash-selections" class="hash-options"></span>
+      <button type="button" id="hash-clear" class="text-button hash-clear" hidden>清除标签</button>
+    </div>
+    <div id="hash-picker" popover="auto">
+      <label for="hash-search">筛选标签</label>
+      <input type="search" id="hash-search" placeholder="搜索标签">
+      <div id="hash-options" class="hash-options" role="group" aria-label="可选标签"></div>
+    </div>
+    <div id="task-list-viewport" tabindex="0" role="region" aria-label="任务列表滚动区">
+      <div id="tasks"></div>
+      <div id="tasks-empty" class="tasks-empty" hidden>
+        <p id="empty-tasks-message" class="empty"></p>
+        <button id="show-all" type="button" class="text-button">查看全部任务</button>
+      </div>
+    </div>
+    <nav id="pagination" class="pagination" aria-label="任务列表分页" hidden>
+      <span><strong id="page-range"></strong> / 共 <span id="page-task-count"></span> 条</span>
+      <div class="page-controls">
+        <button type="button" id="previous-page" class="icon-button" aria-label="上一页" title="上一页" aria-controls="tasks" disabled>
+          <svg class="icon" aria-hidden="true"><use href="#icon-chevron"/></svg>
+        </button>
+        <span class="page-position" role="status">第 <strong id="page-number"></strong> / <span id="page-count"></span> 页</span>
+        <button type="button" id="next-page" class="icon-button" aria-label="下一页" title="下一页" aria-controls="tasks" disabled>
+          <svg class="icon" aria-hidden="true"><use href="#icon-chevron"/></svg>
+        </button>
+      </div>
+    </nav>
+  </section>
+</main>
+<div id="status-menu" class="status-menu" popover="manual"></div>
+<dialog id="task-dialog" aria-labelledby="dialog-heading">
+  <form id="task-form" novalidate>
+    <h2 id="dialog-heading"></h2>
+    <p id="dialog-target" class="meta"></p>
+    <div id="dialog-fields" class="modal-fields"></div>
+    <p id="dialog-error" class="error-text" role="alert"></p>
+    <div class="modal-actions">
+      <button id="dialog-close" type="button" class="action-button">关闭</button>
+      <button id="dialog-submit" type="button" class="action-button primary-button"></button>
+    </div>
+  </form>
+</dialog>
+<!-- include templates.html -->
+<script>
+<!-- include translations.js -->
+<!-- include view-state.js -->
+<!-- include navigation.js -->
+<!-- include reports.js -->
+<!-- include history-materials.js -->
+<!-- include task-list.js -->
+<!-- include task-actions.js -->
+<!-- include task-tags.js -->
+<!-- include updates.js -->
+<!-- include host.js -->
+<!-- include app.js -->
+</script>
+</body>
+</html>

@@ -9,7 +9,7 @@ python3 "$WORKLOG_CLI" --project "$WORKLOG_PROJECT" --protocol-version 2.0 ident
 
 每次调用产生一条 UTF-8 JSON。成功响应包含 `ok: true`、`protocol_version: "2.0"`、`project_id`、`data_generation` 和 `result`。公开只读命令以 SQLite 只读方式连接已初始化项目。未初始化目录返回 `not_initialized`，目录保持原样。
 
-公开读取要求 schema 4。schema 1 至 3 返回 `upgrade_required`，可以先用本地 `context` 和 `summaries` 核对数据，再按备份和升级流程处理。协议参数只适用于下表的公开只读命令。本地命令直接调用。 [旧库备份和升级](context-cli.md#备份和升级) · [错误响应和退出码](cli.md#输入和回执)
+公开读取要求 schema 4 或 5。schema 1 至 3 返回 `upgrade_required`，可以先用本地 `context` 和 `summaries` 核对数据，再按备份和升级流程处理。协议参数只适用于下表的公开只读命令。本地命令直接调用。 [旧库备份和升级](context-cli.md#备份和升级) · [错误响应和退出码](cli.md#输入和回执)
 
 | 命令 | `result` |
 | --- | --- |
@@ -31,8 +31,11 @@ python3 "$WORKLOG_CLI" --project "$WORKLOG_PROJECT" --protocol-version 2.0 ident
 - `active_run` 为 `null` 或含 `run_id`、`client`、`session_id`、`opened_at` 的对象。它表示登记的接手归属。界面据此显示接手人，运行在线状态需要额外来源。
 - `entry_refs` 或任务上的记录引用含 `entry_id`、`task_id`、`run_id`、`client`、`session_id`、`kind`、`summary`、`next_step` 和 `recorded_at`。`kind` 为 `PROGRESS` 或 `HANDOFF`。引用以 `entry_id` 去重，完整正文用 `entry-get` 取回。
 - `latest_handoff` 保留最近一次已保存的交接。产生后续进展时，`latest_entry` 和任务 `next_step` 指向新进展。时间字段为 UTC ISO 8601。增量的 `committed_at` 是变化批次在写事务中登记的时间，排序采用 `seq`。
-- 基础状态 `status` 支持 `TODO`、`IN_PROGRESS`、`PAUSED`、`DONE` 和 `CANCELLED`。待开始或进行中的任务有生效阻塞时，`display_status` 为 `BLOCKED`。其他情况下它沿用基础状态。`archived` 为布尔值。未设置或清空时 `priority` 为 `null`，设置时为 `p0` 至 `p3`。`blocker_refs` 列出生效阻塞，每项是含 `command: "record-get"` 和原记录 `id` 的引用。完成的任务附带 `completion`。生命周期操作历史及原因可用本地 `context --task` 查询。
+- 基础状态 `status` 支持 `TODO`、`IN_PROGRESS`、`PAUSED`、`DONE` 和 `CANCELLED`。待开始或进行中的任务有生效阻塞时，`display_status` 为 `BLOCKED`。其他情况下它沿用基础状态。schema 5 的 `task-resume` 提交后，`status` 可能为 `TODO` 或 `IN_PROGRESS`。调用方按事件的任务投影更新。`archived` 为布尔值。未设置或清空时 `priority` 为 `null`，设置时为 `p0` 至 `p3`。`blocker_refs` 列出生效阻塞，每项是含 `command: "record-get"` 和原记录 `id` 的引用。完成的任务附带 `completion`。生命周期操作历史及原因可用本地 `context --task` 查询。
+- schema 5 的单任务读取、快照和增量任务投影包含 `tags`。该字符串数组按标签添加顺序排列，无标签时为 `[]`。迁移前的历史变更读取为空标签，迁移后保存各次提交时的标签。
 - `record-get` 引用指向本地记录。核对原文时直接调用 `record-get <id>`，省略协议参数。
+
+在 schema 5 中，`task-add-tags`、`task-remove-tags` 变更的 `task.tags` 是本次提交后按加入顺序排列的完整名称数组。创建任务时一并设置的标签随 `task-create` 投影返回。消费方继续使用原有项目身份、数据代次和 `next_after` 逐页读取，并按 `change_id` 去重。
 
 ## 快照后接增量
 
@@ -43,7 +46,7 @@ python3 "$WORKLOG_CLI" --project "$WORKLOG_PROJECT" --protocol-version 2.0 ident
 3. 处理每页后用返回的编号（`next_after`）作为下一次的 `--after`。它等于本页最后一批的编号，空页沿用上次读到的编号。若 `next_after` 小于本次读事务的当前最新编号（`watermark`），则 `has_more` 为 `true`。调用方传入的编号超过该版本的当前最新编号时，返回 `cursor_ahead`。
 4. 在当前协议、项目 ID 和数据代次内按 `change_id` 去重。按 `seq` 应用各事件的任务投影，按 `entry_id` 合并引用。`task-blockers` 事件在生效阻塞引用改变时写入。两条事件即使任务修订相同，也要按 `seq` 分别处理。页面可靠保存后才更新上次读到的编号，成功应用本地投影后才更新已应用的编号。读到错误响应时保留这两个编号。
 
-新库可以从 0 续读。升级后的库以升级前的最大变更编号作为最早续读位置。请求 `after` 早于该位置时返回 `cursor_stale`，错误详情 `min_after` 给出最早续读位置，调用方需重新读取快照。快照包含迁移前已有的任务和记录引用。
+新库可以从 0 续读。从 schema 1～3 首次迁移到支持协议 2.0 的库时，以升级前的最大变更编号作为最早续读位置。schema 4 升级至 schema 5 时沿用原有的最早续读位置、项目 ID、数据代次和全部变更编号。请求 `after` 早于该位置时返回 `cursor_stale`，错误详情 `min_after` 给出最早续读位置，调用方需重新读取快照。快照包含迁移前已有的任务和记录引用。
 
 需对外发布的变更与相应业务写入、操作指纹和回执在同一个 SQLite 事务提交。重试同一个已成功的写请求时，`result` 重放原始写回执。可通过 `seq` 和 `change_id` 核对对应的公开事件，公开事件的 `task` 包含显示状态、归档、优先级和生效阻塞等字段。
 

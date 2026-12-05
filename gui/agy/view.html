@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="zh-CN" data-surface="__SURFACE__">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>workLog</title>
+<style>
+  :root {color-scheme:light dark;font:14px system-ui,sans-serif}
+  * {box-sizing:border-box}
+  body {margin:0;height:100vh;height:100dvh;display:flex;flex-direction:column}
+  label, #status {padding:.65rem .8rem}
+  select {max-width:100%;font:inherit}
+  iframe {border:0;width:100%;min-height:0;flex:1}
+  [hidden] {display:none}
+</style>
+</head>
+<body>
+<label hidden id="chooser">当前项目 <select id="project" aria-label="当前项目"></select></label>
+<div id="status" role="status">正在连接 workLog…</div>
+<script type="application/octet-stream" id="shared-panel">__PANEL_BASE64__</script>
+<script>__ADAPTER_JS__</script>
+</body>
+</html>

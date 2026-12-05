@@ -391,7 +391,7 @@ class CompleteReopenMigrationTest(ContextCase):
         self.call("backup", "--output", str(backup))
         self.call("upgrade", "--backup", str(backup))
         with closing(connect(self.db, "ro")) as db:
-            self.assertEqual(schema_version(db), 4)
+            self.assertEqual(schema_version(db), 5)
         self.assertEqual(self.write("task-complete", "old-done", identity, **fields),
                          {**old_done, "protocol_version": "2.0"})
         self.write("task-reopen", "reopen", identity, **{**reopen, "reason": ""}, error="invalid_input")

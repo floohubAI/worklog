@@ -6,7 +6,8 @@ from pathlib import Path
 import tempfile
 
 from worklog_store import (
-    CONTEXT_SCHEMA_VERSION, LEGACY_SCHEMA_VERSION, LIFECYCLE_SCHEMA_VERSION, SCHEMA_VERSION, WorklogError,
+    CONTEXT_SCHEMA_VERSION, LEGACY_SCHEMA_VERSION, LIFECYCLE_SCHEMA_VERSION, PROTOCOL_V2_SCHEMA_VERSION,
+    SCHEMA_VERSION, WorklogError,
     connect, metadata, require_project_id, schema_version,
 )
 
@@ -62,7 +63,7 @@ def install_lifecycle_schema(db):
 
 
 def install_v4_schema(db):
-    install_schema(db, "schema_v4.sql", SCHEMA_VERSION)
+    install_schema(db, "schema_v4.sql", PROTOCOL_V2_SCHEMA_VERSION)
 
 
 def upgrade(path, backup_name, *, expected_id=None):
@@ -90,6 +91,8 @@ def upgrade(path, backup_name, *, expected_id=None):
             install_context_schema(db)
         if version < LIFECYCLE_SCHEMA_VERSION:
             install_lifecycle_schema(db)
-        install_v4_schema(db)
+        if version < PROTOCOL_V2_SCHEMA_VERSION:
+            install_v4_schema(db)
+        install_schema(db, "schema_v5.sql", SCHEMA_VERSION)
         check_integrity(db)
     return project, {"previous_schema_version": version, "schema_version": SCHEMA_VERSION}

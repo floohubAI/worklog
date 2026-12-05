@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SHARED = ROOT / "gui/shared"
 sys.path.insert(0, str(SHARED))
 
+from build_panel import build_panel
 from panel_assets import CONFIG_FILE, CONTRACT_VERSION, PANEL_FILE, render_panel
 
 NATIVE_EXECUTABLE = "worklog/native/workLog Updates.app/Contents/MacOS/worklog-updates"
@@ -31,6 +32,7 @@ FILES = (
     ("worklog/scripts/schema_context.sql", "schema_context.sql"),
     ("worklog/scripts/schema_lifecycle.sql", "schema_lifecycle.sql"),
     ("worklog/scripts/schema_v4.sql", "schema_v4.sql"),
+    ("worklog/scripts/schema_v5.sql", "schema_v5.sql"),
     ("worklog/scripts/worklog.py", "worklog.py"),
     ("worklog/scripts/worklog_store.py", "worklog_store.py"),
     ("worklog/scripts/worklog_context.py", "worklog_context.py"),
@@ -95,7 +97,7 @@ def build_package(output_dir, *, candidate_version=None, macos_update_app=None):
         if not re.fullmatch(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", candidate_version):
             raise ValueError("本机 CLI／Skill 候选包需要 vX.Y.Z 格式的版本。")
         manifest["version"] = candidate_version
-    panel = (SHARED / "panel.html").read_bytes()
+    panel = build_panel()
     render_panel(panel, "project")
     config = {"version": CONTRACT_VERSION, "panelSha256": sha256(panel).hexdigest()}
     payload = {member: (ROOT / source).read_bytes() for member, source in FILES}

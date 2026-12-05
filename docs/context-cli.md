@@ -11,10 +11,10 @@ python3 -B "$CLI" upgrade --backup /absolute/backup/project-before-upgrade.sqlit
 ```
 
 - `backup` 使用 SQLite 在线备份，在临时文件中完成完整性和外键检查，再发布到指定路径。输出目录须已存在，目标文件须不存在。
-- `upgrade` 在一个写事务内验证备份与当前数据库的逻辑数据一致，将 schema 1、2 或 3 一次升到 4，并检查完整性与外键。备份须来自同一项目，且与当前数据库是不同文件。备份后若有新写入，重新备份再试。提交前失败会回滚，修复后可用同一备份重试。新建项目直接使用 schema 4。
-- `context` 和 `summaries` 可用于 schema 1 至 4。用 `context` 的 `result.schema_version` 核对数据库版本。本地原有接力写入仍可用。`record` 需要 schema 2 或以上。`task-start` 和 `task-complete` 需要 schema 3 或以上。公开只读命令要求 schema 4。版本不足时返回 `upgrade_required`。未初始化目录的只读命令返回 `not_initialized`，目录保持原样。
-- 升级保留项目身份、数据代次、任务、接手、历史引用、变更编号和幂等回执。旧任务的优先级留空。迁移库从升级前最大变更编号接续读取公开增量，新库的最早接续编号为 0。 [公开只读协议](read-protocol.md)
-- 升级成功后，使用支持 schema 4 的当前 CLI 或 Skill 继续操作。
+- `upgrade` 在一个写事务内验证备份与当前数据库的逻辑数据一致，将 schema 1 至 4 一次升到 5，并检查完整性与外键。备份须来自同一项目，且与当前数据库是不同文件。备份后若有新写入，重新备份再试。提交前失败会回滚，修复后可用同一备份重试。新建项目直接使用 schema 5。
+- `context` 和 `summaries` 可用于 schema 1 至 5。用 `context` 的 `result.schema_version` 核对数据库版本。本地原有接力写入仍可用。`record` 需要 schema 2 或以上。`task-start` 和 `task-complete` 需要 schema 3 或以上。公开只读命令要求 schema 4 或 5。版本不足时返回 `upgrade_required`。未初始化目录的只读命令返回 `not_initialized`，目录保持原样。
+- 升级保留项目身份、数据代次、任务、接手、历史引用、变更编号和幂等回执。schema 4 中的优先级及原有协议 2.0 游标会保留。旧暂停任务仍为已暂停，恢复来源为进行中，已有任务的标签初始为空。从 schema 1～3 迁移的库从升级前最大变更编号接续读取公开增量，新库的最早接续编号为 0。 [公开只读协议](read-protocol.md)
+- 升级成功后，使用支持 schema 5 的同批 CLI／Skill 和客户端插件继续操作。
 
 ### 从项目登记选择升级
 
@@ -72,10 +72,10 @@ python3 -B "$CLI" entry-get <entry_id>
 ```
 
 - `context` 返回目标 `goal`、已处理范围 `processed_scope`、决定 `decisions`、影响 `impacts`、未决问题 `open_questions`、待办 `todos`、阻塞 `blockers`，另有约束、资料和进展。已关闭的事项由摘要列表和原文继续追溯。缺项列在 `unrecorded`，空数组是已记录的空清单时按字段本身解释。资料或文件依据带 `availability`，`NEEDS_CHECK` 表示当前无法在项目内找到；文件内容应按需打开。
-- `impacts.latest` 指向最近一条有效进展，当轮明确无影响时 `value` 是 `[]`，最近一条为旧历史时是 `null`。`impacts.history` 按有效进展中的目标汇总并带各轮依据。`legacy_latest` 提供最近旧进展和交接，schema 4 的任务详情也提供 `entry_refs`，可逐条用 `entry-get` 读取。全部旧摘要由 `summaries --type record --status RECORDED` 查询。
+- `impacts.latest` 指向最近一条有效进展，当轮明确无影响时 `value` 是 `[]`，最近一条为旧历史时是 `null`。`impacts.history` 按有效进展中的目标汇总并带各轮依据。`legacy_latest` 提供最近旧进展和交接，schema 4 和 5 的任务详情也提供 `entry_refs`，可逐条用 `entry-get` 读取。全部旧摘要由 `summaries --type record --status RECORDED` 查询。
 - 任务读取带 `task`（包括旧工作流 `revision` 和上下文 `context_position`）。`project_context` 带项目约束、决定、资料和关联该任务的项目进展。项目读取带任务摘要 `related_tasks` 及任务级未解除阻塞 `task_blockers`。项目记录的 `scope` 保持 `PROJECT`，任务关联标在 `related_task_id`。
-- `context --task T001` 可查看 `DONE` 任务的 `result.task.completion`，包括完成时间、范围、原文引用和遗留待办处置。schema 4 的任务详情还提供 `lifecycle_history`、`run_history`、`action_history` 和 `reopen_candidates`。历次完成的范围、待办处置和依据都可从 `lifecycle_history` 的 `task-complete` 记录中回查。`action_history` 提供当前已不生效的待办和阻塞，原文可按 `source` 打开。
-- 所有记录的 `source` 提供命令和 ID。`record-get` 返回保存的 `body_md`、`details`、`refs`、`replaces_id` 及 `superseded_by`。schema 4 的进展和交接原文用 `entry-get`。如果需要在升级前核对旧库的进展和交接原文，用支持该 schema 的旧版 CLI 在隔离备份上读取。
+- `context --task T001` 可查看 `DONE` 任务的 `result.task.completion`，包括完成时间、范围、原文引用和遗留待办处置。schema 4 和 5 的任务详情还提供 `lifecycle_history`、`run_history`、`action_history` 和 `reopen_candidates`。历次完成的范围、待办处置和依据都可从 `lifecycle_history` 的 `task-complete` 记录中回查。`action_history` 提供当前已不生效的待办和阻塞，原文可按 `source` 打开。
+- 所有记录的 `source` 提供命令和 ID。`record-get` 返回保存的 `body_md`、`details`、`refs`、`replaces_id` 及 `superseded_by`。schema 4 和 5 的进展和交接原文用 `entry-get`。如果需要在升级前核对旧库的进展和交接原文，用支持该 schema 的旧版 CLI 在隔离备份上读取。
 - 摘要列表直接返回保存的 `summary`、身份、状态、时间和 `source`，合法条件无匹配时 `items: []`。任务摘要取本任务最近的有效进展或旧交接，缺少时为 `null`。
 - 默认任务列表和项目概览显示全部未归档任务，包含 `DONE` 和 `CANCELLED`。`--view pending` 仅显示未归档且显示为 `TODO`、`IN_PROGRESS`、`BLOCKED` 或 `PAUSED` 的任务。`--view archived` 筛选归档任务，`context --task` 仍可按编号或 UUID 读取。
 - `--status` 筛选基础状态，`--display-status` 筛选显示状态，`--blocked` 查询生效且未解除的任务级阻塞，`--priority` 筛选明确设置的 `p0`、`p1`、`p2` 或 `p3`。列表范围和这些条件同时应用。任务详情及摘要中的 `priority: null` 表示未设置。
@@ -120,7 +120,7 @@ python3 -B "$CLI" entry-get <entry_id>
 
 ## 设置任务优先级
 
-schema 4 的 `task-create` 可以附带 `priority`。省略该字段或传入 `null` 时，任务优先级为未设置。创建回执继续返回原字段，可用 `context --task T001` 核对优先级。
+schema 4 和 5 的 `task-create` 可以附带 `priority`。省略该字段或传入 `null` 时，任务优先级为未设置。创建回执继续返回原字段，可用 `context --task T001` 核对优先级。
 
 `task-set-priority` 使用公共写入字段、`task_id` 和最新的 `expected_revision`，并要求显式传入 `priority`。取值为 `p0`、`p1`、`p2`、`p3` 或 `null`。用 `null` 清空已有档位。
 
@@ -139,7 +139,7 @@ schema 4 的 `task-create` 可以附带 `priority`。省略该字段或传入 `n
 
 ## 取消、归档和重开任务
 
-以下写操作需要 schema 4，沿用开始任务请求的公共字段。用户确认操作后，每次使用最新任务版本和该操作对应的操作 ID。
+以下写操作支持 schema 4 和 5，沿用开始任务请求的公共字段。用户确认操作后，每次使用最新任务版本和该操作对应的操作 ID。
 
 - `task-cancel` 接受 `TODO`、`IN_PROGRESS` 或 `PAUSED` 任务，须提供非空 `reason`。取消同时关闭活跃接手。开放的待办和阻塞转入历史，仍可读取原记录。
 - `task-archive` 和 `task-unarchive` 分别归档和取消归档 `DONE` 或 `CANCELLED` 任务。请求使用公共字段。操作仅改变列表可见性。

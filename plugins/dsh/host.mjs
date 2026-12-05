@@ -10,6 +10,8 @@ export const inject = ["connection", "sessions", "workingDirectory", "skills"];
 
 const bundledRoot = fileURLToPath(new URL("./skills/worklog", import.meta.url));
 const guiResourceVersion = 2;
+const runtimeBatch = "worklog-schema5-v10";
+const batchError = "workLog 插件与 CLI／Skill 批次不匹配，请同步更新后重新打开。";
 const api = "/api/worklog-dsh";
 const updateCheckTool = "run_worklog_update_check";
 const reportTools = new Set(["read_worklog_report_settings", "save_worklog_report_settings"]);
@@ -64,12 +66,12 @@ async function loadSkill(root, source) {
   ]);
   const frontmatter = /^---\r?\n([\s\S]+?)\r?\n---\r?\n/.exec(document);
   const description = frontmatter?.[1].match(/^description: (.+)$/m)?.[1].trim();
-  const { version } = JSON.parse(manifest);
+  const { version, runtimeBatch: batch } = JSON.parse(manifest);
   if (!description || typeof version !== "string" || !/^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(version)) {
     throw new Error("workLog Skill 缺少有效的说明或发布版本。");
   }
   return {
-    version,
+    version, batch,
     cliPath: join(directory, "scripts", "worklog.py"),
     definition: {
       name: "worklog", description, source, path, resourceBase: { kind: "directory", path: directory },
@@ -95,6 +97,7 @@ async function chooseSkill() {
   }
   try {
     const shared = await loadSkill(publicRoot, "user-agents");
+    if (shared.batch !== runtimeBatch) return { skill: shared, reason: "runtime_batch_mismatch" };
     const root = shared.definition.resourceBase.path;
     const required = [shared.cliPath, join(root, "scripts", "panel_assets.py"),
       join(root, "scripts", "panel_bridge.py")];
@@ -207,6 +210,12 @@ export async function apply(ctx) {
       requestBody: "streaming",
       async fetch(request) {
         try {
+          // The public Skill can be replaced while the plugin process is open.
+          const manifest = JSON.parse(await readFile(join(skillRoot, "scripts", "release-version.json"), "utf8"));
+          if (skill.batch !== runtimeBatch || manifest.runtimeBatch !== runtimeBatch) {
+            const mismatch = unavailable("runtime_batch_mismatch", batchError);
+            return Response.json(leaf === "/tool" ? { content: [], structuredContent: mismatch } : mismatch);
+          }
           const response = await action(await readJson(request));
           return Response.json(response, { headers: { "cache-control": "no-store" } });
         } catch {
@@ -248,7 +257,7 @@ export async function apply(ctx) {
       }
     }
     const { result } = await runPython(skillRoot, "panel_bridge.py", [], {
-      client: "dsh", ...target, name: body.name, arguments: body.arguments,
+      runtimeBatch, client: "dsh", ...target, name: body.name, arguments: body.arguments,
     }, body.name === updateCheckTool ? 120_000 : undefined);
     if (body.name === "open_worklog_dashboard" && result.structuredContent?.state === "ready") {
       result.structuredContent.runtime = runtime;

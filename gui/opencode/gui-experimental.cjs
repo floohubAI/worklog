@@ -3,11 +3,22 @@ const { Schema } = require("effect");
 const { createEffect, onCleanup } = require("solid-js");
 const { execFile } = require("node:child_process");
 const { randomUUID } = require("node:crypto");
-const { realpath } = require("node:fs/promises");
+const { readFile, realpath } = require("node:fs/promises");
 const { homedir } = require("node:os");
 const { isAbsolute, join } = require("node:path");
 
 const guiResourceVersion = 2;
+const runtimeBatch = "worklog-schema5-v10";
+const batchError = "workLog 插件与 CLI／Skill 批次不匹配，请同步更新后重新打开。";
+
+async function compatibleSkill(skill) {
+  try {
+    const manifest = JSON.parse(await readFile(join(skill, "scripts", "release-version.json"), "utf8"));
+    return manifest.runtimeBatch === runtimeBatch;
+  } catch {
+    return false;
+  }
+}
 const updateCheckTool = "run_worklog_update_check";
 const reportTools = new Set(["read_worklog_report_settings", "save_worklog_report_settings"]);
 const tools = new Set([
@@ -21,6 +32,7 @@ const copy = {
   en: {
     dashboard: "workLog Dashboard", project: "workLog Project", close: "Close",
     loading: "Loading workLog…", local: "Open an OpenCode session in a local project.",
+    batchMismatch: "Update the workLog plugin and CLI/Skill together, then reopen this panel.",
     install: "Install or update the workLog Skill, then reopen this panel.",
     stale: "This panel belongs to a different session. Reopen the panel to continue.",
     failure: "OpenCode could not complete the workLog request. Try again.",
@@ -28,6 +40,7 @@ const copy = {
   zh: {
     dashboard: "workLog Dashboard", project: "workLog 项目侧栏", close: "关闭",
     loading: "正在加载 workLog…", local: "请在本机项目目录打开 OpenCode 会话。",
+    batchMismatch: "请同步更新 workLog 插件和 CLI／Skill，然后重新打开面板。",
     install: "请安装或更新 workLog Skill，再重新打开面板。",
     stale: "此面板已关联另一条会话，请重新打开面板。",
     failure: "OpenCode 未能完成 workLog 请求，请重试。",
@@ -79,6 +92,7 @@ function main(ctx) {
     load: async (surface) => {
       if (!Object.hasOwn(entryTool, surface)) throw new Error("Unknown workLog surface");
       try {
+        if (!await compatibleSkill(skill)) return JSON.stringify({ code: "runtime_batch_mismatch", message: batchError });
         const assets = await python(script("panel_assets"), ["--skill", skill, "--surface", surface]);
         if (assets?.code) return JSON.stringify(assets);
         if (typeof assets?.html !== "string" || assets.config?.version !== guiResourceVersion) {
@@ -103,7 +117,8 @@ function main(ctx) {
         || !allowedTool(surface, name, args)) {
         throw new Error("Unsupported workLog operation");
       }
-      const request = { client: "opencode", surface, sessionId: null, directory: null, name, arguments: args };
+      if (!await compatibleSkill(skill)) return JSON.stringify(resultError("runtime_batch_mismatch", batchError));
+      const request = { runtimeBatch, client: "opencode", surface, sessionId: null, directory: null, name, arguments: args };
       if (surface === "project") {
         if (typeof sessionId !== "string" || !sessionId || typeof directory !== "string" || !isAbsolute(directory)) {
           throw new Error("Invalid OpenCode session");
@@ -209,7 +224,7 @@ function panelView(ctx, bridge, surface, currentSession) {
       if (disposed) return;
       const asset = JSON.parse(payload);
       if (!asset.html || !asset.config) {
-        status.textContent = ctx.t("install");
+        status.textContent = ctx.t(asset.code === "runtime_batch_mismatch" ? "batchMismatch" : "install");
         status.dataset.error = asset.code || "shared_resources_unavailable";
         return;
       }

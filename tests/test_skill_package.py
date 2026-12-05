@@ -45,6 +45,7 @@ class SkillPackageTest(unittest.TestCase):
             "worklog/scripts/schema_context.sql": "schema_context.sql",
             "worklog/scripts/schema_lifecycle.sql": "schema_lifecycle.sql",
             "worklog/scripts/schema_v4.sql": "schema_v4.sql",
+            "worklog/scripts/schema_v5.sql": "schema_v5.sql",
             "worklog/scripts/worklog.py": "worklog.py",
             "worklog/scripts/worklog_store.py": "worklog_store.py",
             "worklog/scripts/worklog_context.py": "worklog_context.py",
@@ -70,16 +71,17 @@ class SkillPackageTest(unittest.TestCase):
             "worklog/scripts/panel_tools.py": "gui/shared/panel_tools.py",
             "worklog/scripts/project_panel.py": "gui/shared/project_panel.py",
             "worklog/scripts/task_actions.py": "gui/shared/task_actions.py",
-            "worklog/gui/panel.html": "gui/shared/panel.html",
         }
         with ZipFile(first) as archive:
             self.assertIsNone(archive.testzip())
-            self.assertCountEqual(archive.namelist(), [*expected, "worklog/gui-resource.json"])
+            self.assertCountEqual(archive.namelist(), [*expected, "worklog/gui-resource.json", "worklog/gui/panel.html"])
             for member, source in expected.items():
                 self.assertEqual(archive.read(member), (ROOT / source).read_bytes())
             self.assertEqual(json.loads(archive.read("worklog/gui-resource.json")), {
                 "version": 2, "panelSha256": sha256(archive.read("worklog/gui/panel.html")).hexdigest(),
             })
+            built_panel = subprocess.check_output([sys.executable, "-B", str(ROOT / "gui/shared/build_panel.py")])
+            self.assertEqual(archive.read("worklog/gui/panel.html"), built_panel)
             instructions = archive.read("worklog/INSTALL.md").decode()
             self.assertIn(f'SKILL_ZIP="/absolute/path/to/{first.name}"', instructions)
             self.assertIn(f"当前发布版本为 `{RELEASE_VERSION}`", instructions)
@@ -174,7 +176,7 @@ class SkillPackageTest(unittest.TestCase):
         self.assertEqual(task["protocol_version"], "2.0")
         self.assertEqual(task["result"], {
             **receipt["result"]["task"], "display_status": "TODO", "archived": False,
-            "priority": None, "blocker_refs": [],
+            "priority": None, "blocker_refs": [], "tags": [],
         })
         status, explicit = call("--protocol-version", "2.0", "task-get", "T001")
         self.assertEqual((status, explicit), (0, task))

@@ -15,7 +15,7 @@ python3 "$CLI" --version
 
 数据位于项目根下的 `.worklog/worklog.sqlite3`。同一位置用原名称重试 `init` 返回原项目身份。用不同名称会收到 `already_initialized`。目录移动时应移动目录及其完整数据，并核对项目身份。
 
-公开只读命令默认使用 2.0，要求数据库为 schema 4。也可在公开只读子命令前显式传入 `--protocol-version 2.0`。显式请求 1.0 会返回 `invalid_input`。旧库可用 `context` 核对身份及 schema 版本。升级时先用 `backup` 创建一致备份，再用 `upgrade` 执行升级。本地命令直接调用。 [公开只读协议](read-protocol.md) · [旧库升级](context-cli.md#备份和升级)
+公开只读命令默认使用 2.0，支持 schema 4 和 5。也可在公开只读子命令前显式传入 `--protocol-version 2.0`。显式请求 1.0 会返回 `invalid_input`。旧库可用 `context` 核对身份及 schema 版本。升级时先用 `backup` 创建一致备份，再用 `upgrade` 执行升级。本地命令直接调用。 [公开只读协议](read-protocol.md) · [旧库升级](context-cli.md#备份和升级)
 
 ## 输入和回执
 
@@ -23,13 +23,14 @@ python3 "$CLI" --version
 
 | 命令 | 输入或参数 | 成功结果 `result` |
 | --- | --- | --- |
-| `init` | `name`。用户明确授权时可传 `--enable-followup`。 | 项目名称和 CLI 声明的公开只读能力。初始化会补写 `AGENTS.md` 并建立同目录绑定。已有旧库仍需先升级到 schema 4 才能公开读取。 |
-| `task-create` | 公共写入字段与 `title`。schema 4 可另传 `priority`。 | 变化回执，含新任务 ID、项目内编号和版本 |
+| `init` | `name`。用户明确授权时可传 `--enable-followup`。 | 项目名称和 CLI 声明的公开只读能力。初始化会补写 `AGENTS.md` 并建立同目录绑定。新项目使用 schema 5。已有 schema 4 的库可直接使用协议 2.0，schema 1～3 的库需要先备份并显式升级。 |
+| `task-create` | 公共写入字段与 `title`。schema 4 及以上可另传 `priority`，schema 5 可传 `tags` 字符串数组。 | 变化回执，含新任务 ID、项目内编号和版本 |
 | `task-get T001` | 任务编号或内部 `task_id` | 返回任务的基础状态、显示状态、归档标记、优先级、接手及记录引用。完成的任务含 `completion`。 |
 | `task-start` | 公共写入字段、`task_id`、`expected_revision` | `result.task` 为 `IN_PROGRESS`。无需接手。 |
-| `task-pause` | 与 `task-start` 相同，要求 schema 4 | 将 `IN_PROGRESS` 设为 `PAUSED`，保留已有接手。 |
-| `task-resume` | 与 `task-start` 相同，要求 schema 4 | 将 `PAUSED` 恢复为 `IN_PROGRESS`，保留已有接手。 |
+| `task-pause` | 与 `task-start` 相同 | schema 5 可暂停 `TODO` 或 `IN_PROGRESS`，保存来源并保留已有接手。 |
+| `task-resume` | 与 `task-start` 相同 | 恢复到服务端保存的原状态并保留已有接手。schema 4 的旧暂停来源固定为 `IN_PROGRESS`。 |
 | `task-complete` | 与 `task-start` 相同，另加 `completed_scope` 和 `evidence`。可传 `todo_dispositions`。 | `result.task` 为 `DONE`，含 `completion` 和原文引用。详见[开始和完成任务](context-cli.md#开始和完成任务)。 |
+| `task-add-tags`、`task-remove-tags` | 公共写入字段、`task_id`、`expected_revision`、非空 `tags` 数组，要求 schema 5 | 添加或移除当前任务的标签。`result.task.tags` 按加入顺序返回完整标签。 |
 | `task-set-priority` | 公共写入字段、`task_id`、`expected_revision`、`priority` | `result.task` 含提交后的优先级和任务版本。详见[设置任务优先级](context-cli.md#设置任务优先级)。 |
 | `claim` | 公共写入字段、`task_id`、`expected_revision`、`client`、`session_id` | 变化回执，含当前 `active_run.run_id` |
 | `checkpoint` | 公共写入字段、`task_id`、`expected_revision`、`run_id`、`summary`、`body_md`、`next_step` | 变化回执，含更新后的任务与新记录引用 |
@@ -117,14 +118,14 @@ python3 -B "$CLI" --project "$PROJECT" record --automatic --work-dir "$WORK_DIR"
 ```
 
 - 必须显式传入管理项目路径和聊天工作根目录。请求使用 `scope: "TASK"`、当前项目 ID、数据代次和任务 UUID，并携带最新 `expected_revision` 和 `expected_context_position`。任务已有接手时，写入须来自该接手的客户端和会话，请求需要附上当前 `run_id`。
-- 自动记录支持 schema 4 的 `TODO`、`IN_PROGRESS` 或 `PAUSED` 任务，记录类型为 `PROGRESS`、`TODO` 和 `BLOCKER`。保存阶段验收结果后，任务的基础状态和接手不变。人工 `record` 仍可按原授权和规则使用。
+- 自动记录支持 schema 4 和 5 的 `TODO`、`IN_PROGRESS` 或 `PAUSED` 任务，记录类型为 `PROGRESS`、`TODO` 和 `BLOCKER`。保存阶段验收结果后，任务的基础状态和接手不变。人工 `record` 仍可按原授权和规则使用。
 - 请求的 `client` 和 `session_id` 必须与 CLI 继承的唯一原生会话标识完全匹配。Codex 使用 `codex` 和 `CODEX_THREAD_ID`，OpenCode 使用 `opencode` 和 `OPENCODE_SESSION_ID`，DeepSeek Harness 使用 `dsh` 和 `DSH_SESSION_ID`。标识缺失、有多个标识或与请求不符时，返回 `invalid_followup_source`。
 - 每次写入时重新核对绑定、共享指令和本机授权，取得项目事务后再检查一次。缺少有效绑定或授权时，`followup_not_authorized` 的 `error.details.reason` 会说明原因。目标管理路径和有效绑定不一致时返回 `project_mismatch`。项目记录提交后才释放本机配置的写锁，因此撤销提交后的请求会被拒绝。
 - 回执格式沿用 `record`。权限仍有效时，使用相同操作 ID 重试同一条自动请求会返回原回执。操作 ID 已用于其他请求或人工记录时返回 `operation_conflict`。用 `record-get` 读取记录原文及保存的 `client`、`session_id`。
 
 ## Skill 可执行的流程
 
-1. 对已选定的 schema 4 项目运行 `identity` 和 `task-get`。读取 `latest_handoff.entry_id` 和需要的历史引用，调用 `entry-get` 取得 Markdown 原文。
+1. 对已选定的 schema 4 或 5 项目运行 `identity` 和 `task-get`。读取 `latest_handoff.entry_id` 和需要的历史引用，调用 `entry-get` 取得 Markdown 原文。
 2. 发起 `claim`，采用刚读到的任务 ID 和 `revision`。后续每次提交从最近一次成功回执取得新 `revision`，且使用同一接手的 `run_id`。
 3. 完成一段工作后发起 `checkpoint`，保留 Markdown、客观结果和具体下一步。需要交接时用 `handoff` 提交交接原文并关闭接手。
 4. 回执丢失时用相同命令和相同 JSON 内容重试。命令和字段值相同即可，JSON 的空白或键顺序可变。收到 `stale_run` 时停止本次接手的写入，收到 `revision_conflict` 时读回现状并核对。请求有意改变后使用新的操作 ID。
@@ -152,3 +153,20 @@ python3 "$WORKLOG_REPO/examples/relay.py" --project "$CASE/project" verify
 ```
 
 复跑使用合成请求正文。示例同时核对公开变更中的共有字段和重复请求的写回执。[合成请求正文](../examples/sample.json)
+
+## CLI 任务标签
+
+创建任务时可以分别提供标题和标签，例如 `"title": "整理报价单", "tags": ["售前", "客户A"]`。已有任务用 `task-add-tags` 或 `task-remove-tags`。这两个命令同样读取 JSON，例如下面的请求字段。请从该项目的 `identity` 和 `task-get T001` 取得实际身份和修订，每次新操作使用自己的操作 ID，重试使用原请求。
+
+```json
+{"operation_id":"示例操作","project_id":"项目 ID","data_generation":"数据代次","task_id":"T001","expected_revision":1,"tags":["#售前","＃客户A"]}
+```
+
+标签名支持 Unicode 字母、组合标记、数字、下划线和连字符。开头的半角或全角井号可以省略。名称按完整文字和大小写匹配，每个任务的同名标签只保存一次。在一条任务上移除标签后，其他任务的标签仍然保留。
+
+```sh
+python3 -B "$CLI" --project "$PROJECT" task-get T001
+python3 -B "$CLI" --project "$PROJECT" summaries --type task --tag 售前 --tag 客户A --status TODO --priority p1
+```
+
+多个 `--tag` 按任一匹配，再与项目、任务状态和优先级取交集，之后按现有规则分页。`context --task T001`、任务摘要、公开协议 2.0 单任务和快照均可读取标签。协议增量携带每次提交时的任务标签。
