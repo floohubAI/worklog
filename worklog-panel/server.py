@@ -23,7 +23,7 @@ from panel_tools import (
     adapter_result, app_tool, run_report_tool, run_task_tool, run_update_tool, valid_arguments,
 )
 from codex_skill_version import current_skill_version
-from panel_assets import SharedResourceError, load_panel_assets, user_skill_path
+from panel_assets import SharedResourceError, load_panel_assets, require_runtime_batch, user_skill_path
 from worklog_daily import dashboard_daily
 from worklog_release import check_update, read_release_version
 from worklog_store import TERMINAL_TASK_STATES
@@ -179,6 +179,14 @@ def read_panel(params, panel):
     arguments = params.get("arguments", {})
     if tool is None:
         return None
+    if name not in UPDATE_TOOLS and tool is not UPDATE:
+        try:
+            skill = user_skill_path()
+            if not skill.exists() and GUI_MANIFEST.with_name("worklog-skill.zip").is_file():
+                panel_assets_for_surface("project")  # First marketplace launch installs the bundled Skill.
+            require_runtime_batch(skill)
+        except SharedResourceError as error:
+            return adapter_result(error=PanelError(str(error), "runtime_batch_mismatch"))
     if name in REPORT_TOOLS:
         try:
             return adapter_result(data=report_operation(name, params, panel, arguments))
@@ -238,7 +246,9 @@ def panel_assets_for_surface(surface):
         from marketplace_runtime import marketplace_panel_assets
 
         return marketplace_panel_assets(surface)
-    return load_panel_assets(user_skill_path(), surface)
+    skill = user_skill_path()
+    require_runtime_batch(skill)
+    return load_panel_assets(skill, surface)
 
 
 def codex_panel_html(assets, surface):

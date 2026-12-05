@@ -7,7 +7,7 @@ import sqlite3
 
 from worklog_context import find_record, record
 from worklog_store import (
-    BLOCKED_DISPLAY_BASE_STATES, OPEN_TASK_STATES, SCHEMA_VERSION, TASK_TRANSITIONS, WorklogError, connect,
+    BLOCKED_DISPLAY_BASE_STATES, OPEN_TASK_STATES, SCHEMA_VERSION, TAG_COMMANDS, TASK_TRANSITIONS, WorklogError, connect,
     effective_blockers, effective_todos, entry_refs, integer, metadata, open_run, project_db,
     require_fields, require_project, require_task_state, schema_version, string_field, task_position, task_row,
     write_request,
@@ -17,6 +17,7 @@ from worklog_store import (
 ACTION_FIELDS = {
     "task-create": ("title",),
     "task-set-priority": ("priority",),
+    **{command: ("tags",) for command in TAG_COMMANDS},
     **{command: () for command in TASK_TRANSITIONS},
     "task-cancel": ("reason",),
     "task-reopen": ("reason",),
@@ -185,7 +186,7 @@ def prepare_request(command, request):
     required = COMMON_FIELDS + ACTION_FIELDS[command]
     if command != "task-create":
         required += TASK_FIELDS
-    optional = ("todo_dispositions",) if command == "task-complete" else ()
+    optional = {"task-complete": ("todo_dispositions",), "task-create": ("tags",)}.get(command, ())
     if command in BLOCKER_COMMANDS:
         required += ("expected_context_position",)
         optional = ("run_id",)
@@ -209,7 +210,7 @@ def mutate_task(root, expected_project, command, request, *, source=None):
         with closing(connect(database, "rw")) as db, db:
             db.execute("BEGIN IMMEDIATE")
             if schema_version(db) != SCHEMA_VERSION:
-                raise WorklogError("upgrade_required", "The GUI requires schema 4.")
+                raise WorklogError("upgrade_required", f"The GUI requires schema {SCHEMA_VERSION}. Back up and upgrade the project.")
             project = metadata(db)
             require_project(project, *expected_project)
             require_project(project, string_field(payload, "project_id"), string_field(payload, "data_generation"))
@@ -231,7 +232,8 @@ def mutate_task(root, expected_project, command, request, *, source=None):
         return {
             "state": "ready",
             "operationId": operation_id,
-            "task": {"id": task["task_id"], **{key: task[key] for key in ("number", "status", "revision")}},
+            "task": {"id": task["task_id"], **{key: task[key] for key in ("number", "status", "revision")},
+                     **({"tags": task["tags"]} if "tags" in task else {})},
         }
     except (WorklogError, sqlite3.Error, OSError, ValueError) as error:
         return action_unavailable(error)

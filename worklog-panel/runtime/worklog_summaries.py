@@ -5,9 +5,9 @@ import binascii
 import json
 
 from worklog_store import (
-    BLOCKED_DISPLAY_BASE_STATES, CONTEXT_VERSION, KINDS, OPEN_TASK_STATES, SCHEMA_VERSION,
+    BLOCKED_DISPLAY_BASE_STATES, CONTEXT_VERSION, KINDS, OPEN_TASK_STATES, PROTOCOL_V2_SCHEMA_VERSION,
     TERMINAL_TASK_STATES, WorklogError, context_supported, effective_blockers_sql, integer,
-    json_text, origin, schema_version, task_row, watermark,
+    json_text, origin, schema_version, tag_names, task_row, watermark,
 )
 
 TASK_STATES = (*OPEN_TASK_STATES, *TERMINAL_TASK_STATES)
@@ -41,16 +41,20 @@ def tasks_sql(db):
         """
     else:
         blocked, updated = "0", "t.updated_at"
-    schema4 = schema_version(db) >= SCHEMA_VERSION
+    version = schema_version(db)
+    schema4 = version >= PROTOCOL_V2_SCHEMA_VERSION
     archived = "t.archived" if schema4 else "0"
     priority = "t.priority" if schema4 else "NULL"
+    tags = ("""(SELECT json_group_array(name) FROM (
+                   SELECT name FROM task_tags WHERE task_id = t.task_id ORDER BY rowid
+               ))""" if version >= 5 else "NULL")
     return f"""
         WITH recorded AS ({records_sql(db)})
         SELECT *, CASE WHEN blocked AND status IN {BLOCKED_DISPLAY_BASE_STATES}
                        THEN 'BLOCKED' ELSE status END AS display_status
         FROM (
             SELECT t.task_id AS id, t.number, t.title, t.status, {blocked} AS blocked, {archived} AS archived,
-                   {priority} AS priority, {updated} AS updated_at, recent.summary, recent.id AS source_id,
+                   {priority} AS priority, {tags} AS tags_json, {updated} AS updated_at, recent.summary, recent.id AS source_id,
                    recent.command
             FROM tasks t
             LEFT JOIN recorded recent ON recent.id = (
@@ -67,6 +71,9 @@ def task_summary(row):
     result["task_id"] = result.pop("id")
     result["blocked"] = bool(result["blocked"])
     result["archived"] = bool(result["archived"])
+    tags = result.pop("tags_json")
+    if tags is not None:
+        result["tags"] = json.loads(tags)
     command, key = result.pop("command"), result.pop("source_id")
     result["source"] = origin(command, key) if key is not None else None
     return result
@@ -116,6 +123,11 @@ def summaries(db, project, args):
         raise WorklogError("invalid_input", "--view requires --type task.")
     if args.priority is not None and not is_task:
         raise WorklogError("invalid_input", "--priority requires --type task.")
+    tags = sorted(tag_names(args.tag)) if args.tag else []
+    if tags and not is_task:
+        raise WorklogError("invalid_input", "--tag requires --type task.")
+    if tags and schema_version(db) < 5:
+        raise WorklogError("upgrade_required", "Back up and upgrade to schema 5 before filtering task tags.")
     limit = integer(args.limit, "limit", 1, 500)
     task_id = task_row(db, args.task, allow_number=True)["task_id"] if args.task is not None else None
     identity = [project["project_id"], project["data_generation"]]
@@ -126,6 +138,8 @@ def summaries(db, project, args):
         key.append(args.view)
     if args.priority is not None:
         key.append(args.priority)
+    if tags:
+        key.append(tags)
     latest_position = db.execute("SELECT COALESCE(MAX(position), 0) FROM context_records").fetchone()[0] \
         if context_supported(db) else 0
     stamp = [watermark(db), latest_position]
@@ -139,6 +153,9 @@ def summaries(db, project, args):
     if args.priority is not None:
         conditions.append("priority = ?")
         params.append(args.priority)
+    if tags:
+        conditions.append("id IN (SELECT task_id FROM task_tags WHERE name IN (SELECT value FROM json_each(?)))")
+        params.append(json_text(tags))
     if task_id is not None:
         conditions.append("id = ?" if is_task else "(task_id = ? OR related_task_id = ?)")
         params.extend([task_id] if is_task else [task_id, task_id])

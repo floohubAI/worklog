@@ -1,4 +1,4 @@
-"""读取当前聊天或本机登记中的 schema 4 workLog 项目。"""
+"""读取当前聊天或本机登记中的 workLog 项目。"""
 
 from collections import Counter, defaultdict
 from contextlib import closing, contextmanager
@@ -28,7 +28,7 @@ class UnsupportedSchema(PanelError):
     def __init__(self, version):
         self.version = version
         super().__init__(
-            f"项目数据库 schema 为 {version}，当前支持 schema {SCHEMA_VERSION}。请核对数据库版本。",
+            f"项目数据库 schema 为 {version}，当前支持 schema {SCHEMA_VERSION}。请同步更新插件和 CLI／Skill，并核对项目库版本。",
             "unsupported_schema",
         )
 
@@ -85,7 +85,7 @@ def newest(*records):
                key=lambda record: record["recorded_at"], default=None)
 
 
-def task_card(db, task, revision):
+def task_card(db, task, stored):
     task_id = task["task_id"]
     recent_entry = latest_entry(db, task_id)
     handoff = recent_entry if recent_entry and recent_entry["kind"] == "HANDOFF" else latest_entry(db, task_id, "HANDOFF")
@@ -101,7 +101,9 @@ def task_card(db, task, revision):
         "lifecycle": task["status"],
         "blocked": task["blocked"],
         "priority": task["priority"],
-        "revision": revision,
+        "revision": stored["revision"],
+        "pausedFromStatus": stored["paused_from_status"],
+        "tags": task["tags"],
         "updatedAt": task["updated_at"],
         "progress": {
             "summary": progress["summary"], "at": progress["recorded_at"],
@@ -125,9 +127,9 @@ def dashboard_category(task):
 
 def project_view(root, expected_id=None, *, dashboard=False):
     with open_project(root, expected_id) as (db, project):
-        revisions = {row["task_id"]: row["revision"] for row in db.execute(
-            "SELECT task_id, revision FROM tasks" if dashboard
-            else "SELECT task_id, revision FROM tasks WHERE archived = 0"
+        stored = {row["task_id"]: row for row in db.execute(
+            "SELECT task_id, revision, paused_from_status FROM tasks" if dashboard
+            else "SELECT task_id, revision, paused_from_status FROM tasks WHERE archived = 0"
         )}
         database = project_db(root)
         view = {
@@ -138,11 +140,11 @@ def project_view(root, expected_id=None, *, dashboard=False):
             "projectName": project["name"],
             "path": str(root),
             "writable": os.access(database, os.W_OK) and os.access(database.parent, os.W_OK | os.X_OK),
-            "tasks": [task_card(db, task, revisions[task["task_id"]]) for task in project_tasks(db)],
+            "tasks": [task_card(db, task, stored[task["task_id"]]) for task in project_tasks(db)],
         }
         if dashboard:
             archived = [
-                {**task_card(db, task, revisions[task["task_id"]]), "archived": True}
+                {**task_card(db, task, stored[task["task_id"]]), "archived": True}
                 for task in map(task_summary, db.execute(
                     tasks_sql(db) + " WHERE archived = 1 AND status = 'DONE' ORDER BY number"
                 ))

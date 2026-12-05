@@ -1,5 +1,5 @@
 {
-  "version": "gui-codex-v0.6.0",
-  "bundled_cli_version": "v0.9.0",
-  "skill_sha256": "17b619e6c3d9faf5e1776ce4f25d5af65f21a0f548bda13a72f447292d121a1e"
+  "version": "gui-codex-v0.7.0",
+  "bundled_cli_version": "v0.10.0",
+  "skill_sha256": "7cc4dd462e8f901680fd35ca10ebc0b57271261c8c4b59d8c1c68f8601e8075a"
 }

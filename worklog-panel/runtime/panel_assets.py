@@ -10,6 +10,8 @@ import re
 
 
 CONTRACT_VERSION = 2
+RUNTIME_BATCH = "worklog-schema5-v10"
+BATCH_ERROR = "workLog 插件与 CLI／Skill 批次不匹配，请同步更新后重新打开。"
 PANEL_FILE = Path("gui/panel.html")
 CONFIG_FILE = Path("gui-resource.json")
 UNAVAILABLE = "shared_resources_unavailable"
@@ -56,6 +58,15 @@ def render_panel(data, surface):
     if values != ["project"] or not start or not html.startswith(marker, start) or html[end] not in " \t\r\n\f>":
         raise SharedResourceError(UNAVAILABLE, "workLog 页面缺少有效的视图标记。请更新 workLog Skill。")
     return html[:start] + f'data-surface="{surface}"' + html[end:]
+
+
+def require_runtime_batch(skill):
+    try:
+        manifest = json.loads((skill / "scripts/release-version.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        manifest = None
+    if not isinstance(manifest, dict) or manifest.get("runtimeBatch") != RUNTIME_BATCH:
+        raise SharedResourceError(INCOMPATIBLE, BATCH_ERROR)
 
 
 def load_panel_assets(skill, surface):

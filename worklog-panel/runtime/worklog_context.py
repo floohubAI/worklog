@@ -6,12 +6,12 @@ from pathlib import PurePosixPath
 import re
 
 from worklog_store import (
-    CONTEXT_SCHEMA_VERSION, CONTEXT_VERSION, CURRENT_TASK_ACTIONS_SQL, KINDS, OPEN_TASK_STATES, SCHEMA_VERSION,
+    CONTEXT_SCHEMA_VERSION, CONTEXT_VERSION, CURRENT_TASK_ACTIONS_SQL, KINDS, OPEN_TASK_STATES, PROTOCOL_V2_SCHEMA_VERSION,
     TASK_ACTIONS,
     WorklogError, append_change, available_reopen_candidates, context_supported, effective_blockers,
     effective_todos, entry_refs, integer, json_text, latest_entry, open_run, origin, require_fields, require_project,
     require_task_state, run_history, schema_version, string_field, task_display_status,
-    task_lifecycle_history, task_position, task_row, task_view, timestamp, uid,
+    task_lifecycle_history, task_position, task_row, task_tags, task_view, timestamp, uid,
 )
 from worklog_summaries import project_tasks
 
@@ -244,7 +244,7 @@ def add_record(db, scope, task, source, raw, saved, at, *, automatic=False):
 
 
 def record(db, project, request, *, automatic=False):
-    if schema_version(db) < (SCHEMA_VERSION if automatic else CONTEXT_SCHEMA_VERSION):
+    if schema_version(db) < (PROTOCOL_V2_SCHEMA_VERSION if automatic else CONTEXT_SCHEMA_VERSION):
         raise WorklogError("upgrade_required", "Back up and explicitly upgrade before saving context records.")
     scope = choice(request, "scope", ("PROJECT", "TASK")) if "scope" in request else None
     if automatic and scope != "TASK":
@@ -270,7 +270,7 @@ def record(db, project, request, *, automatic=False):
     task, source = source_for(db, scope, request, automatic=automatic)
     task_id = task["task_id"] if task is not None else None
     before = None
-    if task_id is not None and schema_version(db) >= SCHEMA_VERSION:
+    if task_id is not None and schema_version(db) >= PROTOCOL_V2_SCHEMA_VERSION:
         before = {row["record_id"] for row in effective_blockers(db, task_id)}
     at = timestamp()
     saved = []
@@ -396,6 +396,9 @@ def context(db, project, task_key, root):
     ]
     if task_id:
         result["task"] = task_view(db, task)
+        if "paused_from_status" in task.keys():
+            result["task"]["tags"] = task_tags(db, task_id)
+            result["task"]["paused_from_status"] = task["paused_from_status"]
         result["task"]["display_status"] = task_display_status(task["status"], blockers)
         result["task"]["context_position"] = task_position(db, task_id)
         result["task"]["priority"] = task["priority"] if "priority" in task.keys() else None
