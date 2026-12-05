@@ -301,6 +301,52 @@ private func transaction(_ action: TransactionAction, home: URL?) throws -> Upda
                          permitsTimeout: action.permitsTimeout)
 }
 
+private struct ProjectUpgrade: Decodable {
+    let name: String
+    let project_path: String
+    let project_id: String
+    let data_generation: String
+    let schema_version: Int
+    let target_schema: Int
+    let backup_directory: String
+
+    var detail: String {
+        [name, project_path, "数据库版本　schema \(schema_version) → \(target_schema)",
+         "备份目录　\(backup_directory)"].joined(separator: "\n")
+    }
+
+    var upgradeArguments: [String] {
+        ["project-upgrade", "--project-path", project_path, "--project-id", project_id,
+         "--data-generation", data_generation, "--schema-version", String(schema_version),
+         "--target-schema", String(target_schema)]
+    }
+}
+
+private struct ProjectUpgradeStatus: Decodable {
+    let state: String
+    let projects: [ProjectUpgrade]?
+    let message: String?
+    let last_migration: ProjectUpgradeReceipt?
+}
+
+private struct ProjectUpgradeReceipt: Decodable {
+    let state: String
+    let message: String?
+    let backup_path: String?
+    let project_name: String?
+
+    var detail: String {
+        let backup = backup_path.map { "备份文件　\($0)" }
+        let fallback = state == "upgraded" ? "项目数据库已升级。" : "项目数据库升级未完成。"
+        return [message ?? fallback, backup].compactMap { $0 }.joined(separator: "\n")
+    }
+}
+
+private func readProjects(_ home: URL?) -> ProjectUpgradeStatus? {
+    try? runUpdateService("worklog_update_transaction.py", ["project-status"], home: home,
+                          permitsTimeout: true)
+}
+
 private func configureDetail(_ view: NSScrollView) {
     if let text = view.documentView as? NSTextView {
         text.isEditable = false
@@ -317,6 +363,9 @@ final class UpdateDetailApp: NSObject, NSApplicationDelegate, UNUserNotification
     private let retryButton = NSButton(title: "重试所选安装", target: nil, action: nil)
     private let retryPicker = NSPopUpButton()
     private let retryControls = NSStackView()
+    private let upgradeProjectButton = NSButton(title: "升级所选项目库", target: nil, action: nil)
+    private let projectPicker = NSPopUpButton()
+    private let projectControls = NSStackView()
     private let notificationButton = NSButton(title: "允许系统通知", target: nil, action: nil)
     private let notificationState = NSTextField(wrappingLabelWithString: "")
     private let detail = NSTextView.scrollableTextView()
@@ -324,6 +373,10 @@ final class UpdateDetailApp: NSObject, NSApplicationDelegate, UNUserNotification
     private var window: NSWindow?
     private var snapshot: UpdateSnapshot?
     private var receipt: UpdateTransaction?
+    private var projects: [ProjectUpgrade] = []
+    private var projectLookupMessage: String?
+    private var projectResult: String?
+    private var upgradingProject = false
     private var request: UUID?
     private var notice: String?
     private var previewText: String?
@@ -349,6 +402,13 @@ final class UpdateDetailApp: NSObject, NSApplicationDelegate, UNUserNotification
             retryPicker.setAccessibilityLabel("选择要重试的安装")
             retryPicker.cell?.lineBreakMode = .byTruncatingMiddle
             retryPicker.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            upgradeProjectButton.target = self
+            upgradeProjectButton.action = #selector(confirmProjectUpgrade)
+            projectPicker.target = self
+            projectPicker.action = #selector(showProject)
+            projectPicker.setAccessibilityLabel("选择要升级数据库的项目")
+            projectPicker.cell?.lineBreakMode = .byTruncatingMiddle
+            projectPicker.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             notificationButton.target = self
             notificationButton.action = #selector(requestPermission)
             let controls = NSStackView(views: [refreshButton, previewButton, notificationButton])
@@ -357,7 +417,11 @@ final class UpdateDetailApp: NSObject, NSApplicationDelegate, UNUserNotification
             retryControls.spacing = 8
             retryControls.addArrangedSubview(retryPicker)
             retryControls.addArrangedSubview(retryButton)
-            let layout = NSStackView(views: [controls, notificationState, detail, retryControls])
+            projectControls.orientation = .horizontal
+            projectControls.spacing = 8
+            projectControls.addArrangedSubview(projectPicker)
+            projectControls.addArrangedSubview(upgradeProjectButton)
+            let layout = NSStackView(views: [controls, notificationState, detail, projectControls, retryControls])
             layout.orientation = .vertical
             layout.alignment = .leading
             layout.spacing = 10
@@ -370,6 +434,7 @@ final class UpdateDetailApp: NSObject, NSApplicationDelegate, UNUserNotification
                 layout.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -16),
                 detail.widthAnchor.constraint(equalTo: layout.widthAnchor),
                 notificationState.widthAnchor.constraint(equalTo: layout.widthAnchor),
+                projectControls.widthAnchor.constraint(lessThanOrEqualTo: layout.widthAnchor),
                 retryControls.widthAnchor.constraint(lessThanOrEqualTo: layout.widthAnchor),
             ])
             configureDetail(detail)
@@ -384,6 +449,29 @@ final class UpdateDetailApp: NSObject, NSApplicationDelegate, UNUserNotification
     private var selectedRetry: UpdateTransaction.Item? {
         guard let id = retryPicker.selectedItem?.representedObject as? String else { return nil }
         return receipt?.items.first { $0.installation_id == id }
+    }
+
+    private var selectedProject: ProjectUpgrade? {
+        guard let path = projectPicker.selectedItem?.representedObject as? String else { return nil }
+        return projects.first { $0.project_path == path }
+    }
+
+    private func presentProjects(_ status: ProjectUpgradeStatus?) {
+        let previous = selectedProject?.project_path
+        if let status, status.state == "ready", let found = status.projects {
+            projects = found
+            projectLookupMessage = status.message
+        } else {
+            projects = []
+            projectLookupMessage = status?.message ?? "无法读取项目数据库的升级状态。请刷新后重试。"
+        }
+        projectPicker.removeAllItems()
+        for project in projects {
+            projectPicker.addItem(withTitle: "\(project.name) · \(project.project_path)")
+            projectPicker.lastItem?.representedObject = project.project_path
+            projectPicker.lastItem?.toolTip = project.project_path
+            if previous == project.project_path, let choice = projectPicker.lastItem { projectPicker.select(choice) }
+        }
     }
 
     private func present(_ result: UpdateTransaction) {
@@ -405,7 +493,16 @@ final class UpdateDetailApp: NSObject, NSApplicationDelegate, UNUserNotification
         retryControls.isHidden = retryPicker.numberOfItems == 0
         retryPicker.isEnabled = canUpdate
         retryButton.isEnabled = canUpdate && selectedRetry != nil
+        let canUpgradeProject = request == nil && receipt?.active != true
+        projectControls.isHidden = projects.isEmpty
+        projectPicker.isEnabled = canUpgradeProject
+        upgradeProjectButton.isEnabled = canUpgradeProject && selectedProject != nil
         var sections = [notice].compactMap { $0 }
+        if let projectResult { sections.append(projectResult) }
+        if let project = selectedProject {
+            sections.append("\(projects.count) 个项目需要升级数据库\n\n\(project.detail)")
+        }
+        if let projectLookupMessage { sections.append(projectLookupMessage) }
         if let previewText, !previewText.isEmpty { sections.append(previewText) }
         if let receipt {
             if receipt.state != "idle" { sections.append(receipt.status) }
@@ -447,6 +544,7 @@ final class UpdateDetailApp: NSObject, NSApplicationDelegate, UNUserNotification
         let home = detailHome
         DispatchQueue.global(qos: .userInitiated).async {
             let result = try? transaction(.status, home: home)
+            let projects = readProjects(home)
             // Wait for the active writer before inspecting installed files again.
             let status = result?.active == true ? nil : try? readStatus(home)
             DispatchQueue.main.async {
@@ -454,6 +552,10 @@ final class UpdateDetailApp: NSObject, NSApplicationDelegate, UNUserNotification
                 self.request = nil
                 if let status { self.snapshot = status }
                 if let result { self.present(result) }
+                if self.projectResult == nil, let last = projects?.last_migration, let name = last.project_name {
+                    self.projectResult = "\(name)\n\(last.detail)"
+                }
+                self.presentProjects(projects)
                 self.notice = result == nil ? "无法读取本机更新回执。请刷新后重试。" : nil
                 if status == nil, result?.active == false, self.snapshot == nil {
                     self.notice = "无法读取本机安装状态。请刷新后重试。"
@@ -515,6 +617,58 @@ final class UpdateDetailApp: NSObject, NSApplicationDelegate, UNUserNotification
         render(scrollToTop: true)
     }
 
+    @objc private func showProject() {
+        render(scrollToTop: true)
+    }
+
+    @objc private func confirmProjectUpgrade() {
+        guard upgradeProjectButton.isEnabled, let project = selectedProject, let window, window.isVisible,
+              let token = startRequest(nil) else { return }
+        let alert = NSAlert()
+        alert.messageText = "确认备份并升级项目数据库"
+        alert.informativeText = "workLog 会先备份所选项目，再升级数据库。旧版客户端可能无法打开升级后的数据库。"
+        alert.addButton(withTitle: "备份并升级").keyEquivalent = ""
+        alert.addButton(withTitle: "取消").keyEquivalent = "\u{1b}"
+        let details = NSTextView.scrollableTextView()
+        details.frame = NSRect(x: 0, y: 0, width: 510, height: 120)
+        configureDetail(details)
+        (details.documentView as? NSTextView)?.string = project.detail
+        alert.accessoryView = details
+        alert.beginSheetModal(for: window) { response in
+            guard self.request == token else { return }
+            if response == .alertFirstButtonReturn {
+                self.upgradeProject(project, token: token)
+            } else {
+                self.request = nil
+                self.notice = "已取消项目数据库升级。"
+                self.render()
+            }
+        }
+    }
+
+    private func upgradeProject(_ project: ProjectUpgrade, token: UUID) {
+        upgradingProject = true
+        notice = "正在备份并升级项目数据库…"
+        projectResult = nil
+        render(scrollToTop: true)
+        let home = detailHome
+        DispatchQueue.global(qos: .userInitiated).async {
+            let response: ProjectUpgradeReceipt? = try? runUpdateService(
+                "worklog_update_transaction.py", project.upgradeArguments, home: home, permitsTimeout: false)
+            let projects = readProjects(home)
+            DispatchQueue.main.async {
+                guard self.request == token else { return }
+                self.upgradingProject = false
+                self.request = nil
+                self.notice = nil
+                let result = response?.detail ?? "未收到数据库升级回执。请核对项目数据库状态及备份目录。"
+                self.projectResult = "\(project.name)\n\(result)"
+                self.presentProjects(projects)
+                self.render(scrollToTop: true)
+            }
+        }
+    }
+
     @objc private func retry() {
         guard retryButton.isEnabled, let item = selectedRetry,
               let receipt, let plan = receipt.validPlanID, !receipt.retryScope(for: item).isEmpty else { return }
@@ -527,6 +681,7 @@ final class UpdateDetailApp: NSObject, NSApplicationDelegate, UNUserNotification
         let home = detailHome
         DispatchQueue.global(qos: .userInitiated).async {
             let result = try? transaction(action, home: home)
+            let projects = readProjects(home)
             let status = result?.active == true ? nil : try? readStatus(home)
             DispatchQueue.main.async {
                 guard self.request == token else { return }
@@ -534,6 +689,7 @@ final class UpdateDetailApp: NSObject, NSApplicationDelegate, UNUserNotification
                 self.notice = result == nil ? "未收到操作回执。请刷新查看本机保存的结果。" : nil
                 if let result { self.present(result) }
                 if let status { self.snapshot = status }
+                self.presentProjects(projects)
                 self.render()
                 self.readAgainWhileActive()
             }
@@ -646,7 +802,7 @@ final class UpdateDetailApp: NSObject, NSApplicationDelegate, UNUserNotification
         return false
     }
 
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { !upgradingProject }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                 withCompletionHandler completionHandler: @escaping () -> Void) {

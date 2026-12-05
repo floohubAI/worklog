@@ -1,6 +1,6 @@
 # 安装 workLog Codex GUI
 
-`gui-codex-v0.7.0` 完整包随附 workLog CLI／Skill `v0.10.0`。在 macOS 上需要 Python 3.9 或以上以及支持插件安装的 Codex 桌面端。 [仓库 Marketplace 安装及迁移](https://github.com/floohubAI/worklog/blob/gui-codex-v0.7.0/gui/codex/README.md#仓库-marketplace)
+`gui-codex-v0.7.1` 完整包随附 workLog CLI／Skill `v0.10.1`。在 macOS 上需要 Python 3.9 或以上以及支持插件安装的 Codex 桌面端。 [仓库 Marketplace 安装及迁移](https://github.com/floohubAI/worklog/blob/gui-codex-v0.7.1/gui/codex/README.md#仓库-marketplace)
 
 ## 本地安装
 

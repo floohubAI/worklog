@@ -7,13 +7,15 @@
 在代码仓根目录运行以下命令。请指定本批次的正式 CLI／Skill ZIP。
 
 ```sh
-python3 -B gui/agy/build_local.py --version 0.1.0 \
-  --skill /path/to/worklog-skill-v0.10.0.zip --output-dir /path/to/local-packages
+python3 -B gui/agy/build_local.py --version 0.1.1 \
+  --skill /path/to/worklog-skill-v0.10.1.zip --output-dir /path/to/local-packages
 ```
 
-程序会检查公共资源契约、页面摘要、schema 5 迁移文件和运行时批次，生成 `worklog-agy-0.1.0-local.zip`。安装包内的 `skill.zip` 保留传入文件的原始字节。
+程序会检查公共资源契约、页面摘要、schema 5 迁移文件和运行时批次，生成 `worklog-agy-0.1.1-local.zip`。安装包内的 `skill.zip` 保留传入文件的原始字节。
 
 ## 安装、升级和卸载
+
+Agy 0.1.1 与公共 CLI／Skill v0.10.1 配套。若 Agy 安装器管理现有公共 Skill，可用本包的升级命令一起更新。若公共 Skill 由其他客户端维护，请先将它更新到正式 v0.10.1，再用本包升级 Agy。
 
 需要 Python 3、已安装的 Antigravity App，以及独立的官方 `agy` CLI。用 `agy plugin --help` 检查命令可用。请完全退出 Antigravity，把本地安装 ZIP 解压到空目录，再进入该目录。目标用户目录必须先创建，并在每次调用中明确指定。如果 `agy` 未加入 PATH，请在命令后加 `--agy /absolute/path/to/agy`。
 

@@ -394,8 +394,11 @@
     }
     if (!result?.message) return "";
     if (panelLanguage === "en" && result.code === "unsupported_schema" && Array.isArray(result.supportedSchemas)) {
-      return 'Project database schema ' + result.schemaVersion + ' is unsupported. Supported schemas: '
+      const version = 'Project database schema ' + result.schemaVersion + ' is unsupported. Supported schemas: '
         + result.supportedSchemas.join(", ") + '.';
+      return result.supportedSchemas.length && result.schemaVersion > 0 && result.schemaVersion < Math.min(...result.supportedSchemas)
+        ? version + ' On macOS, select the registered project in workLog Update Details and confirm the upgrade. You can also use the CLI backup and upgrade commands.'
+        : version;
     }
     return t(result.message);
   }

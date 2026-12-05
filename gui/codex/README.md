@@ -38,7 +38,7 @@ python3 -B gui/codex/marketplace.py install --migrate
 
 ## 构建完整包
 
-ZIP 安装方式继续提供。[下载 Codex ZIP 安装脚本](https://github.com/floohubAI/worklog/releases/download/gui-codex-v0.7.0/install-codex.sh) · [核对 SHA256SUMS](https://github.com/floohubAI/worklog/releases/download/gui-codex-v0.7.0/SHA256SUMS)
+ZIP 安装方式继续提供。[下载 Codex ZIP 安装脚本](https://github.com/floohubAI/worklog/releases/download/gui-codex-v0.7.1/install-codex.sh) · [核对 SHA256SUMS](https://github.com/floohubAI/worklog/releases/download/gui-codex-v0.7.1/SHA256SUMS)
 
 在 workLog 仓库根目录运行以下命令。
 
@@ -51,10 +51,10 @@ python3 -B gui/codex/build_local.py
 准备 GitHub Release 附件时，运行以下命令。
 
 ```sh
-python3 -B gui/codex/build_local.py --release-assets --output-dir dist/gui-codex-v0.7.0
+python3 -B gui/codex/build_local.py --release-assets --output-dir dist/gui-codex-v0.7.1
 ```
 
-该目录包含 `worklog-codex-gui-v0.7.0-full.zip`、`install-codex.sh` 和 `SHA256SUMS`。发布时把三份文件附到同一个 `gui-codex-v0.7.0` Release。下载脚本固定使用该版本和本次生成的 ZIP 校验值。
+该目录包含 `worklog-codex-gui-v0.7.0-full.zip`、`install-codex.sh` 和 `SHA256SUMS`。发布时把三份文件附到同一个 `gui-codex-v0.7.1` Release。下载脚本固定使用该版本和本次生成的 ZIP 校验值。
 
 ## 验证
 

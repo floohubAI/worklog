@@ -17,11 +17,13 @@ import worklog_update as updates
 import worklog_update_execution as execution
 import worklog_update_sources as sources
 from worklog_schedule import DSH_PACKAGE, CODEX_PLUGIN
+from worklog_upgrade import PROJECT_READ_ERRORS, project_migration_candidates, upgrade_registered_project
 from worklog_weekly import read_json, save_json
 
 
 ORDER = ("cli", "codex", "opencode", "dsh")
 RECEIPT = "update-transaction.json"
+PROJECT_RECEIPT = "update-project-migration.json"
 PREVIEW = "update-preview.json"
 LOCK = "update-transaction.lock"
 BACKUPS = "update-transaction-backups"
@@ -786,31 +788,70 @@ def retry(plan_id, key, home, directory, fd):
     return public_receipt(record)
 
 
+def project_status(home, directory):
+    response = project_migration_candidates(home)
+    try:
+        receipt = read_json(directory / PROJECT_RECEIPT, None)
+        if receipt is not None and (
+            not isinstance(receipt, dict) or receipt.get("state") not in ("upgraded", "failed")
+            or not all(isinstance(receipt.get(key), str) for key in ("project_name", "message", "backup_path"))
+        ):
+            raise ValueError("Invalid project migration receipt.")
+        response["last_migration"] = receipt
+    except (OSError, ValueError):
+        response["message"] = (response.get("message", "") + " 无法读取上次升级回执。").strip()
+    return response
+
+
+def migrate_project(home, directory, args):
+    record = read_record(directory / RECEIPT)
+    if record is not None and record["active"] is not None:
+        return {"state": "busy", "message": "请先完成或恢复中断的软件更新，再升级项目数据库。"}
+    response = upgrade_registered_project(home, args.project_path, args.project_id,
+                                          args.data_generation, args.schema_version, args.target_schema)
+    if response.get("backup_path"):
+        try:
+            save_json(directory / PROJECT_RECEIPT, response)
+        except OSError:
+            response["message"] += " 无法保存升级回执，请记下备份路径。"
+    return response
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("status", "preview", "apply", "retry"):
+    for name in ("status", "preview", "apply", "retry", "project-status", "project-upgrade"):
         commands.add_parser(name).add_argument("--home", type=Path, required=True)
     commands.choices["apply"].add_argument("--plan", required=True)
     commands.choices["retry"].add_argument("--plan", required=True)
     commands.choices["retry"].add_argument("--installation-id", required=True)
+    project = commands.choices["project-upgrade"]
+    project.add_argument("--project-path", required=True)
+    project.add_argument("--project-id", required=True)
+    project.add_argument("--data-generation", required=True)
+    project.add_argument("--schema-version", type=int, required=True)
+    project.add_argument("--target-schema", type=int, required=True)
     args = parser.parse_args(argv)
     try:
         home = args.home.expanduser().resolve(strict=True)
         directory = scoped(updates.update_directory(home), home)
         if args.command == "status":
             response = status(home, directory)
+        elif args.command == "project-status":
+            response = project_status(home, directory)
         else:
             with transaction_lock(directory) as fd:
                 if args.command == "preview":
                     response = preview(home, directory)
                 elif args.command == "apply":
                     response = apply(args.plan, home, directory, fd)
+                elif args.command == "project-upgrade":
+                    response = migrate_project(home, directory, args)
                 else:
                     response = retry(args.plan, args.installation_id, home, directory, fd)
     except Busy:
         response = result("busy", message="另一个 workLog 更新操作正在执行。")
-    except ERRORS as error:
+    except (*ERRORS, *PROJECT_READ_ERRORS) as error:
         response = result("unavailable", message=str(error) or "无法读取或执行本机更新。")
     print(json.dumps(response, ensure_ascii=False))
     return int(response["state"] == "unavailable")

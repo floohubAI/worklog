@@ -17,7 +17,7 @@ workLog turns information scattered across your chats with an agent into tasks, 
 - **Open materials from task history.** Open a web link or a local file from the original record in the Dashboard or Project Sidebar. The Materials section also lets you open an item or jump to each source record. Copy the original path if a file moved or a relative path has no base directory. [Open task materials (Chinese)](docs/user-guide.md#打开任务历史中的资料)
 - **Record work from ordinary chats.** Automatic recording is off by default. Once you explicitly authorize a project, Codex, DeepSeek Harness, and OpenCode chats in a bound directory under the same macOS account can save new progress, concrete to-dos, and actual blockers to the relevant open task. You can revoke access at any time. Completing a task still requires separate confirmation. [Set up or revoke access (Chinese)](docs/user-guide.md#在普通聊天中自动记录工作成果)
 - **Check for and install updates on macOS.** Check components in the Dashboard or Project Sidebar, then open the update details to review available targets. Background checks can send a system notification with your permission. The updater previews the changes and waits for confirmation before installing. [Update controls and supported channels (Chinese)](docs/user-guide.md#6-检查更新与升级)
-- **Keep using existing projects.** The v0.10.0 CLI supports schemas 4 and 5. The new GUI requires schema 5 and the matching CLI/Skill release. The public read-only protocol remains 2.0.
+- **Keep using existing projects.** The v0.10.1 CLI supports schemas 4 and 5. The new GUI requires schema 5 and the matching CLI/Skill release. The public read-only protocol remains 2.0.
 
 ## Highlights from the previous release
 
@@ -41,11 +41,11 @@ Choose the installation for your client. On macOS, you can use the unified insta
 
 | Component | Release | Installation |
 | --- | --- | --- |
-| General-purpose CLI and Skill | [v0.10.0](https://github.com/floohubAI/worklog/releases/tag/v0.10.0) | [Run the installer](#cli-edition-general-purpose-skill) on macOS or Linux |
-| Codex GUI | [0.7.0](https://github.com/floohubAI/worklog/releases/tag/gui-codex-v0.7.0) | [Install from the repository Marketplace](#gui-edition-codex-desktop) or use the full installer |
+| General-purpose CLI and Skill | [v0.10.1](https://github.com/floohubAI/worklog/releases/tag/v0.10.1) | [Run the installer](#cli-edition-general-purpose-skill) on macOS or Linux |
+| Codex GUI | [0.7.1](https://github.com/floohubAI/worklog/releases/tag/gui-codex-v0.7.1) | [Install from the repository Marketplace](#gui-edition-codex-desktop) or use the full installer |
 | DSH plugin | [0.5.0](https://github.com/floohubAI/worklog/releases/tag/dsh-v0.5.0) | [Install from npm or the GitHub TGZ](#deepseek-harness-desktop-plugin). Both include the CLI and Skill. |
 | OpenCode GUI | [0.5.0](https://github.com/floohubAI/worklog/releases/tag/gui-opencode-v0.5.0) | Install the shared CLI and Skill, then [install from the Git subdirectory](#opencode-desktop-plugin) |
-| Antigravity (Agy) plugin | [0.1.0](https://github.com/floohubAI/worklog/releases/tag/agy-v0.1.0) | [Download the local installer](#antigravity-desktop-plugin). It includes the CLI and Skill. |
+| Antigravity (Agy) plugin | [0.1.1](https://github.com/floohubAI/worklog/releases/tag/agy-v0.1.1) | [Download the local installer](#antigravity-desktop-plugin). It includes the CLI and Skill. |
 
 ### CLI edition (general-purpose Skill)
 
@@ -67,7 +67,7 @@ codex plugin marketplace add https://github.com/floohubAI/worklog.git --ref code
 codex plugin add worklog-codex@worklog-codex --json
 ```
 
-Restart Codex when installation finishes. Open **workLog Dashboard** from the app list in the main sidebar, or open the workLog Project Sidebar on the right of a local project chat. The user guide covers migration from the previous ZIP installation and installation from the full package. [Installation and migration (Chinese)](docs/user-guide.md#在-macos-上安装-codex-gui) · [Codex GUI 0.7.0 full package](https://github.com/floohubAI/worklog/releases/tag/gui-codex-v0.7.0)
+Restart Codex when installation finishes. Open **workLog Dashboard** from the app list in the main sidebar, or open the workLog Project Sidebar on the right of a local project chat. The user guide covers migration from the previous ZIP installation and installation from the full package. [Installation and migration (Chinese)](docs/user-guide.md#在-macos-上安装-codex-gui) · [Codex GUI 0.7.1 full package](https://github.com/floohubAI/worklog/releases/tag/gui-codex-v0.7.1)
 
 ### DeepSeek Harness desktop plugin
 
@@ -82,7 +82,7 @@ Installing a DSH update from public npm through workLog Updates requires a stand
 
 ### OpenCode desktop plugin
 
-Install CLI and Skill v0.10.0 to `~/.agents/skills/worklog/`, then use the `opencode` command bundled with Desktop to install from the release tag. [Installation guide (Chinese)](docs/user-guide.md#在-opencode-桌面安装-gui)
+Install CLI and Skill v0.10.1 to `~/.agents/skills/worklog/`, then use the `opencode` command bundled with Desktop to install from the release tag. [Installation guide (Chinese)](docs/user-guide.md#在-opencode-桌面安装-gui)
 
 ```sh
 opencode plugin add 'github:floohubAI/worklog#gui-opencode-v0.5.0::path:gui/opencode'
