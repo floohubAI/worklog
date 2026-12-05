@@ -10,8 +10,8 @@ from tempfile import NamedTemporaryFile
 from worklog_store import WorklogError, connect, json_text, metadata, project_db, require_project_id
 
 
-def registry_path():
-    return Path.home() / ".local" / "share" / "worklog" / "projects.json"
+def registry_path(home=None):
+    return (Path.home() if home is None else Path(home)) / ".local" / "share" / "worklog" / "projects.json"
 
 
 def read_registry(path):
@@ -41,8 +41,8 @@ def read_registry(path):
 
 
 @contextmanager
-def locked_registry():
-    path = registry_path()
+def locked_registry(home=None):
+    path = registry_path(home)
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     # Lock a separate file so replacing the JSON cannot give another writer a different lock.
     fd = os.open(path.with_suffix(".lock"), os.O_CREAT | os.O_RDWR, 0o600)

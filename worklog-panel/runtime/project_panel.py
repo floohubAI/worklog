@@ -27,8 +27,12 @@ class PanelError(Exception):
 class UnsupportedSchema(PanelError):
     def __init__(self, version):
         self.version = version
+        if 0 < version < SCHEMA_VERSION:
+            help_text = "在 macOS 上，可从 workLog 更新详情选择已登记项目并确认升级。也可使用 CLI 的 backup 和 upgrade。"
+        else:
+            help_text = "请核对项目库版本，并使用与它兼容的插件和 CLI／Skill。"
         super().__init__(
-            f"项目数据库 schema 为 {version}，当前支持 schema {SCHEMA_VERSION}。请同步更新插件和 CLI／Skill，并核对项目库版本。",
+            f"项目数据库 schema 为 {version}，当前支持 schema {SCHEMA_VERSION}。{help_text}",
             "unsupported_schema",
         )
 
