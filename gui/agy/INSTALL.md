@@ -25,7 +25,7 @@ python3 -B install.py install --home "$HOME"
 
 安装器调用 `agy plugin install`，再以 `agy plugin list --json` 的实际登记路径、版本和已安装文件核对结果。Agy 插件位于目标 HOME 的 `.gemini/config/plugins/worklog`。Agy 的插件清单会列出 `worklog` MCP 服务和同名的聊天 Skill。聊天 Skill 读取公共 Skill 的说明并调用同一份 CLI。见 [Antigravity 官方插件命令](https://antigravity.google/docs/marketplace/)。
 
-重新打开 Antigravity 后，从插件列表打开 Dashboard，从聊天侧栏打开 workLog。Agy 聊天开始处理请求后提供工作目录。侧栏在可确认唯一 workLog 项目时自动选择，也可以手动选择已登记项目。尚无工作目录信息的聊天仍可以手动选择。升级时退出 Antigravity，进入新版 ZIP 的解压目录，继续使用同一个 HOME。重复安装同一版本可直接复用。
+重新打开 Antigravity 后，从插件列表打开 Dashboard，从聊天侧栏打开 workLog。Agy 聊天开始处理请求后提供工作目录。侧栏在可确认唯一 workLog 项目时直接显示任务。需要手动选择时，展开「选择项目」。任务已显示后，可以从侧栏底部展开「切换项目」。升级时退出 Antigravity，进入新版 ZIP 的解压目录，继续使用同一个 HOME。重复安装同一版本可直接复用。
 
 普通聊天的自动跟进沿用工作目录的 workLog 授权。启用后，聊天按项目规则保存确有依据的进展、待办和阻塞，历史来源使用 Agy 的真实会话 UUID。单独打开侧栏或选择项目不会授权聊天自动写入。
 

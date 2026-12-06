@@ -4,6 +4,7 @@
   const surface = document.documentElement.dataset.surface;
   const sidebar = surface === "project";
   const chooser = document.querySelector("#chooser");
+  const projectAction = document.querySelector("#project-action");
   const select = document.querySelector("#project");
   const status = document.querySelector("#status");
   const packed = document.querySelector("#shared-panel").textContent.trim();
@@ -64,7 +65,9 @@
     const policy = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'";
     const html = sharedPanel.replace(/(<html\s[^>]*?)data-surface="project"/i, '$1data-surface="' + surface + '"');
     frame.srcdoc = html.replace("<head>", '<head><meta http-equiv="Content-Security-Policy" content="' + policy + '">');
-    document.body.append(frame);
+    chooser.before(frame);
+    chooser.open = false;
+    projectAction.textContent = "切换项目";
     showStatus("");
   }
 
@@ -85,7 +88,7 @@
         const result = await call("worklog_agy_autoselect", { viewId: view });
         if (closed || suspended || generation !== current || select.value) return;
         const projectId = result?.structuredContent?.autoProjectId;
-        if (projectId) {
+        if (projectId && !chooser.open) {
           select.value = projectId;
           mount();
           return;
@@ -103,7 +106,7 @@
     clearFrame();
     closeView(view);
     view = undefined;
-    showStatus("请重新选择项目。");
+    showStatus("正在读取 workLog 项目…");
   }
 
   function updateVisibility() {
@@ -122,6 +125,8 @@
     view = undefined;
     epoch = 0;
     chooser.hidden = true;
+    chooser.open = false;
+    projectAction.textContent = "选择项目";
     select.replaceChildren(new Option("请选择项目", ""));
     showStatus("正在读取 workLog 项目…");
     try {
@@ -138,13 +143,13 @@
         return;
       }
       for (const project of data.projects) select.add(new Option(project.name, project.id));
-      chooser.hidden = false;
+      chooser.hidden = data.projects.length === 0;
       if (data.autoProjectId) {
         select.value = data.autoProjectId;
         mount();
         return;
       }
-      showStatus(data.projects.length ? "" : "尚无已登记的 workLog 项目。");
+      showStatus(data.projects.length ? "尚未识别当前项目。" : "尚无已登记的 workLog 项目。");
       if (data.projects.length) waitForProject(current);
     } catch (error) {
       if (current === generation) showStatus(error.message);
@@ -155,6 +160,8 @@
     if (!view || closed || suspended || !sidebar) return;
     if (!select.value) return begin();
     clearFrame();
+    if (document.activeElement === select) projectAction.focus();
+    chooser.open = false;
     const current = generation;
     showStatus("正在读取项目…");
     try {
@@ -167,6 +174,7 @@
     } catch (error) {
       if (current === generation) {
         select.value = "";
+        projectAction.textContent = "选择项目";
         showStatus(error.message);
       }
     }
