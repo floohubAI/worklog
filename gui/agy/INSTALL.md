@@ -15,7 +15,7 @@ python3 -B gui/agy/build_local.py --version 0.90.0 \
 
 ## 安装、升级和卸载
 
-Agy 0.1.2 与公共 CLI／Skill v0.10.2 配套。若 Agy 安装器管理现有公共 Skill，可用本包的升级命令一起更新。若公共 Skill 由其他客户端维护，请先将它更新到同批版本，再用本包升级 Agy。
+Agy 0.1.3 与公共 CLI／Skill v0.10.3 配套。若 Agy 安装器管理现有公共 Skill，可用本包的升级命令一起更新。若公共 Skill 由其他客户端维护，请先将它更新到同批版本，再用本包升级 Agy。
 
 需要 Python 3、已安装的 Antigravity App，以及独立的官方 `agy` CLI。用 `agy plugin --help` 检查命令可用。请完全退出 Antigravity，把本地安装 ZIP 解压到空目录，再进入该目录。目标用户目录必须先创建，并在每次调用中明确指定。如果 `agy` 未加入 PATH，请在命令后加 `--agy /absolute/path/to/agy`。
 
