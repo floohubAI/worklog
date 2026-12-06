@@ -1,0 +1,10 @@
+{
+  "worklog-workspace": {
+    "PreInvocation": [
+      {"type": "command", "command": "python3 -B ./session.py"}
+    ],
+    "Stop": [
+      {"type": "command", "command": "python3 -B ./session.py"}
+    ]
+  }
+}

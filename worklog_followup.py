@@ -425,9 +425,14 @@ def require_automatic_target(config, work_dir, target):
 def automatic_record(project_path, work_dir, request):
     sources = [(client, session) for client, variable in SESSION_VARIABLES.items()
                if (session := os.environ.get(variable))]
-    if len(sources) != 1 or sources[0] != (request.get("client"), request.get("session_id")):
+    if len(sources) != 1:
         raise WorklogError("invalid_followup_source", "Use the single native host session that matches the request.")
+    return automatic_record_from_host(project_path, work_dir, request, sources[0])
 
+
+def automatic_record_from_host(project_path, work_dir, request, host_source):
+    if host_source != (request.get("client"), request.get("session_id")):
+        raise WorklogError("invalid_followup_source", "Use the single native host session that matches the request.")
     target, _ = work_root(project_path)
     with config_transaction(writing=True, create=False) as config:
         require_automatic_target(config, work_dir, target)

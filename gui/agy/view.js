@@ -78,6 +78,25 @@
     if (viewId) void call("worklog_agy_close", { viewId }).catch(() => {});
   };
 
+  function waitForProject(current) {
+    setTimeout(async () => {
+      if (closed || suspended || generation !== current || select.value) return;
+      try {
+        const result = await call("worklog_agy_autoselect", { viewId: view });
+        if (closed || suspended || generation !== current || select.value) return;
+        const projectId = result?.structuredContent?.autoProjectId;
+        if (projectId) {
+          select.value = projectId;
+          mount();
+          return;
+        }
+        if (result?.structuredContent?.state === "ready") waitForProject(current);
+      } catch {
+        // The next open will establish a fresh view if the host connection is gone.
+      }
+    }, 3000);
+  }
+
   function invalidate() {
     chooser.hidden = true;
     select.value = "";
@@ -120,7 +139,13 @@
       }
       for (const project of data.projects) select.add(new Option(project.name, project.id));
       chooser.hidden = false;
+      if (data.autoProjectId) {
+        select.value = data.autoProjectId;
+        mount();
+        return;
+      }
       showStatus(data.projects.length ? "" : "尚无已登记的 workLog 项目。");
+      if (data.projects.length) waitForProject(current);
     } catch (error) {
       if (current === generation) showStatus(error.message);
     }
@@ -167,6 +192,10 @@
       result = { isError: true, structuredContent: { state: "unavailable", message: error.message } };
     }
     if (current !== generation) return;
+    if (result?.structuredContent?.code === "project_context_changed") {
+      void begin();
+      return;
+    }
     toFrame(first ? { method: "ui/notifications/tool-result", params: result } : { id, result });
   }
 
