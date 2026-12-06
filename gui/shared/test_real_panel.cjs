@@ -58,7 +58,7 @@ withRealPanel(chromium, async h => {
 
   // Keep a full second page so scroll and expansion restoration have observable values.
   for (let n = 0; n < 40; n++) h.write(alpha, "task-create", {title: "Pagination " + n});
-  const archived = h.write(alpha, "task-create", {title: "Archived release"}).task;
+  const archived = h.write(alpha, "task-create", {title: "Archived release", tags: ["发布归档"]}).task;
   const archivedContext = h.cli(alpha, ["context", "--task", archived.task_id]).result.task;
   const evidence = h.write(alpha, "record", {scope: "TASK", task_id: archived.task_id,
     expected_revision: archived.revision, expected_context_position: archivedContext.context_position,
@@ -90,6 +90,15 @@ withRealPanel(chromium, async h => {
   await board.frame.locator("#dashboard-project-rows tr").filter({hasText:"Alpha"}).locator('[data-category="done"]').click();
   await row(board.frame, alpha, archived).waitFor();
   assert.equal(task(alpha, archived.task_id).archived, true);
+  const archivedTagTrigger = row(board.frame, alpha, archived).getByRole("button", {name:archived.number + " 查看全部标签"});
+  await archivedTagTrigger.click();
+  const archivedTagMenu = board.frame.locator("#status-menu:popover-open");
+  await archivedTagMenu.getByRole("button", {name:"筛选标签 #发布归档", exact:true}).waitFor();
+  assert.equal(await archivedTagMenu.locator("input, .hash-remove").count(), 0);
+  await archivedTagMenu.getByRole("button", {name:"筛选标签 #发布归档", exact:true}).click();
+  await row(board.frame, alpha, archived).waitFor();
+  assert.equal(await board.frame.locator("#page-task-count").textContent(), "1");
+  await board.frame.locator("#hash-clear").click();
 
   const reportReceived = latch(), deliverReport = latch();
   h.intercept(async (request, dispatch) => {

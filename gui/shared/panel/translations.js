@@ -2,7 +2,6 @@
     "请同步更新 workLog 插件和 CLI／Skill，然后重新打开面板。": "Update the workLog plugin and CLI/Skill together, then reopen the panel.",
     "已保存任务标签。": "Task tags saved.",
     "例如：整理报价单 #售前 #客户A": "Example: Prepare quote #sales #clientA",
-    "＋ 标签": "+ Tag",
     "查看全部标签": "View all tags",
     "添加标签": "Add tag",
     "这些标签已在任务上。": "The task already has these tags.",

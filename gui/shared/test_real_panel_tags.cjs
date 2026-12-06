@@ -37,6 +37,24 @@ async function setPriority(frame, project, task, priority) {
   await frame.locator('#status-menu button[data-priority="' + priority + '"]').click();
   await frame.locator("#refresh:enabled").waitFor();
 }
+async function checkCompactRow(card, expectTruncatedTitle) {
+  const layout = await card.locator(".task-heading").evaluate(heading => {
+    const title = heading.querySelector(".task-title");
+    const tag = heading.querySelector(".hash-task-edit");
+    const time = heading.querySelector(".task-updated");
+    const midpoint = node => (node.offsetHeight / 2) + node.getBoundingClientRect().top;
+    return {
+      height: heading.getBoundingClientRect().height,
+      aligned: Math.abs(midpoint(title) - midpoint(tag)) < 1 && Math.abs(midpoint(tag) - midpoint(time)) < 1,
+      tagBeforeTime: tag.nextElementSibling === time && tag.getBoundingClientRect().right < time.getBoundingClientRect().left,
+      truncatedTitle: title.scrollWidth > title.clientWidth,
+    };
+  });
+  assert.equal(layout.height, 38);
+  assert.ok(layout.aligned);
+  assert.ok(layout.tagBeforeTime);
+  if (expectTruncatedTitle) assert.ok(layout.truncatedTitle);
+}
 
 withRealPanel(chromium, async h => {
   const [alpha,beta] = h.projects;
@@ -106,25 +124,39 @@ withRealPanel(chromium, async h => {
     const input = frame.locator("#status-menu input");
     await input.fill("＃报价-1 #r_2 报价-1");
     await input.press("Enter");
-    await card.getByRole("button", {name:"查看全部标签"}).waitFor();
-    await card.getByRole("button", {name:"查看全部标签"}).click();
+    await frame.locator("#refresh:enabled").waitFor();
+    await card.locator(".hash-task-edit").click();
     await frame.locator("#status-menu").getByRole("button", {name:"添加标签 #计划",exact:true}).click();
     await frame.locator("#refresh:enabled").waitFor();
     assert.deepEqual(read(project,item).tags, ["售前","客户A","报价-1","r_2","计划"]);
-    assert.equal(await card.locator(".hash-chip").count(), 2);
-    assert.equal(await card.getByRole("button",{name:"查看全部标签"}).innerText(), "+3");
+    assert.equal(await card.locator(".hash-chip").count(), 0);
+    assert.equal(await card.locator(".hash-task-edit[data-tagged]").innerText(), "#");
     await card.locator(".hash-task-edit").click();
+    assert.equal(await frame.locator("#status-menu .hash-assigned").count(), 5);
+    assert.equal(await card.locator(".task-toggle").getAttribute("aria-expanded"), "false");
     await frame.locator("#status-menu").getByRole("button",{name:"筛选标签 #客户A",exact:true}).click();
     assert.ok(read(project,item).tags.includes("客户A"));
-    await frame.locator("#hash-clear").click();
-    await card.locator('[data-tag="客户A"]').click();
-    assert.ok(read(project,item).tags.includes("客户A"));
+    assert.equal(await frame.locator("#hash-selections button").count(), 1);
     await frame.locator("#hash-clear").click();
     await setPriority(frame, project, item, "p1");
   }
   assert.deepEqual(read(alpha,old).tags, []);
-  assert.equal(await row(side,alpha,old).locator(".hash-task-edit").innerText(), "＋ 标签");
   await board.locator("#project-filter").selectOption("");
+  for (const frame of [side, board]) {
+    const addFirst = row(frame,alpha,old).getByRole("button", {name:old.number + " 添加标签", exact:true});
+    assert.equal(await addFirst.innerText(), "#");
+  }
+  const newTag = "首个标签";
+  await row(board,alpha,old).locator(".hash-task-edit").click();
+  await board.locator("#status-menu input").fill(newTag);
+  await board.locator("#status-menu").getByRole("button", {name:"添加", exact:true}).click();
+  await row(board,alpha,old).locator(".hash-task-edit[data-tagged]").waitFor();
+  assert.deepEqual(read(alpha,old).tags, [newTag]);
+  await refresh(side);
+  await row(side,alpha,old).locator(".hash-task-edit[data-tagged]").click();
+  await side.locator("#status-menu").getByRole("button", {name:"移除标签 #" + newTag, exact:true}).click();
+  await row(side,alpha,old).locator(".hash-task-edit:not([data-tagged])").waitFor();
+  assert.deepEqual(read(alpha,old).tags, []);
   await refresh(board);
   await board.locator("#hash-trigger").click();
   await board.locator("#hash-search").fill("客户");
@@ -153,7 +185,7 @@ withRealPanel(chromium, async h => {
     await frame.locator('#priority-filters button[data-priority="all"]').click();
   }
 
-  await row(side,alpha,a).getByRole("button",{name:"查看全部标签"}).click();
+  await row(side,alpha,a).locator(".hash-task-edit").click();
   await side.locator("#status-menu").getByRole("button",{name:"移除标签 #计划",exact:true}).click();
   await side.locator("#refresh:enabled").waitFor();
   assert.equal(read(alpha,a).tags.includes("计划"),false);
@@ -171,7 +203,7 @@ withRealPanel(chromium, async h => {
   seed(beta, "Beta tag catalog", [...projectTags, lateTag, "其他项目跟进"]);
   const first = "一个很长的侧栏标签";
   const second = "另一个很长的侧栏标签";
-  const sideTask = seed(alpha, "用于核对窄侧栏的长标题和第二行标签", [first, second]);
+  const sideTask = seed(alpha, "用于核对窄侧栏里的长任务标题截断以及标签与更新时间的对齐", [first, second]);
   const boardTask = seed(beta, "Verify reusable tag search", [first, second]);
   await refresh(side);
   await refresh(board);
@@ -192,15 +224,33 @@ withRealPanel(chromium, async h => {
     }
     await frame.locator("#refresh:enabled").waitFor();
     assert.deepEqual(read(project,item).tags, [first, second, lateTag]);
-    await card.getByRole("button", {name:"查看全部标签"}).click();
+    await card.locator(".hash-task-edit").click();
     await menu.locator("input").fill("项目跟进");
     assert.equal(await candidate.count(), 0);
     await menu.locator("input").press("Escape");
+    assert.equal(await card.locator(".hash-task-edit").getAttribute("aria-expanded"), "false");
+    await checkCompactRow(card, frame === side);
   }
 
-  assert.equal(await row(side,alpha,sideTask).locator(".hash-task-tags")
-    .evaluate(tags => getComputedStyle(tags).gridRowStart), "2");
-  console.log("PASS Both views search past the first seven reusable tags; sidebar keeps its second tag row");
+  console.log("PASS Both views show a single # before the timestamp and search past the first seven reusable tags");
+
+  h.intercept(async (request, dispatch) => {
+    const result = await dispatch();
+    if (request.name !== "open_worklog_codex_panel") return result;
+    const response = JSON.parse(result);
+    response.structuredContent.writable = false;
+    return JSON.stringify(response);
+  });
+  const readOnly = await h.open("project", {viewport:{width:320,height:650}});
+  assert.equal(await row(readOnly.frame,alpha,old).locator(".hash-task-edit").count(), 0);
+  await row(readOnly.frame,alpha,sideTask).getByRole("button", {name:sideTask.number + " 查看全部标签"}).click();
+  const readOnlyMenu = readOnly.frame.locator("#status-menu:popover-open");
+  assert.equal(await readOnlyMenu.locator(".hash-assigned").count(), 3);
+  assert.equal(await readOnlyMenu.locator("input, .hash-remove").count(), 0);
+  await readOnlyMenu.getByRole("button", {name:"筛选标签 #" + first, exact:true}).click();
+  assert.equal(await num(readOnly.frame), "1");
+  await readOnly.page.close();
+  h.intercept();
 
   for (let n=0; n<22; n++) seed(alpha,"Filler "+n);
   const last = seed(alpha,"Last matching task",["末页"]);
@@ -210,7 +260,7 @@ withRealPanel(chromium, async h => {
   assert.equal(await num(board), "1");
   await row(board,alpha,last).waitFor();
   assert.equal((await visibleRows(board)).length,1);
-  console.log("PASS Two surfaces: trailing tags, add/suggest/remove, +N, click targets, search/multiselect, exact AND/OR filters and pre-pagination, CLI readback");
+  console.log("PASS Two surfaces: trailing tags, add/suggest/remove, first-tag state, search/multiselect, exact AND/OR filters and pre-pagination, CLI readback");
 
   h.intercept((req, dispatch) => req.name === "open_worklog_codex_panel"
     ? JSON.stringify({structuredContent:{state:"unavailable",code:"unsupported_schema",schemaVersion:5,supportedSchemas:[4],message:"请核对数据库版本。"}})

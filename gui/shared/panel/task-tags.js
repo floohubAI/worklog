@@ -207,31 +207,19 @@
   }
 
   function renderTaskTags(row, project, task) {
-    const tags = tagNames(task);
+    const tagged = tagNames(task).length > 0;
     const editable = project.writable && !task.archived;
-    const controls = element("div", "", "hash-task-tags");
-    for (const name of tags.slice(0, 2)) {
-      const chip = tagChip(name, t("筛选标签") + " #" + name);
-      chip.dataset.tag = name;
-      chip.setAttribute("aria-pressed", String(listState.tags.has(name)));
-      chip.addEventListener("click", () => filterByTag(name));
-      controls.append(chip);
-    }
-    if (tags.length > 2) {
-      const more = button("+" + (tags.length - 2), "hash-edit");
-      more.setAttribute("aria-label", t("查看全部标签"));
-      more.setAttribute("aria-expanded", "false");
-      more.addEventListener("click", () => openTagEditor(project, task, more));
-      controls.append(more);
-    }
-    if (editable) {
-      const edit = button(tags.length ? "#" : t("＋ 标签"), "hash-edit hash-task-edit");
-      edit.title = t("编辑任务标签");
-      edit.setAttribute("aria-label", task.number + " " + t("编辑任务标签"));
-      edit.setAttribute("aria-expanded", "false");
-      edit.setAttribute("aria-controls", "status-menu");
-      edit.addEventListener("click", () => openTagEditor(project, task, edit));
-      controls.append(edit);
-    }
-    if (controls.children.length) row.querySelector(".task-heading").append(controls);
+    if (!tagged && !editable) return;
+
+    const trigger = button("", "hash-task-edit");
+    trigger.append(element("span", "#"));
+    const editLabel = tagged ? "编辑任务标签" : "添加标签";
+    const label = t(editable ? editLabel : "查看全部标签");
+    trigger.toggleAttribute("data-tagged", tagged);
+    trigger.title = label;
+    trigger.setAttribute("aria-label", task.number + " " + label);
+    trigger.setAttribute("aria-expanded", "false");
+    trigger.setAttribute("aria-controls", "status-menu");
+    trigger.addEventListener("click", () => openTagEditor(project, task, trigger));
+    row.querySelector(".task-updated").before(trigger);
   }
