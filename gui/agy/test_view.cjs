@@ -181,58 +181,28 @@ async function run() {
   const selected=seen.filter(c=>c.params.name==="worklog_agy_select").at(-1).params.arguments;
   const read={viewId:selected.viewId,epoch:selected.epoch,name:"open_worklog_codex_panel",arguments:{}};
   await side.page.evaluate(()=>notify("ui/notifications/tool-input",{arguments:{}}));
-  await side.outer.locator("iframe").waitFor({state:"detached"});
-  await side.projectAction.waitFor();
-  assert.equal(await side.choose.inputValue(),"");
-  await denied(read);
-  await selectProject(side,beta);
   await row(side,beta,beta.task).waitFor();
-  const lastSelection=()=>seen.filter(c=>c.params.name==="worklog_agy_select").at(-1).params.arguments;
-  const previous=lastSelection();
-  await side.page.evaluate(()=>notify("ui/notifications/host-context-changed",{theme:"dark"}));
+  assert.equal(await side.choose.inputValue(),beta.id);
+  await side.page.evaluate(()=>notify("ui/notifications/host-context-changed",{theme:"dark",cwd: "/different/chat"}));
   await side.inner.locator('html[data-theme="dark"]').waitFor({state:"attached"});
   assert.equal(await side.choose.inputValue(),beta.id);
 
-  // Agy caches aux panes. Hiding the outer iframe is distinct from tab visibility or teardown.
   await side.page.locator("iframe").evaluate(el=>{el.style.display="none";});
-  await side.outer.locator("iframe").waitFor({state:"detached"});
-  await denied({...read,viewId:previous.viewId,epoch:previous.epoch});
+  assert.equal(await side.outer.locator("iframe").count(),1);
+  assert.equal((await call("worklog_agy_call",read)).structuredContent.state,"ready");
   await side.page.locator("iframe").evaluate(el=>{el.style.display="";});
-  await side.projectAction.waitFor();
-  assert.equal(await side.choose.inputValue(),"");
-  await selectProject(side,alpha);
-  await row(side,alpha,extra).waitFor();
+  await row(side,beta,beta.task).waitFor();
+  assert.equal(await side.choose.inputValue(),beta.id);
 
-  const current=lastSelection();
   await side.page.evaluate(()=>notify("ui/resource-teardown"));
   await side.outer.locator("iframe").waitFor({state:"detached"});
-  await denied({...read,viewId:current.viewId,epoch:current.epoch});
-  const session = randomUUID();
-  const automatic = await open("aux_pane", session);
-  await automatic.projectAction.waitFor();
-  assert.equal(await automatic.choose.isVisible(),false);
-  await automatic.projectAction.click();
-  await automatic.choose.waitFor();
-  const receivedAssociation = later();
-  intercept = (params, value) => {
-    if (params.name === "worklog_agy_autoselect" && value.structuredContent?.autoProjectId === alpha.id) {
-      receivedAssociation.resolve();
-    }
-  };
-  python([join(plugin,"session.py")], {
-    hookEventName:"PreInvocation", conversationId:session, cwd:alpha.path, workspacePaths:[alpha.path],
-  });
-  await waitForRequest(receivedAssociation.promise, "Missing automatic project assignment");
-  assert.equal(await automatic.choose.isVisible(),true);
-  await automatic.projectAction.click();
-  await row(automatic,alpha,extra).waitFor();
-  assert.equal(await automatic.choose.isVisible(),false);
-  assert.equal(await automatic.choose.inputValue(),alpha.id);
-  assert.equal(await automatic.projectAction.textContent(),"切换项目");
-  await automatic.outer.locator("iframe + #chooser").waitFor();
+  await denied(read);
+  const reopened = await open("aux_pane", randomUUID());
+  await selectProject(reopened,alpha);
+  await row(reopened,alpha,extra).waitFor();
   console.log("PASS Packaged MCP Dashboard/sidebar: 3/2/1 rows, distinct T001 UUIDs, Alpha-only CLI task, Continue hidden on both.");
-  console.log("PASS Project picker stays closed on manual and automatic selection; switching is available below tasks.");
-  console.log("PASS Empty sidebar, Alpha→Beta, delayed write acknowledgement, new and cached views reselect, theme preserves selection, real server rejects stale epoch and closed views.");
+  console.log("PASS Project picker stays closed after selection; switching is available below tasks.");
+  console.log("PASS Empty sidebar, Alpha→Beta, delayed write acknowledgement, temporary hiding and chat-context changes preserve selection, real server rejects stale epoch and closed views.");
 }
 run().catch(error=>{ console.error(error); process.exitCode=1; }).finally(async()=>{
   await browser?.close();

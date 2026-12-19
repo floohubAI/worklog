@@ -114,7 +114,7 @@
     closeStatusMenu();
     if (wasOpen) return;
     const assigned = tagNames(task);
-    const canEdit = project.writable && !task.archived;
+    const canEdit = project.writable;
     menu.classList.remove("priority-menu");
     menu.classList.add("hash-edit-menu");
     menu.setAttribute("aria-label", canEdit ? t("编辑任务标签") : t("任务标签"));
@@ -208,7 +208,7 @@
 
   function renderTaskTags(row, project, task) {
     const tagged = tagNames(task).length > 0;
-    const editable = project.writable && !task.archived;
+    const editable = project.writable;
     if (!tagged && !editable) return;
 
     const trigger = button("", "hash-task-edit");

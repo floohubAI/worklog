@@ -73,52 +73,21 @@
 
   let epoch = 0;
   let closed = false;
-  let pageHidden = false;
-  let outsideViewport = false;
-  let suspended = document.visibilityState === "hidden";
   const call = (name, args) => request("tools/call", { name, arguments: args });
-  const closeView = viewId => {
-    if (viewId) void call("worklog_agy_close", { viewId }).catch(() => {});
-  };
-
-  function waitForProject(current) {
-    setTimeout(async () => {
-      if (closed || suspended || generation !== current || select.value) return;
-      try {
-        const result = await call("worklog_agy_autoselect", { viewId: view });
-        if (closed || suspended || generation !== current || select.value) return;
-        const projectId = result?.structuredContent?.autoProjectId;
-        if (projectId && !chooser.open) {
-          select.value = projectId;
-          mount();
-          return;
-        }
-        if (result?.structuredContent?.state === "ready") waitForProject(current);
-      } catch {
-        // The next open will establish a fresh view if the host connection is gone.
-      }
-    }, 3000);
-  }
+  const closeView = viewId => viewId ? call("worklog_agy_close", { viewId }).catch(() => {}) : Promise.resolve();
 
   function invalidate() {
     chooser.hidden = true;
     select.value = "";
     clearFrame();
-    closeView(view);
+    const retired = view;
     view = undefined;
     showStatus("正在读取 workLog 项目…");
-  }
-
-  function updateVisibility() {
-    const hidden = pageHidden || outsideViewport || document.visibilityState === "hidden";
-    if (closed || suspended === hidden) return;
-    suspended = hidden;
-    if (hidden) invalidate();
-    else if (connection) void begin();
+    return closeView(retired);
   }
 
   async function begin() {
-    if (closed || suspended) return;
+    if (closed) return;
     clearFrame();
     const current = generation;
     const previousViewId = view;
@@ -142,22 +111,16 @@
         mount();
         return;
       }
-      for (const project of data.projects) select.add(new Option(project.name, project.id));
+      for (const project of data.projects) select.add(new Option(`${project.name} · ${project.path}`, project.id));
       chooser.hidden = data.projects.length === 0;
-      if (data.autoProjectId) {
-        select.value = data.autoProjectId;
-        mount();
-        return;
-      }
       showStatus(data.projects.length ? "尚未识别当前项目。" : "尚无已登记的 workLog 项目。");
-      if (data.projects.length) waitForProject(current);
     } catch (error) {
       if (current === generation) showStatus(error.message);
     }
   }
 
   select.addEventListener("change", async () => {
-    if (!view || closed || suspended || !sidebar) return;
+    if (!view || closed || !sidebar) return;
     if (!select.value) return begin();
     clearFrame();
     if (document.activeElement === select) projectAction.focus();
@@ -200,16 +163,7 @@
       result = { isError: true, structuredContent: { state: "unavailable", message: error.message } };
     }
     if (current !== generation) return;
-    if (result?.structuredContent?.code === "project_context_changed") {
-      void begin();
-      return;
-    }
     toFrame(first ? { method: "ui/notifications/tool-result", params: result } : { id, result });
-  }
-
-  function changedSession(next) {
-    return ["conversationId", "sessionId", "workspacePaths", "cwd"].some(key =>
-      Object.hasOwn(next, key) && JSON.stringify(next[key]) !== JSON.stringify(hostContext[key]));
   }
 
   window.addEventListener("message", event => {
@@ -228,29 +182,14 @@
     }
     if (message.method === "ui/resource-teardown") {
       closed = true;
-      invalidate();
-      send({ id: message.id, result: {} });
+      void invalidate().then(() => send({ id: message.id, result: {} }));
     } else if (message.method === "ping") {
       send({ id: message.id, result: {} });
-    } else if (!closed && message.method === "ui/notifications/tool-input") {
-      if (connection) void begin();
     } else if (!closed && message.method === "ui/notifications/host-context-changed") {
-      const next = message.params || {};
-      const changed = changedSession(next);
-      hostContext = { ...hostContext, ...next };
-      if (changed && connection) void begin();
-      else if (frameReady) toFrame({ method: message.method, params: context() });
+      hostContext = { ...hostContext, ...message.params };
+      if (frameReady) toFrame({ method: message.method, params: context() });
     }
   });
-  document.addEventListener("visibilitychange", updateVisibility);
-  window.addEventListener("pagehide", () => { pageHidden = true; updateVisibility(); });
-  window.addEventListener("pageshow", () => { pageHidden = false; updateVisibility(); });
-  // Agy can retain a plugin iframe after hiding its pane without tearing the resource down.
-  const visibility = new IntersectionObserver(entries => {
-    outsideViewport = !entries[entries.length - 1].isIntersecting;
-    updateVisibility();
-  });
-  visibility.observe(document.documentElement);
   request("ui/initialize", { appInfo: { name: "worklog-agy", version: "1.0.0" },
     appCapabilities: {}, protocolVersion: "2026-01-26" }).then(result => {
     if (closed) return;

@@ -57,7 +57,8 @@ withRealPanel(chromium, async h => {
   assert.equal(await row(board.frame, alpha, a).locator(".task-toggle").getAttribute("aria-expanded"), "true");
 
   // Keep a full second page so scroll and expansion restoration have observable values.
-  for (let n = 0; n < 40; n++) h.write(alpha, "task-create", {title: "Pagination " + n});
+  const primedTasks = Array.from({length:40}, (_, n) =>
+    h.write(alpha, "task-create", {title: "Pagination " + n}).task);
   const archived = h.write(alpha, "task-create", {title: "Archived release", tags: ["发布归档"]}).task;
   const archivedContext = h.cli(alpha, ["context", "--task", archived.task_id]).result.task;
   const evidence = h.write(alpha, "record", {scope: "TASK", task_id: archived.task_id,
@@ -71,7 +72,10 @@ withRealPanel(chromium, async h => {
   await board.frame.locator("#next-page:enabled").waitFor();
   await board.frame.locator('#filters [data-status="TODO"]').click();
   await board.frame.locator('#priority-filters [data-priority="unset"]').first().click();
+  const firstPage = await board.frame.locator("#tasks .task").evaluateAll(rows => rows.map(row => row.dataset.key));
   await board.frame.locator("#next-page").click();
+  const secondPage = await board.frame.locator("#tasks .task").evaluateAll(rows => rows.map(row => row.dataset.key));
+  assert.deepEqual([...firstPage, ...secondPage], primedTasks.map(task => key(alpha, task)));
   const expanded = board.frame.locator(".task-toggle").last();
   await expanded.click();
   const expandedKey = await expanded.evaluate(el => el.closest(".task").dataset.key);
@@ -90,11 +94,11 @@ withRealPanel(chromium, async h => {
   await board.frame.locator("#dashboard-project-rows tr").filter({hasText:"Alpha"}).locator('[data-category="done"]').click();
   await row(board.frame, alpha, archived).waitFor();
   assert.equal(task(alpha, archived.task_id).archived, true);
-  const archivedTagTrigger = row(board.frame, alpha, archived).getByRole("button", {name:archived.number + " 查看全部标签"});
+  const archivedTagTrigger = row(board.frame, alpha, archived).getByRole("button", {name:archived.number + " 编辑任务标签"});
   await archivedTagTrigger.click();
   const archivedTagMenu = board.frame.locator("#status-menu:popover-open");
   await archivedTagMenu.getByRole("button", {name:"筛选标签 #发布归档", exact:true}).waitFor();
-  assert.equal(await archivedTagMenu.locator("input, .hash-remove").count(), 0);
+  assert.ok(await archivedTagMenu.locator(".hash-remove").count() > 0);
   await archivedTagMenu.getByRole("button", {name:"筛选标签 #发布归档", exact:true}).click();
   await row(board.frame, alpha, archived).waitFor();
   assert.equal(await board.frame.locator("#page-task-count").textContent(), "1");
@@ -174,12 +178,33 @@ withRealPanel(chromium, async h => {
   await accepted.promise;
   await sidebar.page.evaluate(() => selectSession(1, false));
   const oldFrame = sidebar.page.frames().find(frame => frame.parentFrame());
-  const stale = await oldFrame.evaluate(() => callTool("open_worklog_codex_panel", {}));
-  assert.equal(stale.code, "stale_view");
-  await sidebar.page.evaluate(() => selectSession(1));
-  await row(sidebar.frame, beta, b).waitFor();
+  const stillAlpha = await oldFrame.evaluate(() => callTool("open_worklog_codex_panel", {}));
+  assert.equal(stillAlpha.id, alpha.identity.project_id);
   execute.resolve();
   assert.equal((await completed.promise).state, "ready");
+  await row(sidebar.frame, alpha, a).locator('.task-priority [data-priority="p1"]').waitFor();
+  assert.equal(task(alpha).priority, "p1");
+  assert.equal(task(beta).priority, null);
+  assert.match(await sidebar.frame.locator("#project-name").innerText(), /Alpha/);
+
+  const lock = await h.holdProjectLock(alpha);
+  const rejected = latch();
+  h.intercept(async (request, dispatch) => {
+    const reply = await dispatch();
+    if (request.name === "mutate_worklog_task") rejected.resolve(JSON.parse(reply).structuredContent);
+    return reply;
+  });
+  try {
+    await priority(sidebar.frame, alpha, a, "p0");
+    await lock.entered();
+    await sidebar.frame.locator("#sidebar-project").selectOption(beta.identity.project_id);
+    await row(sidebar.frame, beta, b).waitFor();
+    assert.match(await sidebar.frame.locator("#project-name").innerText(), /Beta/);
+  } finally {
+    await lock.release();
+  }
+  assert.equal((await rejected.promise).code, "stale_view");
+  await waitForReplies(sidebar.frame);
   assert.equal(task(alpha).priority, "p1");
   assert.equal(task(beta).priority, null);
   assert.equal(await row(sidebar.frame, alpha, a).count(), 0);
@@ -202,5 +227,26 @@ withRealPanel(chromium, async h => {
   assert.deepEqual(writes[1], writes[0]);
   assert.equal(task(beta).revision, previous + 1);
   assert.equal(task(alpha).priority, "p1");
-  console.log("PASS Sidebar: narrow English dark view, stale request rejected, accepted write keeps Alpha UUID, Beta ignores old reply, identical retry increments revision once");
+  const closingLock = await h.holdProjectLock(beta);
+  const waitingView = latch(), rejectedByClose = latch();
+  h.intercept(async (request, dispatch) => {
+    if (request.name !== "mutate_worklog_task") return dispatch();
+    waitingView.resolve(request.arguments.taskViewId);
+    const reply = await dispatch();
+    rejectedByClose.resolve(JSON.parse(reply).structuredContent);
+    return reply;
+  });
+  try {
+    await priority(sidebar.frame, beta, b, "p3");
+    const viewId = await waitingView.promise;
+    await closingLock.entered();
+    await sidebar.page.evaluate(() => closePanel());
+    await h.waitRevoked(viewId);
+  } finally {
+    await closingLock.release();
+  }
+  assert.equal((await rejectedByClose.promise).code, "stale_view");
+  assert.equal(task(beta).priority, "p2");
+  assert.equal(task(alpha).priority, "p1");
+  console.log("PASS Sidebar: chat switch keeps Alpha, selection and close revoke actual SQLite waits, old replies do not replace the new view, retry increments revision once");
 }).catch(error => { console.error(error); process.exitCode = 1; });

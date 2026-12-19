@@ -74,6 +74,13 @@ class WorklogError(Exception):
         self.details = details
 
 
+def unique_keys(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("Duplicate JSON key.")
+    return result
+
+
 def json_text(value):
     return json.dumps(value, ensure_ascii=False, sort_keys=True, allow_nan=False)
 
@@ -135,6 +142,13 @@ def string_field(request, key):
     if not isinstance(value, str) or not value.strip():
         raise WorklogError("invalid_input", f"{key} must be a non-empty string.")
     return value
+
+
+def business_operation_id(request):
+    operation_id = string_field(request, "operation_id")
+    if operation_id.startswith("wl13:event:"):
+        raise WorklogError("invalid_input", "Internal change identifiers cannot be used as business operation IDs.")
+    return operation_id
 
 
 def integer(value, key, minimum, maximum=MAX_SEQUENCE):
@@ -205,6 +219,28 @@ def open_run(db, task_id):
         " WHERE task_id = ? AND state = 'OPEN'", (task_id,),
     ).fetchone()
     return dict(row) if row else None
+
+
+def candidate_tasks(db):
+    # One batch, including archived and terminal tasks. Revision and context
+    # position belong to the directed read and are checked separately on write.
+    # Before schema 5, the only pause transition was from IN_PROGRESS.
+    pause_status = "t.paused_from_status" if schema_version(db) >= SCHEMA_VERSION else (
+        "CASE WHEN t.status = 'PAUSED' THEN 'IN_PROGRESS' END"
+    )
+    rows = db.execute(
+        "SELECT t.task_id, t.number, t.title, t.status, t.archived,"
+        f" {pause_status} AS paused_from_status,"
+        " r.run_id, r.client, r.session_id, r.opened_at"
+        " FROM tasks t LEFT JOIN task_runs r ON r.task_id = t.task_id AND r.state = 'OPEN'"
+        " ORDER BY t.task_id"
+    )
+    for row in rows:
+        task = dict(row)
+        run = {key: task.pop(key) for key in ("run_id", "client", "session_id", "opened_at")}
+        task["active_run"] = run if run["run_id"] is not None else None
+        task["archived"] = bool(task["archived"])
+        yield task
 
 
 def close_run(db, task_id, at):
@@ -374,23 +410,6 @@ def create_task(db, request, at):
     return task_id, None
 
 
-def claim_task(db, request, task_id, active, at):
-    client = string_field(request, "client")
-    session = string_field(request, "session_id")
-    replaces = string_field(request, "replaces_run_id") if "replaces_run_id" in request else None
-    active_id = active["run_id"] if active else None
-    if replaces != active_id:
-        raise WorklogError("claim_conflict", "Read the current task and confirm any active takeover.",
-                           active_run=active)
-    if active:
-        db.execute("UPDATE task_runs SET state = 'SUPERSEDED', closed_at = ? WHERE run_id = ?",
-                   (at, active_id))
-    db.execute("INSERT OR IGNORE INTO client_sessions VALUES (?, ?)", (client, session))
-    db.execute("INSERT INTO task_runs VALUES (?, ?, ?, ?, ?, 'OPEN', ?, NULL)",
-               (uid(), task_id, client, session, os.getcwd(), at))
-    db.execute("UPDATE tasks SET status = 'IN_PROGRESS' WHERE task_id = ? AND status = 'TODO'", (task_id,))
-
-
 def require_task_state(task, allowed):
     if task["status"] not in allowed:
         raise WorklogError("task_state_conflict", "This operation is unavailable in the current task state.",
@@ -510,21 +529,6 @@ def change_task_lifecycle(db, command, task, request, at):
             "context_position": task_position(db, task_id), "reopen_candidates": candidates}
 
 
-def record_entry(db, command, request, task_id, run_id, at):
-    summary, body, next_step = (string_field(request, key)
-                                for key in ("summary", "body_md", "next_step"))
-    entry_id = uid()
-    kind = "HANDOFF" if command == "handoff" else "PROGRESS"
-    db.execute(
-        "INSERT INTO entries (entry_id, task_id, run_id, kind, summary, body_md, next_step, recorded_at)"
-        " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-        (entry_id, task_id, run_id, kind, summary, body, next_step, at),
-    )
-    if command == "handoff":
-        close_run(db, task_id, at)
-    return latest_entry(db, task_id)
-
-
 def require_project_id(project, expected_id):
     if expected_id is not None and project["project_id"] != expected_id:
         raise WorklogError("project_mismatch", "Project ID does not match. Check the selected path and identity.",
@@ -566,11 +570,9 @@ def write_request(db, project, command, request):
         require_fields(request, common + task_fields + ("reason",))
     elif command == "task-reopen":
         require_fields(request, common + task_fields + ("reason", "evidence"))
-    elif command == "claim":
-        require_fields(request, common + task_fields + ("client", "session_id"), ("replaces_run_id",))
     else:
-        require_fields(request, common + task_fields + ("run_id", "summary", "body_md", "next_step"))
-    operation = string_field(request, "operation_id")
+        raise WorklogError("invalid_input", "This task operation is available only for historical lookup.")
+    operation = business_operation_id(request)
     require_project(project, string_field(request, "project_id"),
                     string_field(request, "data_generation"))
 
@@ -588,20 +590,14 @@ def write_request(db, project, command, request):
     at = timestamp()
     lifecycle_details = None
     if command == "task-create":
-        task_id, entry = create_task(db, request, at)
+        task_id, _ = create_task(db, request, at)
     else:
         expected_revision = integer(request["expected_revision"], "expected_revision", 1)
         task = task_row(db, string_field(request, "task_id"), allow_number=lifecycle or setting_priority or tagging)
         task_id = task["task_id"]
-        active = open_run(db, task_id)
-        run_id = string_field(request, "run_id") if command in ("checkpoint", "handoff") else None
-        if run_id is not None and (active is None or active["run_id"] != run_id):
-            raise WorklogError("stale_run", "The supplied run is no longer the active task run.",
-                               active_run=active)
         if task["revision"] != expected_revision:
             raise WorklogError("revision_conflict", "Task changed since it was read.",
-                               current_revision=task["revision"], active_run=active)
-        entry = None
+                               current_revision=task["revision"])
         if command in TASK_TRANSITIONS:
             transition_task(db, command, task)
         elif command == "task-complete":
@@ -613,19 +609,12 @@ def write_request(db, project, command, request):
                        (priority_value(request["priority"]), task_id))
         elif tagging:
             write_tags(db, command, task_id, tag_names(request["tags"]))
-        elif command == "claim":
-            if task["status"] == "PAUSED" and "paused_from_status" in task.keys() and task["paused_from_status"] == "TODO":
-                raise WorklogError("task_state_conflict", "Resume this task before claiming it.", status="PAUSED")
-            require_task_state(task, OPEN_TASK_STATES)
-            claim_task(db, request, task_id, active, at)
-        else:
-            entry = record_entry(db, command, request, task_id, run_id, at)
         if command in ("task-complete", "task-cancel") and "paused_from_status" in task.keys():
             db.execute("UPDATE tasks SET paused_from_status = NULL WHERE task_id = ?", (task_id,))
         db.execute("UPDATE tasks SET revision = revision + 1, updated_at = ? WHERE task_id = ?",
                    (at, task_id))
 
-    return append_change(db, command, operation, digest, at, task_id, entry=entry, lifecycle=lifecycle_details,
+    return append_change(db, command, operation, digest, at, task_id, lifecycle=lifecycle_details,
                          include_tags="tags" in request)
 
 
@@ -722,8 +711,12 @@ def read_request(db, project, command, args):
         return snapshot(db)
     if command == "changes":
         return changes(db, project, args)
+    return entry_get(db, args.entry_id)
+
+
+def entry_get(db, entry_id):
     row = db.execute(entry_query(ENTRY_FIELDS + ", e.body_md") + " WHERE e.entry_id = ?",
-                     (args.entry_id,)).fetchone()
+                     (entry_id,)).fetchone()
     if row is None:
-        raise WorklogError("entry_not_found", "Work entry does not exist.", entry_id=args.entry_id)
+        raise WorklogError("entry_not_found", "Work entry does not exist.", entry_id=entry_id)
     return dict(row)

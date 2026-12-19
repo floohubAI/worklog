@@ -1,5 +1,6 @@
 """The per-user project registry shared by installed workLog Skills."""
 
+from collections import defaultdict
 from contextlib import closing, contextmanager
 import json
 import os
@@ -99,20 +100,37 @@ def read_identity(root):
         return metadata(db)
 
 
+def registered_projects(path, *, project_id=None):
+    """Classify readable project identities before consumers filter by schema or capability."""
+    projects = []
+    readable = defaultdict(set)
+    for entry in sorted(read_registry(path).values(), key=lambda item: item["path"]):
+        if project_id is not None and entry["project_id"] != project_id:
+            continue
+        try:
+            root = Path(canonical_root(entry["path"]))
+            database = project_db(root)
+            if database.resolve() != database:
+                raise unresolved_project(database)
+            identity = read_identity(root)
+        except (OSError, RuntimeError, ValueError, sqlite3.Error, WorklogError):
+            projects.append({**entry, "status": "unavailable"})
+            continue
+        actual_id = identity["project_id"]
+        if actual_id == entry["project_id"]:
+            readable[actual_id].add(root)
+            projects.append({**entry, "status": "available", "name": identity["name"]})
+        else:
+            projects.append({**entry, "status": "identity_mismatch", "actual_project_id": actual_id})
+    for project in projects:
+        if project["status"] == "available" and len(readable[project["project_id"]]) > 1:
+            project["status"] = "duplicate_project"
+    return projects
+
+
 def list_projects():
     path = registry_path()
-    projects = []
-    for entry in sorted(read_registry(path).values(), key=lambda item: item["path"]):
-        try:
-            identity = read_identity(entry["path"])
-        except (OSError, sqlite3.Error, WorklogError):
-            projects.append({**entry, "status": "unavailable"})
-        else:
-            if identity["project_id"] == entry["project_id"]:
-                projects.append({**entry, "status": "available", "name": identity["name"]})
-            else:
-                projects.append({**entry, "status": "identity_mismatch", "actual_project_id": identity["project_id"]})
-    return {"registry_path": str(path), "projects": projects}
+    return {"registry_path": str(path), "projects": registered_projects(path)}
 
 
 def register_project(root):

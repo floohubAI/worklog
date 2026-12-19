@@ -8,6 +8,8 @@
   const host = window.parent;
   const initializeId = 1;
   let requestId = initializeId;
+  let codexPanelId;
+  let panelClosed = false;
   const pendingTools = new Map();
   const post = (message) => host.postMessage({ jsonrpc: "2.0", ...message }, "*");
   const timeout = window.setTimeout(() => {
@@ -30,7 +32,8 @@
   }
 
   async function callTool(name, args, wait) {
-    const response = await callHost("tools/call", { name, arguments: args }, wait);
+    const argumentsForHost = codexPanelId ? {...args, panelViewId: codexPanelId} : args;
+    const response = await callHost("tools/call", {name, arguments: argumentsForHost}, wait);
     if (response?.result?.structuredContent) {
       const data = response.result.structuredContent;
       return data.message ? {...data, message: panelMessage(data)} : data;
@@ -48,6 +51,7 @@
         post({ method: "ui/notifications/initialized" });
         refresh.disabled = false;
         applyHostContext(message.result.hostContext);
+        if (!localeSource.client || localeSource.client === "codex") void openCodexView();
       } else if (message.error) {
         window.clearTimeout(timeout);
         showUnavailable({message: t("无法连接 Codex 面板。请尝试重新打开面板。")});
@@ -55,14 +59,18 @@
       return;
     }
 
-    if (message.id !== undefined && ["ping", "ui/resource-teardown"].includes(message.method)) {
+    if (message.id !== undefined && message.method === "ui/resource-teardown") {
+      void closeHostView(message.id);
+      return;
+    }
+    if (message.id !== undefined && message.method === "ping") {
       post({ id: message.id, result: {} });
       return;
     }
 
     if (message.method === "ui/notifications/tool-result") {
       window.clearTimeout(timeout);
-      if (!refreshInProgress && !initializedData) acceptView(message.params?.structuredContent);
+      if (!panelClosed && !codexPanelId && !refreshInProgress && !initializedData) acceptView(message.params?.structuredContent);
       return;
     }
 
@@ -76,6 +84,22 @@
       pendingTools.delete(message.id);
       finish(message);
     }
+  }
+
+  async function openCodexView() {
+    codexPanelId = operationId();
+    refresh.disabled = true;
+    const result = await callTool("worklog_panel_open", {surface: dashboard ? "dashboard" : "project"});
+    if (panelClosed) return;
+    if (result.state === "ready") await refreshProject("");
+    else showUnavailable(result);
+  }
+
+  async function closeHostView(id) {
+    panelClosed = true;
+    viewEpoch++;
+    await callTool("worklog_panel_close", {}, 2000);
+    post({id, result: {}});
   }
 
   function connectHost() {

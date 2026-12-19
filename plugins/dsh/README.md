@@ -1,22 +1,24 @@
 # workLog for DeepSeek Harness
 
-workLog DSH 插件面向 DeepSeek Harness 桌面 `0.2.2-rc.5`。包内附 workLog CLI／Skill 及共用任务面板。运行需要 Python 3.9 或更新版本，并能通过 `python3` 调用。
+workLog DSH 插件面向 DeepSeek Harness 桌面 `0.2.2-rc.5` 和 `0.3.0-rc.3`。包内附 workLog CLI／Skill 及共用任务面板。运行需要 Python 3.9 或更新版本，并能通过 `python3` 调用。
+
+Dashboard「任务」页和项目侧栏的任务标签收在更新时间左侧的 `#` 中。点击即可查看、添加、移除或筛选标签。
 
 ## 安装和升级
 
-启动一次桌面应用完成初始化并完全退出。使用桌面安装包随附的 `dsh`。可在桌面应用的「管理 dsh 命令」启用该命令。从发布页下载 TGZ 和 `SHA256SUMS`，在下载目录运行校验和安装命令。 [DSH 0.5.0 发布页](https://github.com/floohubAI/worklog/releases/tag/dsh-v0.5.0)
+启动一次桌面应用完成初始化并完全退出。使用桌面安装包随附的 `dsh`，可在桌面应用的「管理 dsh 命令」启用它。已有 TGZ 或 npm 安装时，可以用同一包名原地更新到 0.5.2。 [npm 发布页](https://www.npmjs.com/package/worklog-dsh/v/0.5.2)
 
 ```sh
 dsh --version
-shasum -a 256 -c SHA256SUMS
-dsh plugin --profile desktop add "$PWD/worklog-dsh-0.5.0.tgz" --ignore-scripts
+dsh plugin --profile desktop add worklog-dsh@0.5.2 --registry https://registry.npmjs.org --ignore-scripts
 dsh plugin --profile desktop list
 ```
 
-已有 TGZ 或 npm 安装时，使用同一包名原地更新。
+使用本地 0.5.2 TGZ 时，请在包含 TGZ 和校验文件的目录运行下列命令。
 
 ```sh
-dsh plugin --profile desktop add "$PWD/worklog-dsh-0.5.0.tgz" --ignore-scripts
+shasum -a 256 -c SHA256SUMS --ignore-missing &&
+  dsh plugin --profile desktop add "$PWD/worklog-dsh-0.5.2.tgz" --ignore-scripts
 dsh plugin --profile desktop list
 ```
 
@@ -28,28 +30,21 @@ dsh plugin --profile desktop list
 
 首次成功打开 Dashboard 时，workLog 会注册或复用当前用户的日报和周报后台任务。
 
-也可退出桌面后用公共 npm 安装或升级到指定版本。
-
-```sh
-dsh plugin --profile desktop add worklog-dsh@0.5.0 --registry https://registry.npmjs.org --ignore-scripts
-dsh plugin --profile desktop list
-```
-
 ## 核对实际使用的 Skill
 
-宿主启动时优先使用经过验证的 `~/.agents/skills/worklog/`。公共同名 Skill 缺失、版本太旧或页面资源不兼容时，宿主会注册随包 Skill。两个面板使用同一份 CLI 和页面。更换公共安装后重启宿主，并在新聊天中核对实际加载的 `SKILL.md`、其相邻的 `scripts/worklog.py` 和 `release-version`。Dashboard 回执包含实际路径、版本及回退原因。
+宿主启动时优先使用经过验证的 `~/.agents/skills/worklog/`。公共 Skill 缺失、批次不同、版本太旧或页面资源不兼容时，宿主使用与插件同批的随包 Skill、CLI 和面板。Dashboard 和项目侧栏的「workLog 运行组件」可展开查看实际路径、版本、批次和 SHA-256。回退时摘要行会显示原因。更换公共安装后请重启宿主，在新聊天中核对实际 Skill 及其相邻的 CLI。
 
-如果当前项目有同名 Skill，DSH 会依本身规则优先加载项目内的版本。请核对项目的 `.dsh/skills/` 或 `.agents/skills/`，并在确认后处理同名副本。两种方式都使用 `~/.local/share/worklog/` 下同一份配置、项目登记和锁文件。
+普通聊天从用户安装的公共 Skill 调用 CLI。请核对聊天实际加载的 `SKILL.md` 和相邻 CLI。该插件的运行组件信息显示面板使用的文件，聊天的 Skill 选择由 DSH 处理。
+
+项目侧栏打开时根据本地工作目录定位项目。无法定位时，在面板内选择项目。侧栏按已选项目保存，聊天切换不会改变侧栏的项目。关闭侧栏或在侧栏内切换时，已发出且尚未提交的旧视图请求会被拒绝。
+
+## 升级 schema 4 项目库
+
+按目标交付包整体升级软件，再核对旧库位置、当前和目标 schema、备份目录。逐个确认需要迁移的项目。完成后刷新面板并回读原历史。 [升级与迁移](../../UPGRADE.md)
 
 ## 构建候选包
 
-在完整代码仓里使用 Python 和 npm 构建自包含的 `worklog-dsh-0.5.0.tgz`。
-
-```sh
-python3 -B plugins/dsh/build.py --output-dir dist
-```
-
-隔离验收可以附加 `--candidate-plugin-version X.Y.Z --candidate-cli-version vX.Y.Z`。包中包含 `dsh.bundle`、与 workLog 仓库对应的 npm 元数据、Skill 和面板资源。正式发布从对应 Git 提交构建，社区条目核对仓库、准确 npm 版本和发布时间。
+从固定提交运行 `scripts/worklog_delivery.py`。DSH 的自包含 TGZ 复用同批公共 Skill。单端调试可用 `python3 -B plugins/dsh/build.py --output-dir dist`。
 
 ## 隔离验收
 

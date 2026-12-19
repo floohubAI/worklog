@@ -1,18 +1,25 @@
 """Explicit consistent backups and transactional schema upgrades."""
 
-from contextlib import closing
+from contextlib import ExitStack, closing, contextmanager
 from datetime import datetime, timezone
 import os
 from pathlib import Path
 import sqlite3
+import stat
 import tempfile
 from time import monotonic
 from uuid import uuid4
 
+from worklog_followup import (
+    database_file_id, read_restore_state, read_restore_version, require_database_file, require_database_target,
+    require_restore_authority,
+)
 from worklog_projects import locked_registry, read_registry, registry_path
+from worklog_update_guard import business_write, require_business_writes_enabled
 from worklog_store import (
     CONTEXT_SCHEMA_VERSION, LEGACY_SCHEMA_VERSION, LIFECYCLE_SCHEMA_VERSION, PROTOCOL_V2_SCHEMA_VERSION,
-    SCHEMA_VERSION, WorklogError, connect, metadata, project_db, require_project, require_project_id, schema_version,
+    SCHEMA_VERSION, WorklogError, connect, json_text, metadata, project_db, require_project, require_project_id,
+    schema_version,
 )
 
 
@@ -82,15 +89,113 @@ def install_v4_schema(db):
     install_schema(db, "schema_v4.sql", PROTOCOL_V2_SCHEMA_VERSION)
 
 
-def upgrade(path, backup_name, *, expected_id=None, expected_generation=None, expected_schema=None):
-    copy_path = Path(backup_name).expanduser().resolve()
-    if not copy_path.is_file() or copy_path.samefile(path):
+def distinct_backup(path, backup_name):
+    copy = Path(backup_name).expanduser().resolve()
+    if not copy.is_file() or copy.samefile(path):
         raise WorklogError("invalid_backup", "Supply a separate existing SQLite backup.")
-    with closing(connect(path, "rw")) as db, db:
+    return copy
+
+
+@contextmanager
+def restore_lock(path):
+    flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    with os.fdopen(os.open(path.with_name("restore.lock"), flags, 0o600), "r+b") as lock:
+        if not stat.S_ISREG(os.fstat(lock.fileno()).st_mode):
+            raise WorklogError("invalid_restore_state", "The project restore lock must be a regular file.")
+        try:
+            if os.name == "nt":
+                import msvcrt
+                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
+            raise WorklogError("project_restoring", "A restore already holds this project's recovery lock.") from exc
+        yield
+
+
+def write_restore_state(path, project, version, state):
+    marker = path.with_name("restore-state.json")
+    fields = {key: project[key] for key in ("project_id", "data_generation")}
+    output = tempfile.NamedTemporaryFile(dir=path.parent, prefix=".restore-state-", delete=False)
+    temporary = Path(output.name)
+    try:
+        with output:
+            output.write(json_text({**fields, "restore_version": version, "state": state}).encode("utf-8"))
+            output.flush()
+            os.fsync(output.fileno())
+        os.replace(temporary, marker)
+        if hasattr(os, "O_DIRECTORY"):
+            directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(directory)
+            finally:
+                os.close(directory)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def require_restore_base(db, path, file_id, expected_id, expected_generation, expected_restore_version):
+    project = metadata(db)
+    require_project(project, expected_id, expected_generation)
+    require_database_file(path, file_id)
+    state = read_restore_state(path, project)
+    require_restore_authority(state["restore_version"] if state is not None else None, expected_restore_version)
+    return project
+
+
+def restore(path, backup_name, *, expected_id, expected_generation, expected_restore_version=None):
+    """Recover one installed database without replacing its file or public identity."""
+    require_business_writes_enabled()
+    copy_path = distinct_backup(path, backup_name)
+    file_id = database_file_id(path)
+    version = str(uuid4())
+    with restore_lock(path), ExitStack() as update_guard, closing(connect(copy_path, "ro")) as copy, closing(connect(path, "rw")) as db:
+        require_restore_base(db, path, file_id, expected_id, expected_generation, expected_restore_version)
+        copy.execute("BEGIN")
+        original = metadata(copy)
+        require_project(original, expected_id, expected_generation)
+        check_integrity(copy)
+        schema = schema_version(copy)
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            update_guard.enter_context(business_write())
+            current = require_restore_base(db, path, file_id, expected_id, expected_generation, expected_restore_version)
+            write_restore_state(path, current, version, "restoring")
+        # A separate transaction is required by SQLite's backup API. The
+        # project-wide marker continues to block all supported write paths.
+        copy.backup(db)
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            project = metadata(db)
+            require_project(project, expected_id, expected_generation)
+            require_database_file(path, file_id)
+            if (schema_version(db) != schema or metadata(db) != original
+                    or read_restore_state(path, project) != {
+                        "project_id": expected_id, "data_generation": expected_generation,
+                        "restore_version": version, "state": "restoring",
+                    }):
+                raise WorklogError("invalid_restore_state", "The restored database or its recovery marker changed.")
+            check_integrity(db)
+            write_restore_state(path, project, version, "ready")
+    return project, {"state": "ready", "restore_version": version, "schema_version": schema}
+
+
+def upgrade(path, backup_name, *, expected_id=None, expected_generation=None, expected_schema=None,
+            expected_restore_version=None, home=None):
+    require_business_writes_enabled(home)
+    file_id = database_file_id(path)
+    with closing(connect(path, "ro")) as source:
+        restore_version = read_restore_version(path, metadata(source))
+    require_restore_authority(restore_version, expected_restore_version)
+    copy_path = distinct_backup(path, backup_name)
+    with ExitStack() as update_guard, closing(connect(path, "rw")) as db, db:
         # The tasks table is rebuilt with the same keys. Check all foreign keys before commit.
         db.execute("PRAGMA foreign_keys = OFF")
         db.execute("BEGIN IMMEDIATE")
+        update_guard.enter_context(business_write(home))
         project = metadata(db)
+        require_database_target(path, project, file_id, restore_version)
         version = schema_version(db)
         require_migration_source(project, version, expected_id, expected_generation, expected_schema)
         if version == SCHEMA_VERSION:
@@ -111,6 +216,7 @@ def upgrade(path, backup_name, *, expected_id=None, expected_generation=None, ex
             install_v4_schema(db)
         install_schema(db, "schema_v5.sql", SCHEMA_VERSION)
         check_integrity(db)
+        require_database_target(path, project, file_id, restore_version)
     return project, {"previous_schema_version": version, "schema_version": SCHEMA_VERSION}
 
 
@@ -125,7 +231,8 @@ def registered_database(entry, *, checking=False):
         project = metadata(db)
         require_project_id(project, entry["project_id"])
         version = schema_version(db)
-    return path, project, version
+        restore_version = read_restore_version(path, project)
+    return path, project, version, restore_version
 
 
 PROJECT_READ_ERRORS = (OSError, RuntimeError, ValueError, sqlite3.Error, WorklogError)
@@ -141,37 +248,49 @@ def project_migration_candidates(home):
             unreadable += len(entries) - position
             break
         try:
-            path, project, version = registered_database(entry, checking=True)
+            path, project, version, restore_version = registered_database(entry, checking=True)
         except PROJECT_READ_ERRORS:
             unreadable += 1
             continue
         if version < SCHEMA_VERSION:
             projects.append({**project, "project_path": entry["path"], "schema_version": version,
-                             "target_schema": SCHEMA_VERSION, "backup_directory": str(path.parent / "backups")})
+                             "restore_version": restore_version, "target_schema": SCHEMA_VERSION,
+                             "backup_directory": str(path.parent / "backups")})
     result = {"state": "ready", "projects": projects}
     if unreadable:
         result["message"] = f"有 {unreadable} 个已登记项目的数据库无法核对。请检查项目位置和访问权限。"
     return result
 
 
-def upgrade_registered_project(home, project_path, project_id, data_generation, from_schema, to_schema):
-    changed = {"state": "confirmation_required", "message": "项目位置、身份或数据库版本已变化。请刷新并重新确认。"}
+def upgrade_registered_project(home, project_path, project_id, data_generation, from_schema, to_schema,
+                               *, expected_restore_version=None):
+    changed = {"state": "confirmation_required", "message": "项目位置、身份、数据库或恢复版本已变化。请刷新并重新确认。"}
     if to_schema != SCHEMA_VERSION or not LEGACY_SCHEMA_VERSION <= from_schema < to_schema:
         return changed
-    with locked_registry(home) as (_, projects):
+    with business_write(home), locked_registry(home) as (_, projects):
         entry = projects.get(project_path)
         if entry is None or entry["project_id"] != project_id:
             return changed
         try:
-            path, project, version = registered_database(entry)
+            path, project, version, restore_version = registered_database(entry)
         except PROJECT_READ_ERRORS:
             return changed
-        if project["data_generation"] != data_generation or version != from_schema:
+        if (project["data_generation"] != data_generation or version != from_schema
+                or restore_version != expected_restore_version):
             return changed
-        return migrate_with_backup(path, project, from_schema, to_schema)
+        return migrate_with_backup(path, project, from_schema, to_schema, expected_restore_version, home=home)
 
 
-def migrate_with_backup(path, project, from_schema, to_schema):
+def current_migration_schema(path, project):
+    entry = {"path": str(path.parent.parent), "project_id": project["project_id"]}
+    try:
+        _, current, schema, _ = registered_database(entry, checking=True)
+    except PROJECT_READ_ERRORS:
+        return None
+    return schema if current["data_generation"] == project["data_generation"] else None
+
+
+def migrate_with_backup(path, project, from_schema, to_schema, restore_version, *, home):
     directory = path.parent / "backups"
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     backup_path = directory / f"before-schema-{to_schema}-{stamp}-{uuid4().hex}.sqlite3"
@@ -183,13 +302,18 @@ def migrate_with_backup(path, project, from_schema, to_schema):
         directory.mkdir(mode=0o700, exist_ok=True)
         _, saved = backup(path, backup_path, expected_directory=directory, **guards)
     except PROJECT_READ_ERRORS:
-        return {"state": "failed", "message": "未能创建并验证数据库备份。请检查项目和备份目录后重试。"}
+        return {"state": "failed", "project_path": str(path.parent.parent),
+                "schema_version": current_migration_schema(path, project),
+                "message": "未能创建并验证数据库备份。请检查项目和备份目录后重试。"}
     try:
-        upgrade(path, saved["backup_path"], **guards)
+        upgrade(path, saved["backup_path"], expected_restore_version=restore_version, home=home, **guards)
     except PROJECT_READ_ERRORS:
         state = "failed"
-        message = "数据库升级未完成，备份已保留。如果项目在备份后有新写入，请刷新并重新确认。"
+        message = "数据库升级未完成，备份已保留。请核对项目状态后重新确认。"
+        current_schema = current_migration_schema(path, project)
     else:
         state = "upgraded"
+        current_schema = to_schema
         message = f"项目数据库已从 schema {from_schema} 升到 schema {to_schema}。"
-    return {"state": state, "message": message, "backup_path": saved["backup_path"], "project_name": project["name"]}
+    return {"state": state, "message": message, "backup_path": saved["backup_path"],
+            "project_name": project["name"], "project_path": str(path.parent.parent), "schema_version": current_schema}

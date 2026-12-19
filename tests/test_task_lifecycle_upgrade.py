@@ -1,4 +1,3 @@
-import argparse
 from contextlib import closing
 import json
 from shutil import copyfile
@@ -168,7 +167,7 @@ class TaskLifecycleUpgradeTest(ContextCase):
             raise RuntimeError("injected after schema 4 DDL")
 
         install = worklog_upgrade.install_v4_schema
-        args = argparse.Namespace(project=str(self.project), command="upgrade", backup=str(backup))
+        args = worklog.arguments(["--project", str(self.project), "upgrade", "--backup", str(backup)])
         with patch("worklog_upgrade.install_v4_schema", side_effect=fail_after_schema_four):
             with self.assertRaisesRegex(RuntimeError, "injected after schema 4 DDL"):
                 worklog.execute(args)
@@ -197,9 +196,23 @@ class TaskLifecycleUpgradeTest(ContextCase):
                 "SELECT COUNT(*) FROM changes WHERE task_v2_json IS NOT NULL OR visible_in_v1 <> 1"
             ).fetchone()[0], 0)
             worklog_upgrade.check_integrity(db)
+        self.call(*at, "followup", "apply", "--work-dir", str(self.project), "--write-instructions",
+                  "--project-id", identity["project_id"], "--data-generation", identity["data_generation"])
         for command, operation, fields, original_receipt in receipts:
-            self.assertEqual(self.write(command, operation, identity, **fields),
-                             {**original_receipt, "protocol_version": "2.0"})
+            owner = None
+            if command == "claim":
+                owner = (fields["client"], fields["session_id"])
+            elif command in ("checkpoint", "handoff"):
+                owner = ("codex", "old-session")
+            elif operation == "working-context":
+                owner = ("opencode", "old-session-2")
+            markers = None
+            if owner:
+                marker = {"codex": "CODEX_THREAD_ID", "opencode": "OPENCODE_SESSION_ID"}[owner[0]]
+                markers = {marker: owner[1]}
+            request = {**self.identity_fields(identity), "operation_id": operation, **fields}
+            restored_receipt = self.call("lookup", "--legacy-command", command, data=request, markers=markers)
+            self.assertEqual(restored_receipt, {**original_receipt, "protocol_version": "2.0"})
         if version == 3:
             done = self.call("context", "--task", waiting["number"])["result"]["task"]
             self.assertEqual(done["completion"], completion)
@@ -235,7 +248,6 @@ class TaskLifecycleUpgradeTest(ContextCase):
             self.write("record", "resolve-migrated-blocker", identity, scope="TASK",
                        task_id=task["task_id"], expected_revision=active["revision"],
                        expected_context_position=record["context_position"],
-                       run_id=active["active_run"]["run_id"],
                        records=[resolved_blocker(blocker["record_id"], evidence)])
             done = self.write("task-complete", "finish-migrated-task", identity, task_id=task["number"],
                               expected_revision=active["revision"], completed_scope="已复核旧版日志",
@@ -365,7 +377,7 @@ class TaskLifecycleUpgradeTest(ContextCase):
                    expected_revision=started["task"]["revision"],
                    expected_context_position=saved["context_position"],
                    records=[resolved_blocker(blocker_id, evidence)])
-        claimed = self.write("claim", "claim", identity, task_id=task_id,
+        claimed = self.baseline_write("claim", "claim", identity, task_id=task_id,
                              expected_revision=started["task"]["revision"],
                              client="codex", session_id="test-session")["result"]["task"]
         dispositions = {todo_id: "安排给下一阶段"}

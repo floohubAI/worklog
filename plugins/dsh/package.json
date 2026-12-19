@@ -1,7 +1,7 @@
 {
   "name": "worklog-dsh",
-  "version": "0.5.0",
-  "description": "workLog Dashboard, project sidebar and Skill for DeepSeek Harness.",
+  "version": "0.5.2",
+  "description": "workLog Dashboard, and project sidebar for DeepSeek Harness.",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/floohubAI/worklog.git",
@@ -9,7 +9,7 @@
   },
   "type": "module",
   "engines": {
-    "dsh": "0.2.2-rc.5"
+    "dsh": "0.2.2-rc.5 || 0.3.0-rc.3"
   },
   "exports": {
     ".": "./host.mjs",

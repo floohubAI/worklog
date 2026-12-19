@@ -1,0 +1,23 @@
+{
+  "skill": {
+    "channel": "skill-zip",
+    "source": "https://github.com/floohubAI/worklog/releases/download/{productVersion}/{path}",
+    "bundle_skill": false
+  },
+  "codex": {
+    "channel": "codex-zip",
+    "source": "https://github.com/floohubAI/worklog/releases/download/{productVersion}/{path}",
+    "bundle_skill": false
+  },
+  "dsh": {
+    "channel": "npm",
+    "source": "worklog-dsh@{version}",
+    "registry": "https://registry.npmjs.org",
+    "bundle_skill": true
+  },
+  "opencode": {
+    "channel": "git",
+    "source": "git+https://github.com/floohubAI/worklog.git#{revision}::path:gui/opencode",
+    "bundle_skill": false
+  }
+}

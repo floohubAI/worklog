@@ -58,6 +58,20 @@ def read_snapshot(directory, day):
     return None
 
 
+def load_snapshots(directory):
+    snapshots = []
+    for path in sorted((directory / "daily").glob("*.json")):
+        try:
+            day = date.fromisoformat(path.stem)
+        except ValueError:
+            continue
+        if day.isoformat() == path.stem:
+            snapshot = read_snapshot(directory, day)
+            if snapshot is not None:
+                snapshots.append(snapshot)
+    return snapshots
+
+
 def prune_snapshots(directory, oldest):
     for path in (directory / "daily").glob("*.json"):
         try:

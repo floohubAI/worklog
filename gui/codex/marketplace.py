@@ -9,7 +9,12 @@ import subprocess
 import sys
 from tempfile import mkdtemp
 
-from install import InstallError, checked_run, exists, find_codex, locked, restore_disabled_plugin, verify_runtime
+try:
+    from worklog_codex_install import (
+        InstallError, checked_run, exists, find_codex, locked, restore_disabled_plugin, verify_runtime,
+    )
+except ModuleNotFoundError:
+    from install import InstallError, checked_run, exists, find_codex, locked, restore_disabled_plugin, verify_runtime
 from marketplace_launcher import installed_plugin_root
 
 

@@ -11,7 +11,7 @@ workLog turns information scattered across your chats with an agent into tasks, 
 - **Keep project data local.** Each project has its own SQLite database in `.worklog/` at the project root. The CLI can run on its own and provides a read-only interface for other tools.
 - **Hand work across clients.** Create a task in Codex, pick it up and save progress in DeepSeek Harness, then read the same task and records in OpenCode.
 
-## What's new
+## Published release highlights
 
 - **Manage task tags from `#` on the task row.** In Dashboard Tasks and the project sidebar, select `#` next to the updated time to view, add, remove, or filter by tags.
 - **Identify the current project and save the real conversation ID in Agy.** The project sidebar selects a verified project automatically. When automatic follow-up is enabled, task history includes the native Agy conversation UUID. [Agy installation and use (Chinese)](gui/agy/INSTALL.md)
@@ -19,7 +19,7 @@ workLog turns information scattered across your chats with an agent into tasks, 
 - **Read seven days of daily reports in the Dashboard.** Daily and Weekly sit beside each other and share the project selection with Tasks. Daily reports use the same metrics as weekly reports: tasks created, advanced, completed, and chat records. Each report has its own schedule and time zone settings. [Daily and weekly reports (Chinese)](docs/user-guide.md#查看周报和配置快照)
 - **Open materials from task history.** Open a web link or a local file from the original record in the Dashboard or Project Sidebar. The Materials section also lets you open an item or jump to each source record. Copy the original path if a file moved or a relative path has no base directory. [Open task materials (Chinese)](docs/user-guide.md#打开任务历史中的资料)
 - **Record work from ordinary chats.** Automatic recording is off by default. Once you explicitly authorize a project, Codex, DeepSeek Harness, and OpenCode chats in a bound directory under the same macOS account can save new progress, concrete to-dos, and actual blockers to the relevant open task. You can revoke access at any time. Completing a task still requires separate confirmation. [Set up or revoke access (Chinese)](docs/user-guide.md#在普通聊天中自动记录工作成果)
-- **Check for and install updates on macOS.** Check components in the Dashboard or Project Sidebar, then open the update details to review available targets. Background checks can send a system notification with your permission. The updater previews the changes and waits for confirmation before installing. [Update controls and supported channels (Chinese)](docs/user-guide.md#6-检查更新与升级)
+- **Check for and install updates on macOS.** In the published release, check component versions in the Dashboard or Project Sidebar and open the update details to review the installation scope. Background checks can send a system notification if you allow it. [v0.10.3 update guide (Chinese)](https://github.com/floohubAI/worklog/blob/v0.10.3/docs/user-guide.md#6-检查更新与升级)
 - **Keep using existing projects.** The v0.10.3 CLI supports schemas 4 and 5. The new GUI requires schema 5 and the matching CLI/Skill release. The public read-only protocol remains 2.0.
 
 ## Highlights from the previous release
@@ -40,7 +40,7 @@ This patch restores the task title and project line on **Needs attention** cards
 
 ## Installation
 
-Choose the installation for your client. On macOS, you can use the unified installer to check which desktop apps it detects, then install the shared Skill and supported plugins. [Unified installer (Chinese)](docs/user-guide.md#统一安装桌面插件) · [Full installation and upgrade guide (Chinese)](docs/user-guide.md#1-安装)
+Choose a published version for your client below. For development candidates, see the [candidate installation and upgrade guide (Chinese)](UPGRADE.md). [Full installation guide (Chinese)](docs/user-guide.md#1-安装)
 
 | Component | Release | Installation |
 | --- | --- | --- |
@@ -52,14 +52,9 @@ Choose the installation for your client. On macOS, you can use the unified insta
 
 ### CLI edition (general-purpose Skill)
 
-Requires macOS or Linux with Python 3.9 or later and `curl`. Copy the entire block below into your agent chat.
+On macOS or Linux with Python 3.9 or later, use the [stable release installer](https://raw.githubusercontent.com/floohubAI/worklog/main/scripts/install-cli.sh) for CLI and Skill `v0.10.3`, or download and verify the [standalone Skill ZIP (Chinese)](docs/skill.md). After installation, start a new chat and load the `worklog` Skill.
 
-```text
-Please install the workLog CLI and its general-purpose Skill on this computer. Download the official installer below, run it with Bash, and tell me whether the installation succeeded and where it was installed.
-https://raw.githubusercontent.com/floohubAI/worklog/main/scripts/install-cli.sh
-```
-
-The installer verifies the release package and installs the CLI and Skill to `~/.agents/skills/worklog`. If it finds an existing installation in the user-wide or legacy Codex location, it reports that path and keeps the installed version. After installation, start a new chat and load the `worklog` Skill. [Manual installation and upgrades (Chinese)](docs/user-guide.md#6-检查更新与升级)
+If you have a development candidate containing `delivery.json` and `install-worklog.pyz`, verify it and run `bash install-cli.sh` from the extracted directory. To install desktop plugins or upgrade an existing installation, use the [candidate guide (Chinese)](UPGRADE.md).
 
 ### GUI edition (Codex desktop)
 
@@ -81,7 +76,6 @@ dsh plugin --profile desktop add worklog-dsh@0.5.0 --registry https://registry.n
 dsh plugin --profile desktop list
 ```
 
-Installing a DSH update from public npm through workLog Updates requires a standard pnpm configuration with workLog as the only plugin. Other setups keep the installed version and show manual update instructions. [Update support (Chinese)](docs/user-guide.md#从-macos-桌面面板更新)
 
 ### OpenCode desktop plugin
 
@@ -109,7 +103,7 @@ Start a chat from your project's root directory and load the `worklog` Skill. If
 
 - **CLI edition.** When you have new results, say “Use workLog to update T001. The zero-amount orders are verified. Next, spot-check the refunds.” Replace `T001` with the task ID that workLog returned.
 - **Codex GUI.** Click **Continue task** (`继续任务`) in the Dashboard or project sidebar to open an editable chat draft in the project's workLog directory. Send the prefilled draft to authorize that chat to follow the task. Click **Refresh** (`刷新`) after saving an update.
-- **DSH or OpenCode.** Open a local chat in the same project directory and use the Skill to pick up the task and save progress. [Handoff between clients (Chinese)](docs/user-guide.md#在-codexdeepseek-harness-和-opencode-之间交接)
+- **DSH or OpenCode.** Open a local chat in the same project directory and use the Skill to pick up the task and save progress. [Continue in another client (Chinese)](docs/user-guide.md#从另一个客户端继续任务)
 
 ### 3. View a task
 

@@ -17,6 +17,8 @@ from uuid import uuid4
 GUI = Path(__file__).resolve().parent
 sys.path[:0] = [str(GUI.parent.parent), str(GUI / "worklog-panel"), str(GUI.parent / "shared")]
 
+from legacy_fixture import LEGACY_WRITES, seed_legacy_action
+from panel_assets import RUNTIME_BATCH
 from panel_bridge import call as call_bridge
 from panel_tools import BLOCKERS, HANDOFF, HISTORY, MATERIAL, MUTATE, REPORT_READ, REPORT_SAVE, SECTIONS
 from server import CONTINUE, DASHBOARD, TOOL, respond
@@ -41,12 +43,19 @@ class DashboardTests(unittest.TestCase):
         registry = patch("project_panel.registry_path", return_value=self.registry)
         registry.start()
         self.addCleanup(registry.stop)
+        environment = {key: value for key, value in os.environ.items()
+                       if key not in {"CODEX_THREAD_ID", "CODEX_SESSION_ID", "CODEX_SHELL"}}
+        environment["HOME"] = str(self.root)
+        isolated = patch.dict(os.environ, environment, clear=True)
+        isolated.start()
+        self.addCleanup(isolated.stop)
         # Most tests exercise data binding. Archive-level tests exercise actual installed batches.
         batch = patch("server.require_runtime_batch")
         batch.start()
         self.addCleanup(batch.stop)
         self.global_panel = {}
-        self.thread_panel = {}
+        self.frames = {}
+        self.task_views = {}
 
     def write_registry(self, additional=()):
         projects = [{"path": str(root), "project_id": key["project_id"]} for root, key in self.keys.items()]
@@ -63,12 +72,11 @@ class DashboardTests(unittest.TestCase):
             request = {**guards, **fields, "operation_id": str(uuid4()),
                        **{k: project[k] for k in ("project_id", "data_generation")}}
             if command == "record":
-                active = open_run(db, task_id)
-                if active:
-                    request["run_id"] = active["run_id"]
                 return record(db, project, {
                     **request, "scope": "TASK", "expected_context_position": task_position(db, task_id),
                 })
+            if command in LEGACY_WRITES:
+                return seed_legacy_action(db, command, request)
             return write_request(db, project, command, request)
 
     def handoff(self, root, source, summary, step, *, body=None):
@@ -83,14 +91,30 @@ class DashboardTests(unittest.TestCase):
         }])
 
     def call(self, tool, args=None, *, folder=None):
-        params = {"name": tool["name"], "arguments": args or {}}
+        arguments = args or {}
+        if tool is MUTATE and "taskViewId" not in arguments:
+            request = {key: value for key, value in arguments["request"].items()
+                       if key not in ("project_id", "data_generation")}
+            arguments = {**arguments, "request": request, "taskViewId": self.task_views.get(folder, "unavailable")}
+        role = "dashboard" if tool is DASHBOARD or folder is None else "project"
+        key = role, folder
         if folder is not None:
-            params["_meta"] = {"threadId": "viewing-chat"}
+            thread_id = "viewing-chat" if folder == self.alpha else f"viewing-chat-{folder.name}"
+            meta = {"_meta": {"threadId": thread_id}}
+        else:
+            meta = {}
         with patch("server.Path.cwd", return_value=folder or self.root):
-            return respond(
-                {"id": 1, "method": "tools/call", "params": params},
-                self.thread_panel if folder is not None else self.global_panel,
-            )["result"]["structuredContent"]
+            if key not in self.frames:
+                frame = self.frames[key] = str(uuid4())
+                opened = respond({"id": 0, "method": "tools/call", "params": {"name": "worklog_panel_open",
+                                  "arguments": {"panelViewId": frame, "surface": role}, **meta}}, self.global_panel)
+                self.assertEqual(opened["result"]["structuredContent"]["state"], "ready")
+            params = {"name": tool["name"], "arguments": {**arguments, "panelViewId": self.frames[key]}, **meta}
+            response = respond({"id": 1, "method": "tools/call", "params": params}, self.global_panel)
+            result = response.get("result", {}).get("structuredContent") or response.get("error")
+            if tool in (TOOL, DASHBOARD) and "taskViewId" in result:
+                self.task_views[folder] = result["taskViewId"]
+            return result
 
     def test_both_views_show_server_pause_source_and_accept_resume_without_a_target(self):
         task = self.write(self.alpha, "task-pause")
@@ -124,12 +148,12 @@ class DashboardTests(unittest.TestCase):
             report = {"state": "ready", "group": "dailySnapshot",
                       "settings": {"hour": 0, "minute": 0, "timezone": "system"}}
             self.assertEqual(self.call(REPORT_READ, args), report)
-            for token in ("wrong-token", "错误绑定", None):
+            for token in ("wrong-token", "错误绑定"):
                 self.assertEqual(self.call(REPORT_READ, {**args, "reportSettingsViewId": token})["code"], "stale_view")
 
             # A project request remains forbidden even on a server that has also opened Dashboard.
             params = {"name": REPORT_SAVE["name"], "_meta": {"threadId": "test-thread"},
-                      "arguments": {**args, "settings": report["settings"]}}
+                      "arguments": {**args, "panelViewId": self.frames["dashboard", None], "settings": report["settings"]}}
             response = respond({"id": 1, "method": "tools/call", "params": params}, self.global_panel)
             self.assertEqual(response["result"]["structuredContent"]["code"], "dashboard_required")
             self.assertFalse((self.root / "config.json").exists())
@@ -141,14 +165,21 @@ class DashboardTests(unittest.TestCase):
             self.assertIn("config.json", invalid["message"])
 
             for client in ("dsh", "opencode"):
-                call = {"runtimeBatch": "worklog-schema5-v10", "client": client, "name": REPORT_READ["name"], "arguments": {"group": "dailySnapshot"}}
-                rejected = call_bridge({**call, "surface": "project", "sessionId": "active", "directory": str(self.alpha)})
-                self.assertEqual(rejected["structuredContent"]["code"], "dashboard_required")
-                self.assertEqual(call_bridge({**call, "surface": "dashboard"})["structuredContent"],
-                                 {**report, "settings": valid})
-                bridge_dashboard = call_bridge({"runtimeBatch": "worklog-schema5-v10", "client": client, "name": DASHBOARD["name"],
-                                                "arguments": {}, "surface": "dashboard"})
-                self.assertEqual(len(bridge_dashboard["structuredContent"]["daily"]["days"]), 7)
+                binding = {"runtimeBatch": RUNTIME_BATCH, "client": client}
+                for surface in ("project", "dashboard"):
+                    request = {**binding, "surface": surface, "panelViewId": str(uuid4())}
+                    if surface == "project":
+                        request["directory"] = str(self.alpha)
+                    self.assertEqual(call_bridge({**request, "name": "worklog_panel_open",
+                                                 "arguments": {}})["structuredContent"]["state"], "ready")
+                    result = call_bridge({**request, "name": REPORT_READ["name"],
+                                          "arguments": {"group": "dailySnapshot"}})["structuredContent"]
+                    if surface == "project":
+                        self.assertEqual(result["code"], "dashboard_required")
+                    else:
+                        self.assertEqual(result, {**report, "settings": valid})
+                        report_data = call_bridge({**request, "name": DASHBOARD["name"], "arguments": {}})
+                        self.assertEqual(len(report_data["structuredContent"]["daily"]["days"]), 7)
 
     def test_cli_and_both_gui_views_share_task_tags_and_project_identity(self):
         def cli(project, command, *args, data=None):
@@ -512,8 +543,8 @@ class DashboardTests(unittest.TestCase):
         self.handoff(self.alpha, "alpha-handoff", "甲更新的交接", "甲当前下一步")
         views = self.by_project()
         a, b = (views[str(folder)]["tasks"][0] for folder in (self.alpha, self.beta))
-        self.assertEqual(a["progress"]["summary"], "甲普通进展")
-        self.assertEqual(a["progress"]["sessionId"], "alpha-progress")
+        self.assertEqual(a["progress"]["summary"], "甲更新的交接")
+        self.assertEqual(a["progress"]["sessionId"], "alpha-handoff")
         self.assertEqual(a["nextStep"], "甲当前下一步")
         self.assertEqual(b["progress"]["summary"], "乙只有交接")
         with closing(connect(project_db(self.alpha), "ro")) as db:
@@ -548,8 +579,8 @@ class DashboardTests(unittest.TestCase):
             self.assertIn(self.keys[root]["data_generation"], params["prompt"][0])
             self.assertIn(self.tasks[root], params["prompt"][0])
             self.assertIn("T001", params["prompt"][0])
-            self.assertIn("授权本聊天持续跟进这项任务", params["prompt"][0])
-            self.assertIn("明确确认替换后再写入", params["prompt"][0])
+            self.assertIn("读取并概述任务定义", params["prompt"][0])
+            self.assertNotIn("授权本聊天", params["prompt"][0])
         self.assertEqual(self.fingerprints(), before)
         args = {"taskId": self.tasks[self.alpha], "projectId": self.keys[self.beta]["project_id"]}
         self.assertEqual(self.call(CONTINUE, args)["state"], "unavailable")
@@ -791,7 +822,7 @@ class DashboardTests(unittest.TestCase):
                     detail = self.call(SECTIONS, args, folder=folder)
                     entries = {row["id"]: row for row in detail["history"]}
                     self.assertTrue(entries[ids[index]]["superseded"])
-                    expected_source = ("codex", "viewing-chat") if folder else ("codex-dashboard", "global")
+                    expected_source = ("codex" if folder else "codex-dashboard", self.task_views[folder])
                     self.assertEqual((entries[resolution]["client"], entries[resolution]["sessionId"]), expected_source)
                     original = self.call(HISTORY, {
                         **args, "recordId": resolution, "source": "record",
@@ -807,36 +838,18 @@ class DashboardTests(unittest.TestCase):
                     self.assertEqual(options["blockers"], [])
                 self.assertEqual(self.by_project()[str(self.beta)]["tasks"][0]["status"], "TODO")
 
-    def test_manual_blockers_require_handoff_and_fresh_run(self):
-        own = self.write(self.alpha, "claim", client="codex", session_id="viewing-chat")["task"]["active_run"]
-        old = self.blocker_target(self.alpha)
-        self.assertEqual(old[2]["runId"], own["run_id"])
-        request = self.blocker_request(old, blocked_work="原阻塞", unblock_condition="样本到齐")
+    def test_manual_blockers_reuse_record_rules_despite_historical_claim(self):
+        self.write(self.alpha, "claim", client="codex", session_id="historical-chat")
+        target = self.blocker_target(self.alpha)
+        self.assertEqual(target[2]["state"], "ready")
+        request = self.blocker_request(target, blocked_work="原阻塞", unblock_condition="样本到齐")
         blocker_id = self.call(MUTATE, request, folder=self.alpha)["records"][0]["record_id"]
-        self.write(self.alpha, "claim", client="codex", session_id="another-chat", replaces_run_id=own["run_id"])
-        before = self.fingerprints()
-        for surface in (None, self.alpha):
-            target = self.blocker_target(surface)
-            self.assertEqual(target[2]["code"], "handoff_required")
-            for command, fields in (
-                ("blocker-set", {"blocked_work": "另一条", "unblock_condition": "无法写入"}),
-                ("blocker-resolve", {"blocker_id": blocker_id, "outcome_md": "无法写入"}),
-            ):
-                denied = self.blocker_request(target, command, **fields)
-                self.assertEqual(self.call(MUTATE, denied, folder=surface)["code"], "handoff_required")
-        self.assertEqual(before, self.fingerprints())
+        current = self.blocker_target()
+        resolved = self.blocker_request(current, "blocker-resolve", blocker_id=blocker_id, outcome_md="已核对")
+        self.assertEqual(self.call(MUTATE, resolved)["state"], "ready")
         with closing(connect(project_db(self.alpha), "ro")) as db:
-            run_id = open_run(db, self.tasks[self.alpha])["run_id"]
-        self.write(self.alpha, "handoff", run_id=run_id, summary="交接", body_md="交接依据", next_step="核对")
-        for surface in (None, self.alpha):
-            target = self.blocker_target(surface)
-            self.assertIsNone(target[2]["runId"])
-            stale = self.blocker_request(target, "blocker-resolve", blocker_id=blocker_id,
-                                         outcome_md="旧接手无效", run_id=own["run_id"])
-            self.assertEqual(self.call(MUTATE, stale, folder=surface)["code"], "stale_run")
-        fresh = self.blocker_request(self.blocker_target(), "blocker-resolve", blocker_id=blocker_id, outcome_md="已交接")
-        self.assertEqual(self.call(MUTATE, fresh)["state"], "ready")
-        self.assertEqual(self.blocker_target(self.alpha)[1]["status"], "IN_PROGRESS")
+            self.assertEqual(open_run(db, self.tasks[self.alpha])["session_id"], "historical-chat")
+        self.assertEqual(self.blocker_target(self.alpha)[2]["blockers"], [])
 
     def test_empty_malformed_and_removed_registry(self):
         self.by_project()
@@ -854,8 +867,8 @@ class DashboardTests(unittest.TestCase):
             "operation_id": str(uuid4()), "project_id": project_id,
             "data_generation": self.keys[self.alpha]["data_generation"], "title": "不得写入",
         }}
-        self.assertEqual(self.call(MUTATE, request)["code"], "project_mismatch")
-        self.assertEqual(self.call(TOOL, folder=self.root)["code"], "not_initialized")
+        self.assertEqual(self.call(MUTATE, request)["code"], "stale_view")
+        self.assertEqual(self.call(TOOL, folder=self.root)["state"], "project_required")
 
     def test_workbench_groups_paused_blockers_and_exposes_archived_details_read_only(self):
         url = "https://example.test/archived?proof=1#record"
@@ -906,7 +919,9 @@ class DashboardTests(unittest.TestCase):
         sections = self.call(SECTIONS, args)
         self.assertEqual(sections["state"], "ready")
         self.assertEqual(self.call(HISTORY, {**args, "source": "record", "recordId": proof})["body"], body)
-        self.assertEqual(self.call(TOOL, folder=self.alpha)["tasks"], [])
+        sidebar = self.call(TOOL, folder=self.alpha)
+        self.assertEqual(sidebar["tasks"], [])
+        self.assertEqual(sidebar["archivedCompleted"], [archived])
         material, = sections["materials"]
         origin, = material["sources"]
         action = {**args, **origin, "dataGeneration": alpha["generation"], "action": "open"}
@@ -916,13 +931,23 @@ class DashboardTests(unittest.TestCase):
             del action["projectId"]
             self.assertEqual(self.call(MATERIAL, action, folder=self.alpha)["state"], "unavailable")
             run.assert_called_once()
-        self.assertEqual(self.call(SECTIONS, {"taskId": archived["id"]}, folder=self.alpha)["state"], "unavailable")
+        sidebar_args = {"taskId": archived["id"]}
+        self.assertEqual(self.call(SECTIONS, sidebar_args, folder=self.alpha), sections)
+        self.assertEqual(self.call(HISTORY, {**sidebar_args, "source": "record", "recordId": proof},
+                                   folder=self.alpha)["body"], body)
+        write = {"command": "task-set-priority", "request": {
+            "operation_id": str(uuid4()), "project_id": alpha_id, "data_generation": alpha["generation"],
+            "task_id": archived["id"], "expected_revision": archived["revision"], "priority": "p1",
+        }}
+        self.assertEqual(self.call(MUTATE, write, folder=self.alpha)["state"], "ready")
+        self.assertEqual(self.call(TOOL, folder=self.alpha)["archivedCompleted"][0]["priority"], "p1")
         self.assertEqual(self.call(SECTIONS, {**args, "projectId": beta_id})["state"], "unavailable")
         blocked = self.call(SECTIONS, {"taskId": self.tasks[self.beta], "projectId": beta_id})["blockers"]
         self.assertEqual(blocked, [{"summary": "环境不可用", "blockedWork": "环境不可用", "unblockCondition": "恢复环境"}])
-        self.assertEqual(self.fingerprints(), before)
+        after = self.fingerprints()
+        self.assertEqual((after[0], after[2]), (before[0], before[2]))
 
-    def test_paused_task_can_resolve_existing_blocker_but_cannot_add_one(self):
+    def test_paused_task_can_add_and_resolve_blockers(self):
         self.write(self.alpha, "task-start")
         request = self.blocker_request(
             self.blocker_target(), blocked_work="待观测", unblock_condition="有测试结果"
@@ -932,12 +957,14 @@ class DashboardTests(unittest.TestCase):
         target = self.blocker_target(self.alpha)
         self.assertEqual((target[1]["status"], target[1]["blocked"]), ("PAUSED", True))
         self.assertEqual([row["id"] for row in target[2]["blockers"]], [initial])
-        disallowed = self.blocker_request(target, blocked_work="新阻塞", unblock_condition="有输入")
-        self.assertEqual(self.call(MUTATE, disallowed, folder=self.alpha)["code"], "task_state_conflict")
+        added = self.blocker_request(target, blocked_work="新阻塞", unblock_condition="有输入")
+        second = self.call(MUTATE, added, folder=self.alpha)["records"][0]["record_id"]
+        target = self.blocker_target(self.alpha)
         resolve = self.blocker_request(target, "blocker-resolve", blocker_id=initial, outcome_md="已有测试结果")
         self.assertEqual(self.call(MUTATE, resolve, folder=self.alpha)["state"], "ready")
         _, task, options = self.blocker_target()
-        self.assertEqual((task["status"], task["blocked"], options["blockers"]), ("PAUSED", False, []))
+        self.assertEqual((task["status"], task["blocked"], [row["id"] for row in options["blockers"]]),
+                         ("PAUSED", True, [second]))
 
 
 if __name__ == "__main__":

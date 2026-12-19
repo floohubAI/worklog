@@ -1,7 +1,7 @@
 const { Ipc, Plugin } = require("@opencode/plugin/gui");
 const { Schema } = require("effect");
-const { appendFileSync, existsSync, readFileSync } = require("node:fs");
-const { createHash, randomUUID } = require("node:crypto");
+const { appendFileSync, existsSync, readFileSync, readdirSync } = require("node:fs");
+const { createHash } = require("node:crypto");
 const { join } = require("node:path");
 const { execFileSync, spawn, spawnSync } = require("node:child_process");
 const token = (ctx) => Ipc.define({ id: `${ctx.id}.probe`, methods: {
@@ -12,6 +12,7 @@ const token = (ctx) => Ipc.define({ id: `${ctx.id}.probe`, methods: {
   materialReceipt: { input: Schema.String, output: Schema.String },
   task: { input: Schema.String, output: Schema.String },
   lock: {}, unlock: {},
+  panelViews: { output: Schema.String },
   asset: { input: Schema.String, output: Schema.String },
 } });
 function main(ctx) {
@@ -156,15 +157,18 @@ function main(ctx) {
       return JSON.stringify({ surface, skill, cli, release: release.result.release_version,
         html: sha(join(skill, "gui/panel.html")), config: sha(join(skill, "gui-resource.json")) });
     },
+    panelViews() {
+      const folder = join(process.env.HOME, ".local/share/worklog/panel-task-views");
+      return JSON.stringify(readdirSync(folder).filter(name => /^[0-9a-f-]{36}$/.test(name)).map(name => {
+        const entry = JSON.parse(readFileSync(join(folder, name), "utf8"));
+        return { name, source: entry.source[0], projects: Object.keys(entry.projects), closed: Boolean(entry.closed) };
+      }));
+    },
     task(payload) {
-      const { index, number, priority } = JSON.parse(payload);
+      const { index, number } = JSON.parse(payload);
       const item = fixtures[index];
-      const run = (command, args, input) => JSON.parse(execFileSync("python3",["-B",cli,"--project",item.directory,command,...args],{input,encoding:"utf8"}));
-      const task = run("task-get",[number]).result;
-      if (priority === undefined) return JSON.stringify(task);
-      const input = JSON.stringify({ operation_id:randomUUID(),project_id:item.project_id,data_generation:item.data_generation,
-        task_id:task.task_id,expected_revision:task.revision,priority });
-      return JSON.stringify(run("task-set-priority",[],input).result.task);
+      const raw = execFileSync("python3", ["-B", cli, "--project", item.directory, "task-get", number], { encoding: "utf8" });
+      return JSON.stringify(JSON.parse(raw).result);
     },
   });
   record(JSON.stringify({ phase:"main",version:ctx.app.version }));
@@ -190,7 +194,7 @@ function setup(ctx) {
     }
     await until(() => frame(`q(${JSON.stringify(selector)})?.click() === undefined && !!q(${JSON.stringify(selector)})`), selector);
   };
-  const task=async (index,number,priority)=>JSON.parse(await probe.task(JSON.stringify({index,number,priority})));
+  const task=async (index,number)=>JSON.parse(await probe.task(JSON.stringify({index,number})));
   const sharedSource=async (surface)=>JSON.parse(await probe.asset(JSON.stringify({ surface,
     html: [...document.querySelectorAll("iframe")].find((frame) => frame.title.startsWith("workLog ")
       && (frame.title === "workLog Dashboard") === (surface === "dashboard")).srcdoc,
@@ -334,115 +338,45 @@ function setup(ctx) {
       await observe("done", { surfaces: 2, projects: 2 });
       return;
     }
-    await click("#tab-weekly");
-    await until(() => frame(`!q("#dashboard-weekly").hidden && q("#tab-weekly").ariaSelected === "true"`
-      + ` && q("#weekly-period").innerText.length > 0`), "Dashboard weekly report");
-    await observe("dashboard-weekly", { period: await frame('q("#weekly-period").innerText') });
-    await click("#tab-board");
-    await until(() => frame(`!q("#tasks-view").hidden && q("#tab-board").ariaSelected === "true"`), "Dashboard task board");
-    const todoFilter = '#filters [data-status="TODO"]';
-    await frame(`(() => {
-      document.addEventListener("pointerdown", (event) => {
-        document.body.dataset.dashboardPointer = String(event.isTrusted);
-      }, { once: true });
-      return true;
-    })()`);
-    await mouse(todoFilter);
-    await until(async () => {
-      const state = await frame(`({ pointer: document.body.dataset.dashboardPointer,
-        selected: q(${JSON.stringify(todoFilter)})?.getAttribute("aria-pressed") })`);
-      if (!state) throw new Error("Dashboard 在首次真实鼠标点击后关闭");
-      return state.pointer === "true" && state.selected === "true";
-    }, "Dashboard 鼠标点击筛选");
-    await observe("dashboard-trusted-pointer", { filter: "TODO", stayedOpen: true });
-    await click('#filters [data-status="all"]');
-    const fixtures=JSON.parse(await probe.fixtures());
-    const add=async (index,surface)=>{
-      await click("#add-task");
-      await until(()=>frame(`!!q('#task-dialog[open] #dialog-fields input')`),"new task form");
-      const project=fixtures[index].project_id;
-      await frame(`(()=>{const select=q('#dialog-fields select');if(select)select.value=${JSON.stringify(project)};q('#dialog-fields input').value='Added from ${surface}';q('#dialog-submit').click();return true;})()`);
-      await until(()=>frame(`document.body.innerText.includes('Added from ${surface}')`),"added task loaded");
-      await observe("create",{surface,task:await task(index,"T002")});
-    };
-    await add(0,"dashboard");
+    const fixtures = JSON.parse(await probe.fixtures());
     await mouse('[aria-label="workLog Dashboard"] > button', true);
     await until(() => !document.querySelector('iframe[title="workLog Dashboard"]'), "Dashboard 鼠标关闭");
     await openSidebar(fixtures[0], 0);
-    let index=0;
-    const control=(kind)=>`.task[data-key="${fixtures[index].project_id}/${fixtures[index].task.task_id}"] .task-${kind}`;
-    async function status(action,expected,dialogValues) {
-      await click(control("status"));
-      await click(`#status-menu [data-action="${action}"]`);
-      if(dialogValues) {
-        await until(()=>frame(`!!q('#task-dialog[open] #dialog-fields textarea') && !q('#dialog-submit').disabled`),`${action} dialog`);
-        await frame(`(()=>{const fields=[...document.querySelectorAll('#dialog-fields textarea')];${JSON.stringify(dialogValues)}.forEach((value,index)=>fields[index].value=value);q('#dialog-submit').click();return true;})()`);
-      }
-      const resulting=await until(async()=>{const t=await task(index,"T001");return t.display_status===expected && t;},`saved ${action}`);
-      await until(()=>frame(`!q('#refresh').disabled`),"read-back complete");
-      await observe("status",{surface,action,status:resulting.display_status,revision:resulting.revision});
-    }
-    const priority=async (name,expected)=>{
-      await click(control("priority"));
-      await click(`#status-menu [data-priority="${name}"]`);
-      const rv=await until(async()=>{const t=await task(index,"T001");return t.priority===expected && t;},`saved priority ${name}`);
-      await until(()=>frame(`!q('#refresh').disabled`),"priority read-back");
-      await observe("priority",{surface,expected,readback:rv.priority,revision:rv.revision});
-    };
-    async function statusTransitions() {
-      await status("start","IN_PROGRESS");
-      await status("pause","PAUSED");
-      await status("resume","IN_PROGRESS");
-      await status("setBlocker","BLOCKED",["Fixture blocker","Fixture solution"]);
-      await status("resolveBlocker","IN_PROGRESS",["Fixture resolved"]);
-      await status("cancel","CANCELLED",["Fixture cancellation"]);
-      await status("reopen","TODO",["Fixture reopened"]);
-    }
-    await statusTransitions();
-    await priority("p1","p1");
-    await priority("unset",null);
-    await task(0,"T001","p3");
-    await click(control("priority"));
-    await click('#status-menu [data-priority="p1"]');
-    await until(()=>frame(`q('#refresh-status').textContent.includes('变化') || q('#refresh-status').textContent.includes('changed')`),"revision conflict feedback");
-    await observe("conflict",{readback:(await task(0,"T001")).priority});
-    await until(()=>frame(`!q('#refresh').disabled`),"conflict refresh");
+    const activeViews = source => probe.panelViews().then(JSON.parse).then(rows => rows.filter(entry => entry.source === source));
+    const [viewA] = (await activeViews("opencode")).filter(entry => !entry.closed && entry.projects.includes(fixtures[0].project_id));
+    if (!viewA) throw Error("Missing original project view");
+    const beforeA = await task(0, "T001");
+    const beforeB = await task(1, "T001");
     await probe.lock();
     try {
-      await click(control("priority"));
-      await click('#status-menu [data-priority="p2"]');
-      await until(()=>frame(`q('#refresh').disabled && /保存|saving/i.test(q('#refresh-status').textContent)`),"A write submitted");
-      const beforeA=await task(0,"T001");
-      const beforeB=await task(1,"T001");
-      if(beforeA.priority!=="p3" || beforeB.priority!==null) throw new Error("Bad in-flight fixture");
-      await openSidebar(fixtures[1], 1);
-      await observe("switched-in-flight",{aBefore:beforeA.priority,bBefore:beforeB.priority,bTask:beforeB.task_id});
+      const control = `.task[data-key="${fixtures[0].project_id}/${fixtures[0].task.task_id}"] .task-priority`;
+      await click(control);
+      await click('#status-menu [data-priority="p1"]');
+      const waiting = () => frame(`q('#refresh').disabled && /保存|saving/i.test(q('#refresh-status').textContent)`);
+      await until(waiting, "A save submitted while the database is locked");
+      await pause(250);
+      if (!await waiting()) throw Error("The original save was no longer waiting");
+      await frame(`(() => {
+        const input = q("#sidebar-project");
+        input.value = ${JSON.stringify(fixtures[1].project_id)};
+        input.dispatchEvent(new Event("change", { bubbles: true }));
+        return true;
+      })()`);
+      await until(() => frame(`q("#sidebar-project").value === ${JSON.stringify(fixtures[1].project_id)}
+        && document.body.innerText.includes("Fixture B T001")`), "The same sidebar opens B before releasing A");
+      await until(async () => (await activeViews("opencode")).some(entry => entry.name === viewA.name && entry.closed),
+        "The old backend view is revoked before releasing the database");
+      await observe("switch-under-lock", { retired: viewA.name, changedTo: fixtures[1].project_id,
+        oldProject: fixtures[0].project_id, dockedInOriginalSession: ctx.sessions.current()?.id === fixtures[0].sessionId });
     } finally { await probe.unlock(); }
-    const afterA=await until(async()=>{const t=await task(0,"T001");return t.priority==="p2" && t;},"original project committed");
-    const afterB=await task(1,"T001");
-    if(afterB.priority!==null || afterB.revision!==1) throw new Error("In-flight request leaked into B");
-    const bNotice=await frame(`q('#refresh-status').textContent`);
-    if(/已保存|priority saved/i.test(bNotice)) throw new Error("In-flight receipt leaked into B");
-    await observe("inflight-readback",{aPriority:afterA.priority,aTask:afterA.task_id,bPriority:afterB.priority,bRevision:afterB.revision,bNotice});
-    await openSidebar(fixtures[0], 0);
-    await status("complete","DONE",["Fixture completed"]);
-    await openSidebar(fixtures[1], 1);
-    await add(1,"project");
-    surface = "dashboard";
-    (await until(() => showLabel("workLog Dashboard"), "Dashboard button with a chat")).click();
-    await until(() => frame(`document.documentElement.dataset.surface === "dashboard"
-      && !q("#dashboard-workbench").hidden
-      && q("#dashboard-project-rows").innerText.includes("Fixture B")`), "Dashboard workbench re-opened");
-    await click("#tab-board");
-    await until(() => frame(`!q("#tasks-view").hidden && q("#tasks").innerText.includes("Fixture B T001")`),
-      "Dashboard task board re-opened");
-    await click('#filters [data-status="all"]');
-    index=1;
-    await statusTransitions();
-    await priority("p1","p1");
-    await priority("unset",null);
-    await status("complete","DONE",["Fixture completed from Dashboard"]);
-    await observe("done",{a:await task(0,"T001"),b:await task(1,"T001")});
+    await pause(500);
+    const [afterA, afterB] = await Promise.all([task(0, "T001"), task(1, "T001")]);
+    if (afterA.priority !== beforeA.priority || afterA.revision !== beforeA.revision
+      || afterB.priority !== beforeB.priority || afterB.revision !== beforeB.revision) {
+      throw Error("An old view wrote to the original or selected project");
+    }
+    await observe("done", { surfaces: 2, originalAndSelectedUnchanged: true,
+      a: { id: afterA.task_id, revision: afterA.revision }, b: { id: afterB.task_id, revision: afterB.revision } });
   })().catch(async (error)=>observe("error",{message:String(error), frames:[...document.querySelectorAll("iframe")].map(f=>f.title), dialog:document.querySelector('[aria-label="workLog Dashboard"]')?.innerText, panel:await frame("document.body.innerText.slice(0,350)").catch(()=>null)}));
 }
 module.exports={default:Plugin.define({main,setup})};

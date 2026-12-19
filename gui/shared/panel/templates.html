@@ -59,6 +59,14 @@
         <p class="details-state empty" role="status" hidden></p>
         <button type="button" class="details-retry text-button" hidden>重试读取任务详情</button>
         <div class="task-sections" hidden>
+          <details class="task-section task-definition" open hidden>
+            <summary class="section-toggle">
+              <svg class="icon" aria-hidden="true"><use href="#icon-file"/></svg>
+              <span class="section-heading">任务定义</span>
+              <svg class="icon icon-chevron" aria-hidden="true"><use href="#icon-chevron"/></svg>
+            </summary>
+            <div class="section-content definition-content"></div>
+          </details>
           <details class="task-section todos-section">
             <summary class="section-toggle">
               <svg class="icon" aria-hidden="true"><use href="#icon-list"/></svg>

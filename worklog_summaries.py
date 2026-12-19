@@ -3,29 +3,35 @@
 import base64
 import binascii
 import json
+from datetime import datetime, timezone
 
 from worklog_store import (
     BLOCKED_DISPLAY_BASE_STATES, CONTEXT_VERSION, KINDS, OPEN_TASK_STATES, PROTOCOL_V2_SCHEMA_VERSION,
     TERMINAL_TASK_STATES, WorklogError, context_supported, effective_blockers_sql, integer,
-    json_text, origin, schema_version, tag_names, task_row, watermark,
+    entry_get, json_text, origin, schema_version, tag_names, task_row, watermark,
 )
 
 TASK_STATES = (*OPEN_TASK_STATES, *TERMINAL_TASK_STATES)
 DISPLAY_STATES = (*TASK_STATES, "BLOCKED")
 RECORD_STATES = ("OPEN", "RESOLVED", "CANCELLED", "CURRENT", "SUPERSEDED", "RECORDED")
+WORK_UPDATES = "kind IN ('PROGRESS', 'HANDOFF') AND status IN ('CURRENT', 'RECORDED')"
+LATEST_WORK_ORDER = """recorded_at DESC,
+    CASE WHEN kind = 'HANDOFF' THEN 0 WHEN command = 'record-get' THEN 1 ELSE 2 END,
+    position DESC
+"""
 
 
 def records_sql(db):
     legacy = """
         SELECT entry_id AS id, kind, 'RECORDED' AS status, 'TASK' AS scope, task_id,
-               NULL AS related_task_id, summary, recorded_at, 'entry-get' AS command
+               NULL AS related_task_id, summary, recorded_at, 'entry-get' AS command, position
         FROM entries
     """
     if not context_supported(db):
         return legacy
     return legacy + """
         UNION ALL
-        SELECT record_id, kind, status, scope, task_id, related_task_id, summary, recorded_at, 'record-get'
+        SELECT record_id, kind, status, scope, task_id, related_task_id, summary, recorded_at, 'record-get', position
         FROM context_index
     """
 
@@ -58,9 +64,8 @@ def tasks_sql(db):
                    recent.command
             FROM tasks t
             LEFT JOIN recorded recent ON recent.id = (
-                SELECT r.id FROM recorded r WHERE r.task_id = t.task_id
-                  AND r.kind IN ('PROGRESS', 'HANDOFF') AND r.status IN ('CURRENT', 'RECORDED')
-                ORDER BY r.recorded_at DESC, r.id ASC LIMIT 1
+                SELECT id FROM recorded WHERE task_id = t.task_id AND {WORK_UPDATES}
+                ORDER BY {LATEST_WORK_ORDER} LIMIT 1
             )
         )
     """
@@ -83,8 +88,45 @@ def project_tasks(db):
     return [task_summary(row) for row in db.execute(tasks_sql(db) + " WHERE archived = 0 ORDER BY number")]
 
 
+def latest_work_update(db, task_id):
+    update = db.execute(
+        f"SELECT id, command FROM ({records_sql(db)}) WHERE task_id = ? AND {WORK_UPDATES}"
+        f" ORDER BY {LATEST_WORK_ORDER} LIMIT 1", (task_id,),
+    ).fetchone()
+    if update is None:
+        return None
+    if update["command"] == "entry-get":
+        return entry_get(db, update["id"])
+    row = db.execute(
+        "SELECT summary, recorded_at, client, session_id, details_json FROM context_records WHERE record_id = ?",
+        (update["id"],),
+    ).fetchone()
+    result = dict(row)
+    result["next_step"] = json.loads(result.pop("details_json")).get("suggested_next_step")
+    return result
+
+
+def dashboard_category(status, blocked):
+    if status == "DONE":
+        return "done"
+    if status == "CANCELLED":
+        return None
+    return "blocked" if blocked else "pending"
+
+
+def overview_counts(db):
+    counts = dict.fromkeys(("done", "pending", "blocked"), 0)
+    rows = db.execute(tasks_sql(db) + " WHERE archived = 0 OR status = 'DONE'")
+    for row in rows:
+        category = dashboard_category(row["status"], row["blocked"])
+        if category is not None:
+            counts[category] += 1
+    return counts
+
+
 def record_summary(row):
     result = dict(row)
+    result.pop("position")
     result["source"] = origin(result.pop("command"), result.pop("id"))
     key = "entry_id" if result["source"]["command"] == "entry-get" else "record_id"
     result[key] = result["source"]["id"]
@@ -110,8 +152,30 @@ def cursor_position(cursor, key, stamp):
     return at, row_id
 
 
+def recorded_bound(value, field):
+    if value is None:
+        return None
+    try:
+        source = value[:-1] + "+00:00" if value.endswith("Z") else value
+        date = datetime.fromisoformat(source)
+        if date.tzinfo is None:
+            raise ValueError
+        return date.astimezone(timezone.utc).isoformat(timespec="microseconds")
+    except (AttributeError, TypeError, ValueError, OverflowError) as exc:
+        raise WorklogError("invalid_input", f"{field} requires an ISO 8601 timestamp with a UTC offset.") from exc
+
+
 def summaries(db, project, args):
     is_task = args.type == "task"
+    recorded_from = recorded_bound(getattr(args, "recorded_from", None), "recorded_from")
+    recorded_before = recorded_bound(getattr(args, "recorded_before", None), "recorded_before")
+    scope = getattr(args, "scope", None)
+    if scope is not None and scope not in ("TASK", "PROJECT"):
+        raise WorklogError("invalid_input", "scope must be TASK or PROJECT.")
+    if is_task and (recorded_from or recorded_before or scope is not None):
+        raise WorklogError("invalid_input", "Record scope and time filters require --type record.")
+    if recorded_from and recorded_before and recorded_from > recorded_before:
+        raise WorklogError("invalid_input", "recorded_from must not be later than recorded_before.")
     states = TASK_STATES if is_task else RECORD_STATES
     if args.status is not None and args.status not in states:
         raise WorklogError("invalid_input", f"Invalid {args.type} status. Expected one of: {', '.join(states)}.")
@@ -140,6 +204,10 @@ def summaries(db, project, args):
         key.append(args.priority)
     if tags:
         key.append(tags)
+    if recorded_from is not None or recorded_before is not None:
+        key.append(["recorded_at", recorded_from, recorded_before])
+    if scope is not None:
+        key.append(["scope", scope])
     latest_position = db.execute("SELECT COALESCE(MAX(position), 0) FROM context_records").fetchone()[0] \
         if context_supported(db) else 0
     stamp = [watermark(db), latest_position]
@@ -172,6 +240,15 @@ def summaries(db, project, args):
         params.append(args.kind)
     if args.blocked:
         conditions.append("blocked = 1" if is_task else "(kind = 'BLOCKER' AND status = 'OPEN')")
+    if scope is not None:
+        conditions.append("scope = ?")
+        params.append(scope)
+    if recorded_from is not None:
+        conditions.append("recorded_at >= ?")
+        params.append(recorded_from)
+    if recorded_before is not None:
+        conditions.append("recorded_at < ?")
+        params.append(recorded_before)
     if args.cursor is not None:
         at, row_id = cursor_position(args.cursor, key, stamp)
         conditions.append(f"({time_field} < ? OR ({time_field} = ? AND id > ?))")

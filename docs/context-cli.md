@@ -143,7 +143,7 @@ schema 4 和 5 的 `task-create` 可以附带 `priority`。省略该字段或传
 
 - `task-cancel` 接受 `TODO`、`IN_PROGRESS` 或 `PAUSED` 任务，须提供非空 `reason`。取消同时关闭活跃接手。开放的待办和阻塞转入历史，仍可读取原记录。
 - `task-archive` 和 `task-unarchive` 分别归档和取消归档 `DONE` 或 `CANCELLED` 任务。请求使用公共字段。操作仅改变列表可见性。
-- `task-reopen` 接受 `DONE` 或 `CANCELLED` 任务，须提供非空 `reason` 和非空 `evidence` 数组。可使用符合完成规则的日志引用，也可使用 `{"type": "USER_CONFIRMATION", "note": "用户要求复查零金额样本并重开。"}`。重开后恢复可见，任务回到 `TODO`，可新建接手或按完成规则直接完成。
+- `task-reopen` 接受 `DONE` 或 `CANCELLED` 任务，须提供非空 `reason` 和非空 `evidence` 数组。可使用符合完成规则的日志引用，也可使用 `{"type": "USER_CONFIRMATION", "note": "用户要求复查零金额样本并重开。"}`。重开后恢复可见，任务回到 `TODO`，可按任务规则继续或完成。
 - 重开成功回执的 `result.lifecycle.reopen_candidates` 提供可带回的历史待办或阻塞。取消前的待办和阻塞经显式选择后才能带回。已完成任务重开时仍开放且生效的待办继续生效，完成期间补记的阻塞经显式选择后才能带回。
 
 使用下节的 `record` 请求带回以 `record_id` 标识的事项。在新的任务级 `OPEN` 待办或阻塞中加入 `"carry_forward_id": "<原 record_id>"`，事项类型须与原记录一致。成功后新记录的 `refs` 带原文的读取位置。处理新事项时可继续用 `replaces_id`，原记录保持其历史状态。
@@ -183,7 +183,7 @@ schema 4 和 5 的 `task-create` 可以附带 `priority`。省略该字段或传
 }
 ```
 
-- 项目记录使用 `scope: "PROJECT"`，省略任务版本和接手字段。单条记录可用 `related_task_id` 关联现有任务。任务写入使用 `scope: "TASK"`，提供 `task_id`（也可用编号）、`expected_revision` 和 `expected_context_position`；有接手时须传当前 `run_id`，旧接手返回 `stale_run`。可成对提供 `client` 和 `session_id`；有接手时使用它的来源。
+- 项目记录使用 `scope: "PROJECT"`，单条可用 `related_task_id` 关联现有任务。人工任务记录使用 `scope: "TASK"`、`task_id`、`expected_revision` 和 `expected_context_position`。聊天统一走 `--chat record_write`，来源由宿主提供。
 - 单条记录必填 `kind`、`summary`、`body_md` 和 `details`，可带 `refs`、`replaces_id`。对重开时提示的任务事项，可使用 `carry_forward_id` 显式带回。除空清单和空 details 对象外，文本须为非空字符串。未知字段会报错。
 
 | `kind` | `details` 字段 |

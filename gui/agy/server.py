@@ -4,19 +4,21 @@ from __future__ import annotations
 
 import base64
 from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 import hashlib
 import json
+import os
 from pathlib import Path
-import sqlite3
 import sys
+from threading import Lock
 from uuid import uuid4
 
-from session import mcp_conversation, session_workspace
+from session import mcp_conversation
 
 HERE = Path(__file__).resolve().parent
 SKILL = Path.home() / ".agents/skills/worklog"
-BATCH = "worklog-schema5-v10"
+BATCH = "worklog-schema5-v11"
 MIME = "text/html;profile=mcp-app"
 UPDATE = "workLog 插件与 CLI／Skill 批次不匹配，请同步更新后重新打开。"
 REOPEN = "当前视图或项目已变化，请重新选择项目。"
@@ -27,47 +29,12 @@ ENTRIES = {
 STRING = {"type": "string", "minLength": 1}
 EPOCH = {"type": "integer", "minimum": 0}
 SURFACE = {"type": "string", "enum": ["project", "dashboard"]}
-OBJECT = {"type": "object"}
-RECORD_REQUEST = {
-    "type": "object",
-    "description": "从当前任务上下文取项目身份和写入校验字段。插件根据宿主元数据填入会话来源。",
-    "properties": {
-        "project_id": STRING,
-        "data_generation": STRING,
-        "operation_id": STRING,
-        "scope": {"type": "string", "enum": ["TASK"]},
-        "task_id": STRING,
-        "expected_revision": EPOCH,
-        "expected_context_position": EPOCH,
-        "run_id": STRING,
-        "records": {
-            "type": "array", "minItems": 1,
-            "items": {
-                "type": "object",
-                "description": "每条记录包含 kind、summary、body_md、details，必要时带 refs 或 replaces_id。",
-                "properties": {
-                    "kind": {"type": "string", "enum": ["PROGRESS", "TODO", "BLOCKER"]},
-                    "summary": STRING, "body_md": STRING, "details": OBJECT,
-                },
-                "required": ["kind", "summary", "body_md", "details"],
-            },
-        },
-    },
-    "required": ["project_id", "data_generation", "operation_id", "scope", "task_id",
-                 "expected_revision", "expected_context_position", "records"],
-    "additionalProperties": False,
-}
 HELPERS = {
     "worklog_agy_view": ({"surface": SURFACE, "previousViewId": STRING}, ["surface"]),
-    "worklog_agy_autoselect": ({"viewId": STRING}, ["viewId"]),
     "worklog_agy_select": ({"viewId": STRING, "projectId": STRING, "epoch": EPOCH}, ["viewId", "projectId", "epoch"]),
     "worklog_agy_call": ({"viewId": STRING, "epoch": EPOCH, "name": STRING, "arguments": {"type": "object"}},
                          ["viewId", "epoch", "name", "arguments"]),
     "worklog_agy_close": ({"viewId": STRING}, ["viewId"]),
-}
-FOLLOWUP = {
-    "agy_followup_context": ({"task": STRING}, [], "读取当前 Agy 会话的 workLog 跟进授权与任务上下文"),
-    "agy_followup_record": ({"request": RECORD_REQUEST}, ["request"], "为当前 Agy 会话授权的 workLog 任务追加历史"),
 }
 
 
@@ -77,17 +44,16 @@ class Unavailable(Exception):
         self.code = code
 
 
-@dataclass
+@dataclass(frozen=True)
 class View:
     surface: str
     conversation: str | None = None
     epoch: int = 0
-    project: tuple | None = None
-    automatic: bool = False
+    panel_id: str | None = None
 
 
 views = OrderedDict()
-PLUGIN_FILES = ("plugin.json", "release-version.json", "server.py", "session.py", "hooks.json",
+PLUGIN_FILES = ("plugin.json", "release-version.json", "server.py", "session.py",
                 "view.js", "view.html", "mcp_config.json")
 
 
@@ -113,10 +79,8 @@ def tools():
     entries = [tool(name, {}, [], {"ui": {"resourceUri": uri(surface)}, "com.google.antigravity/ui": {
         "entrypoints": [{"type": kind, "title": title}]}}, title)
         for name, (surface, kind, title) in ENTRIES.items()]
-    return (entries + [tool(name, props, required, {"ui": {"visibility": ["app"]}}, name)
-                       for name, (props, required) in HELPERS.items()]
-            + [tool(name, props, required, {}, description)
-               for name, (props, required, description) in FOLLOWUP.items()])
+    return entries + [tool(name, props, required, {"ui": {"visibility": ["app"]}}, name)
+                      for name, (props, required) in HELPERS.items()]
 
 
 def ensure_runtime():
@@ -140,8 +104,8 @@ def ensure_runtime():
         raise Unavailable("runtime_batch_mismatch", UPDATE) from None
 
 
-def response(data, *, model=False):
-    message = json.dumps(data, ensure_ascii=False) if model else data.get("message", "workLog 已返回当前视图的数据。")
+def response(data):
+    message = data.get("message", "workLog 已返回当前视图的数据。")
     return {"content": [{"type": "text", "text": message}], "structuredContent": data}
 
 
@@ -159,7 +123,7 @@ def resource(surface):
 
 
 def check_arguments(name, args):
-    properties, required = FOLLOWUP[name][:2] if name in FOLLOWUP else HELPERS.get(name, ({}, []))
+    properties, required = HELPERS.get(name, ({}, []))
     if not isinstance(args, dict) or args.keys() - properties.keys() or not set(required) <= args.keys():
         raise ValueError
     for key, value in args.items():
@@ -173,145 +137,70 @@ def check_arguments(name, args):
             raise ValueError
 
 
-def workspace_project(workspace):
-    from project_panel import READ_ERRORS, dashboard_target, locate_project, open_project, project_key
-    from worklog_followup import status
+def panel_call(surface, panel_id, name, args=None):
+    from panel_bridge import call
 
-    if workspace is None:
-        return None
-    cwd, roots = workspace
-    matches = set()
-    for path in dict.fromkeys([cwd, *roots]):
-        try:
-            _, state = status(path)
-            if state["reason"] == "binding_invalid":
-                return None
-            if state["project"] is not None:
-                root = Path(state["project"]["path"])
-                project = project_key(state["project"])
-            else:
-                root, expected_id = locate_project(path)
-                with open_project(root, expected_id) as (_, identity):
-                    project = project_key(identity)
-            if dashboard_target(project[0]) != (root, project):
-                return None
-        except READ_ERRORS as error:
-            if getattr(error, "code", None) == "not_initialized":
-                continue
-            return None
-        matches.add((root, project))
-    return next(iter(matches)) if len(matches) == 1 else None
+    return call({"client": "agy", "runtimeBatch": BATCH, "surface": surface,
+                 "panelViewId": panel_id, "name": name, "arguments": args or {}})["structuredContent"]
 
 
-def followup(name, args, conversation):
-    from project_panel import PanelError, open_project
-    from worklog_context import context
-    from worklog_followup import automatic_record_from_host, status
-    from worklog_store import OPEN_TASK_STATES, WorklogError, require_project
-    from worklog_summaries import project_tasks
-
-    workspace = session_workspace(conversation, active_only=True)
-    project = workspace_project(workspace)
-    if project is None:
-        raise Unavailable("project_required", "无法确认当前 Agy 会话对应的 workLog 项目。")
-    cwd, _ = workspace
-    target, key = project
-    try:
-        _, state = status(cwd)
-        source = {"client": "agy", "session_id": conversation}
-        read = name == "agy_followup_context"
-        if read and not state["can_write"]:
-            return response({"state": "ready", "can_write": False, "reason": state["reason"]}, model=True)
-        if read:
-            with open_project(target, key[0]) as (db, identity):
-                require_project(identity, *key)
-                task = args.get("task")
-                data = ({"context": context(db, identity, task, target)} if task else
-                        {"tasks": [item for item in project_tasks(db) if item["status"] in OPEN_TASK_STATES]})
-            return response({"state": "ready", "can_write": True, "project_id": key[0], "data_generation": key[1],
-                             "project": state["project"], "source": source, **data}, model=True)
-        request = args["request"]
-        if source.keys() & request.keys():
-            raise Unavailable("invalid_followup_source", "会话来源由 Agy 宿主提供。")
-        _, receipt = automatic_record_from_host(target, cwd, {**request, **source}, ("agy", conversation))
-        return response({"state": "ready", **receipt}, model=True)
-    except (PanelError, WorklogError) as error:
-        raise Unavailable(error.code, str(error)) from None
-    except (OSError, sqlite3.Error):
-        raise Unavailable("followup_unavailable", "当前无法访问 workLog 跟进数据。") from None
+def close_view(key, conversation):
+    view = views.get(key)
+    if view and view.conversation == conversation:
+        views.pop(key, None)
+        return panel_call(view.surface, view.panel_id, "worklog_panel_close")
+    return {"state": "ready"}
 
 
 def operate(name, args, conversation):
-    if name not in ENTRIES and name not in HELPERS and name not in FOLLOWUP:
+    if name not in ENTRIES and name not in HELPERS:
         raise ValueError
     check_arguments(name, args)
+    if name == "worklog_agy_close":
+        return response(close_view(args["viewId"], conversation))
     ensure_runtime()
-    if name in FOLLOWUP:
-        return followup(name, args, conversation)
-    from panel_bridge import call
-    from project_panel import dashboard_target, view_dashboard, READ_ERRORS
     if name in ENTRIES:
         return response({"state": "ready", "surface": ENTRIES[name][0]})
-    if name == "worklog_agy_close":
-        former = views.get(args["viewId"])
-        if former and former.conversation == conversation:
-            views.pop(args["viewId"], None)
-        return response({"state": "ready"})
     if name == "worklog_agy_view":
-        former = views.get(args.get("previousViewId"))
-        if former and former.conversation == conversation:
-            views.pop(args["previousViewId"], None)
-        key = str(uuid4())
+        from project_panel import view_dashboard
+
+        close_view(args.get("previousViewId"), conversation)
         if len(views) >= 128:
-            views.popitem(last=False)
-        view = View(args["surface"], conversation)
+            previous, former = next(iter(views.items()))
+            close_view(previous, former.conversation)
+        key, panel_id = str(uuid4()), str(uuid4())
+        opened = panel_call(args["surface"], panel_id, "worklog_panel_open")
+        if opened.get("state") != "ready":
+            return response(opened)
+        view = View(args["surface"], conversation, panel_id=panel_id)
         views[key] = view
         choices = []
         if view.surface == "project":
-            choices = [{"id": p["id"], "name": p["projectName"]} for p in view_dashboard()["projects"]
-                       if p["state"] == "ready"]
-            view.project = workspace_project(session_workspace(conversation))
-            view.automatic = view.project is not None
-        return response({"state": "ready", "viewId": key, "projects": choices,
-                         "autoProjectId": view.project[1][0] if view.automatic else None})
+            # Agy does not supply a reliably bound workspace in the MCP request.
+            # The project choice substitutes for the retired conversation hook.
+            choices = [{"id": p["id"], "name": p["projectName"], "path": p["path"]}
+                       for p in view_dashboard()["projects"] if p["state"] == "ready"]
+        return response({"state": "ready", "viewId": key, "projects": choices})
     key = args["viewId"]
     view = views.get(key)
     if view is None or view.conversation != conversation:
         raise Unavailable("stale_view", REOPEN)
-    views.move_to_end(key)
-    if name == "worklog_agy_autoselect":
-        if view.surface == "project" and view.epoch == 0 and view.project is None:
-            view.project = workspace_project(session_workspace(conversation))
-            view.automatic = view.project is not None
-        return response({"state": "ready", "autoProjectId": view.project[1][0] if view.automatic else None})
     if name == "worklog_agy_select":
         if view.surface != "project" or args["epoch"] <= view.epoch:
             raise Unavailable("stale_view", REOPEN)
-        view.epoch, view.project = args["epoch"], None
-        view.automatic = False
-        try:
-            view.project = dashboard_target(args["projectId"])
-        except READ_ERRORS:
-            raise Unavailable("project_mismatch", REOPEN) from None
-        return response({"state": "ready"})
+        panel_call(view.surface, view.panel_id, "worklog_panel_close")
+        view = View(view.surface, conversation, args["epoch"], str(uuid4()))
+        views[key] = view
+        opened = panel_call(view.surface, view.panel_id, "worklog_panel_open")
+        if opened.get("state") != "ready":
+            return response(opened)
+        return response(panel_call(view.surface, view.panel_id, "open_worklog_codex_panel",
+                                   {"projectId": args["projectId"]}))
     if args["epoch"] != view.epoch:
         raise Unavailable("stale_view", REOPEN)
-    binding = {}
-    if view.surface == "project":
-        if view.project is None:
-            raise Unavailable("project_required", "请先选择所属项目。")
-        if view.automatic and workspace_project(session_workspace(conversation)) != view.project:
-            raise Unavailable("project_context_changed", REOPEN)
-        root, identity = view.project
-        try:
-            if dashboard_target(identity[0]) != view.project:
-                raise Unavailable("project_mismatch", REOPEN)
-        except READ_ERRORS:
-            raise Unavailable("project_mismatch", REOPEN) from None
-        binding = {"directory": str(root), "sessionId": conversation or key}
-    reply = call({"client": "agy", "runtimeBatch": BATCH, "surface": view.surface,
-                  "name": args["name"], "arguments": args["arguments"], **binding})
-    return response(reply["structuredContent"])
+    if args["name"] in {"worklog_panel_open", "worklog_panel_close"}:
+        raise ValueError
+    return response(panel_call(view.surface, view.panel_id, args["name"], args["arguments"]))
 
 
 def dispatch(method, params):
@@ -335,22 +224,22 @@ def dispatch(method, params):
         try:
             return operate(params["name"], params.get("arguments", {}), mcp_conversation(params.get("_meta")))
         except Unavailable as error:
-            return response({"state": "unavailable", "code": error.code, "message": str(error)},
-                            model=params["name"] in FOLLOWUP)
+            return response({"state": "unavailable", "code": error.code, "message": str(error)})
     raise LookupError
 
 
 def main():
+    for marker in ("CODEX_THREAD_ID", "CODEX_SESSION_ID", "CODEX_SHELL", "WORKLOG_CODEX_SKILL",
+                   "OPENCODE_SESSION_ID", "OPENCODE", "AI_AGENT", "WORKLOG_CHAT_HOST", "DSH_SESSION_ID",
+                   "DSH_PTY_SESSION_ID", "DSH_SHELL", "ANTIGRAVITY_CONVERSATION_ID",
+                   "ANTIGRAVITY_ROOT_CONVERSATION_ID"):
+        os.environ.pop(marker, None)
     sys.path.insert(0, str(SKILL / "scripts"))
-    for line in sys.stdin:
-        reply = {"jsonrpc": "2.0", "id": None}
+    output_lock = Lock()
+
+    def send(request):
+        reply = {"jsonrpc": "2.0", "id": request["id"]}
         try:
-            request = json.loads(line)
-            if not isinstance(request, dict):
-                raise ValueError
-            if "id" not in request:
-                continue
-            reply["id"] = request["id"]
             reply["result"] = dispatch(request["method"], request.get("params", {}))
         except (ValueError, KeyError, TypeError, AttributeError):
             reply["error"] = {"code": -32602, "message": "无效的 workLog 请求。"}
@@ -359,7 +248,27 @@ def main():
         except Exception as error:
             print(f"workLog Agy: {type(error).__name__}", file=sys.stderr, flush=True)
             reply["error"] = {"code": -32603, "message": "workLog 无法完成请求，请检查本地候选并重试。"}
-        print(json.dumps(reply, ensure_ascii=False), flush=True)
+        with output_lock:
+            print(json.dumps(reply, ensure_ascii=False), flush=True)
+
+    with ThreadPoolExecutor(max_workers=4) as writes:
+        for line in sys.stdin:
+            try:
+                request = json.loads(line)
+                if not isinstance(request, dict):
+                    raise ValueError
+            except ValueError:
+                request = {"id": None, "method": "invalid"}
+            if "id" not in request:
+                continue
+            params = request.get("params")
+            args = params.get("arguments") if isinstance(params, dict) else None
+            if (request.get("method") == "tools/call" and isinstance(args, dict)
+                    and params.get("name") == "worklog_agy_call"
+                    and args.get("name") == "mutate_worklog_task"):
+                writes.submit(send, request)
+            else:
+                send(request)
 
 
 if __name__ == "__main__":

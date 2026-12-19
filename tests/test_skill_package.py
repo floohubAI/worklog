@@ -41,6 +41,9 @@ class SkillPackageTest(unittest.TestCase):
             "worklog/INSTALL.md": "docs/skill.md",
             "worklog/references/commands.md": "skills/worklog/references/commands.md",
             "worklog/references/after-install.md": "skills/worklog/references/after-install.md",
+            "worklog/references/UPGRADE.md": "UPGRADE.md",
+            "worklog/scripts/worklog_host_config.py": "worklog_host_config.py",
+            "worklog/scripts/worklog_runtime_files.py": "worklog_runtime_files.py",
             "worklog/scripts/schema.sql": "schema.sql",
             "worklog/scripts/schema_context.sql": "schema_context.sql",
             "worklog/scripts/schema_lifecycle.sql": "schema_lifecycle.sql",
@@ -53,15 +56,14 @@ class SkillPackageTest(unittest.TestCase):
             "worklog/scripts/worklog_upgrade.py": "worklog_upgrade.py",
             "worklog/scripts/worklog_projects.py": "worklog_projects.py",
             "worklog/scripts/worklog_followup.py": "worklog_followup.py",
+            "worklog/scripts/worklog_submission.py": "worklog_submission.py",
             "worklog/scripts/worklog_schedule.py": "worklog_schedule.py",
             "worklog/scripts/worklog_weekly.py": "worklog_weekly.py",
             "worklog/scripts/worklog_daily.py": "worklog_daily.py",
             "worklog/scripts/worklog_update.py": "worklog_update.py",
-            "worklog/scripts/worklog_update_execution.py": "worklog_update_execution.py",
-            "worklog/scripts/worklog_codex_install.py": "gui/codex/install.py",
             "worklog/scripts/worklog_update_native.py": "worklog_update_native.py",
             "worklog/scripts/worklog_update_sources.py": "worklog_update_sources.py",
-            "worklog/scripts/worklog_update_transaction.py": "worklog_update_transaction.py",
+            "worklog/scripts/worklog_update_guard.py": "worklog_update_guard.py",
             "worklog/scripts/worklog_release.py": "worklog_release.py",
             "worklog/scripts/release-version.json": "release-version.json",
             "worklog/scripts/material_actions.py": "gui/shared/material_actions.py",
@@ -257,10 +259,8 @@ class SkillPackageTest(unittest.TestCase):
 
         installation, = call(skill, "status")["installations"]
         self.assertEqual((installation["installed_version"], installation["status"]), ("1.2.3", "pending"))
-        transaction = call(skill.with_name("worklog_update_transaction.py"), "status")
-        [manual] = transaction["items"]
-        self.assertEqual((transaction["state"], manual["component"], manual["state"]), ("idle", "dsh", "manual"))
-        self.assertFalse((paths(home)[0] / "update-transaction.lock").exists())
+        for removed in ("execution", "transaction", "batch"):
+            self.assertFalse(skill.with_name(f"worklog_update_{removed}.py").exists())
         self.assertFalse((codex.parent / "release-version.json").exists())
         manifest = json.loads((codex.parent.parent / "release-version.json").read_bytes())
         version = list(map(int, manifest["bundled_cli_version"].removeprefix("v").split(".")))

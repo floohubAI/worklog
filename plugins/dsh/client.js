@@ -8,11 +8,16 @@ window.__ModuleLoader__.load({
     const api = "api/worklog-dsh";
     const releaseUrl = /^https:\/\/github\.com\/(?:floohubAI|LaudasMe)\/worklog\/releases\/tag\/[A-Za-z0-9.-]+$/i;
     const frameStyle = { border: 0, width: "100%", height: "100%", display: "block" };
+    const fallbackReasons = {
+      public_missing: "公共 Skill 未安装，已使用随包版本",
+      public_incompatible: "公共 Skill 与插件要求不符，已使用随包版本",
+      public_batch_mismatch: "公共 Skill 批次不同，已使用同批随包版本",
+    };
 
-    async function send(leaf, data, signal) {
+    async function send(leaf, data) {
       const response = await fetch(api + leaf, {
         method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify(data), signal, cache: "no-store",
+        body: JSON.stringify(data), cache: "no-store",
       });
       return response.json();
     }
@@ -43,21 +48,61 @@ window.__ModuleLoader__.load({
         h("path", { d: "M4 4h12v12H4z M7 8h6 M7 12h6", fill: "none", stroke: "currentColor", strokeWidth: 1.5 }));
     }
 
-    function SharedPanel({ surface, sessionId, isCurrent }) {
+    function RuntimeDetails({ runtime }) {
+      if (!runtime) return null;
+      const fallback = fallbackReasons[runtime.reason];
+      return h("details", { style: { margin: "4px 12px", overflowWrap: "anywhere" } },
+        h("summary", null, fallback || "workLog 运行组件"),
+        h("p", null, [runtime.version, runtime.batch].filter(Boolean).join(" · ")),
+        h("dl", null, ...[
+          ["Skill", runtime.skillPath, runtime.skillSha256],
+          ["CLI", runtime.cliPath, runtime.cliSha256],
+          ["面板", runtime.panelPath, runtime.panelSha256],
+        ].flatMap(([label, path, sha]) => [
+          h("dt", { key: label }, label),
+          h("dd", { key: label + "-value" }, h("code", null, path), h("br"), h("code", null, sha)),
+        ])));
+    }
+
+    function SharedPanel({ surface, sessionId, lifetime, visible = true }) {
       const frame = useRef(null);
+      const openingSession = useRef(sessionId).current;
       const [assets, setAssets] = useState(null);
       const [error, setError] = useState("");
       useEffect(() => {
-        const controller = new AbortController();
-        send("/assets", { surface, sessionId }, controller.signal).then(result => {
-          if (controller.signal.aborted) return;
-          if (typeof result?.html === "string" && result.config && result.binding) setAssets(result);
-          else setError(result?.message || "无法加载 workLog 页面。");
+        let retired = false;
+        let binding;
+        const release = () => {
+          if (binding) {
+            void send("/close", { binding }).catch(() => {});
+            binding = undefined;
+          }
+        };
+        async function call(name, args) {
+          if (retired || !binding) return staleView();
+          return send("/tool", { binding, name, arguments: args });
+        }
+        const close = () => {
+          retired = true;
+          release();
+        };
+        if (lifetime?.aborted) return;
+        lifetime?.addEventListener("abort", close, { once: true });
+        send("/assets", { surface, sessionId: openingSession }).then(result => {
+          if (typeof result?.html === "string" && result.config && result.binding?.viewId) {
+            binding = result.binding;
+            if (retired) release();
+            else setAssets({ ...result, call });
+          }
+          else if (!retired) setError(result?.message || "无法加载 workLog 页面。");
         }).catch(() => {
-          if (!controller.signal.aborted) setError("无法连接 workLog 插件，请重新打开面板。");
+          if (!retired) setError("无法连接 workLog 插件，请重新打开面板。");
         });
-        return () => controller.abort();
-      }, [surface, sessionId]);
+        return () => {
+          lifetime?.removeEventListener("abort", close);
+          close();
+        };
+      }, [surface, openingSession, lifetime]);
 
       useEffect(() => {
         if (!assets) return;
@@ -69,13 +114,11 @@ window.__ModuleLoader__.load({
         const openTool = surface === "dashboard" ? "open_worklog_dashboard" : "open_worklog_codex_panel";
 
         async function tool(name, args) {
-          if (!isCurrent()) return staleView();
           if (!args || typeof args !== "object" || Array.isArray(args)) {
             return unavailable("invalid_input", "workLog 面板请求无效。");
           }
           try {
-            // 读取及写入均使用当前 iframe 的绑定。会话切换后，已提交的请求可以保存到原项目。
-            return await send("/tool", { binding: assets.binding, name, arguments: args });
+            return await assets.call(name, args);
           } catch {
             return unavailable("bridge_unavailable", "无法读取 workLog 的回执，请重试。");
           }
@@ -88,7 +131,7 @@ window.__ModuleLoader__.load({
 
           if (message.method === "ui/notifications/initialized") {
             const result = await tool(openTool, {});
-            if (isCurrent()) post(target, { method: "ui/notifications/tool-result", params: result });
+            post(target, { method: "ui/notifications/tool-result", params: result });
             return;
           }
           if (!Number.isSafeInteger(message.id)) return;
@@ -99,12 +142,10 @@ window.__ModuleLoader__.load({
               hostCapabilities: { openLinks: {} }, hostContext: hostContext(assets),
             });
           } else if (message.method === "tools/call") {
-            const admitted = isCurrent();
             const result = await tool(message.params?.name,
               message.params?.arguments === undefined ? {} : message.params.arguments);
-            // 送回尚未提交请求的失效回执。已提交的旧请求由原项目读回，当前页面忽略其回执。
-            if (!admitted || isCurrent()) reply(result);
-          } else if (message.method === "ui/open-link" && isCurrent()) {
+            reply(result);
+          } else if (message.method === "ui/open-link") {
             const url = message.params?.url;
             if (typeof url === "string" && releaseUrl.test(url)) {
               window.open(url, "_blank", "noopener,noreferrer");
@@ -119,7 +160,7 @@ window.__ModuleLoader__.load({
 
         const observer = new MutationObserver(() => {
           const target = currentWindow();
-          if (target && isCurrent()) post(target, {
+          if (target) post(target, {
             method: "ui/notifications/host-context-changed", params: hostContext(assets),
           });
         });
@@ -131,29 +172,29 @@ window.__ModuleLoader__.load({
           observer.disconnect();
           window.removeEventListener("message", onMessage);
         };
-      }, [assets, surface, isCurrent]);
+      }, [assets, surface]);
 
       if (!assets) return h("p", { role: error ? "alert" : "status", style: { padding: 16 } },
         error || "正在加载 workLog…");
-      return h("iframe", {
-        ref: frame, title: surface === "dashboard" ? title : sidebarTitle,
-        sandbox: "allow-scripts", srcDoc: assets.html, style: frameStyle,
-      });
+      return h("div", { hidden: !visible, style: { height: "100%", display: visible ? "flex" : "none", flexDirection: "column" } },
+        h(RuntimeDetails, { runtime: assets.runtime }),
+        h("iframe", {
+          ref: frame, title: surface === "dashboard" ? title : sidebarTitle,
+          sandbox: "allow-scripts", srcDoc: assets.html, style: { ...frameStyle, flex: "1 1 0", minHeight: 0 },
+        }));
     }
 
     function apply(ctx) {
       function Dashboard() {
         return h("section", {
           style: { height: "100%", paddingTop: "var(--dsh-frame-top-clearance, 0px)", boxSizing: "border-box" },
-        }, h(SharedPanel, { surface: "dashboard", sessionId: null, isCurrent: () => true }));
+        }, h(SharedPanel, { surface: "dashboard", sessionId: null }));
       }
       function ProjectPane(props) {
         const { tab } = props.useTabInfo();
         const sessionId = props.sessionId;
-        if (!tab.visible) return null;
         return h(SharedPanel, {
-          key: sessionId, surface: "project", sessionId,
-          isCurrent: () => !tab.signal.aborted && ctx.sidebarRight.mounted.getSnapshot() === sessionId,
+          surface: "project", sessionId, visible: tab.visible, lifetime: tab.signal,
         });
       }
       ctx.effect(() => ctx.slots.inject("main",

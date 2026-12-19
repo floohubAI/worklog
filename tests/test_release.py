@@ -1,9 +1,11 @@
 import io
 import json
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 from urllib.error import HTTPError, URLError
 
+import worklog
 from worklog_release import RELEASES_API, RELEASES_PAGE, check_update, parse_version
 
 
@@ -50,6 +52,21 @@ class ReleaseCheckTest(unittest.TestCase):
                 "release_url": f"{RELEASES_PAGE}/tag/gui-codex-v0.1.1",
                 "error": None,
             })
+
+    def test_managed_cli_reports_distinct_product_version_and_checks_product_release(self):
+        tag = "v8.2.0"
+        known = {**release(tag), "assets": [
+            {"name": asset, "browser_download_url": f"{RELEASES_PAGE}/download/{tag}/{asset}"}
+            for asset in ("delivery.json", "install-worklog.pyz")
+        ]}
+        metadata = {"version": "v7.0.0", "productVersion": "v8.0.0", "deliveryProfile": "release"}
+        with patch("worklog.read_release_metadata", return_value=metadata), patch(
+                "worklog_release.github_releases", return_value=[release("v10.0.0"), known]):
+            _, version = worklog.execute(SimpleNamespace(command="release-version", chat=True))
+            _, result = worklog.execute(SimpleNamespace(command="check-update", chat=True))
+        self.assertEqual((version["release_version"], version["product_version"]), ("v7.0.0", "v8.0.0"))
+        self.assertEqual((result["installed_version"], result["latest_version"]), ("v8.0.0", tag))
+        self.assertEqual(result["status"], "update_available")
 
     def test_checks_all_release_pages(self):
         first = response([release("v1.2.0")], '<https://api.github.com/?page=2>; rel="next"')

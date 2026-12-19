@@ -7,28 +7,24 @@ import json
 import os
 from pathlib import Path
 import re
-from secrets import compare_digest, token_urlsafe
-from shlex import quote as shell_quote
 import sys
 from threading import Lock
 from urllib.parse import quote, urlencode
+from uuid import UUID, uuid4
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "runtime"))
 
-from project_panel import (
-    READ_ERRORS, PanelError, locate_project, registered_target, task_reader, view_dashboard, view_project,
-)
+from project_panel import READ_ERRORS, PanelError, task_reader, task_view_target
+from panel_bridge import call as panel_call
 from panel_tools import (
-    IDENTIFIER, MATERIAL, REPORT_TOOLS, TASK_TOOLS, UPDATE_CHECK, UPDATE_DETAIL, UPDATE_STATUS, UPDATE_TOOLS,
-    adapter_result, app_tool, run_report_tool, run_task_tool, run_update_tool, valid_arguments,
+    IDENTIFIER, MATERIAL, MUTATE, REPORT_TOOLS, TASK_TOOLS, UPDATE_CHECK, UPDATE_STATUS, UPDATE_TOOLS,
+    adapter_result, app_tool, run_update_tool, valid_arguments,
 )
 from codex_skill_version import current_skill_version
-from panel_assets import SharedResourceError, load_panel_assets, require_runtime_batch, user_skill_path
-from worklog_daily import dashboard_daily
+from panel_assets import RUNTIME_BATCH, SharedResourceError, load_panel_assets, require_runtime_batch, user_skill_path
 from worklog_release import check_update, read_release_version
 from worklog_store import TERMINAL_TASK_STATES
 from worklog_schedule import register_schedule
-from worklog_weekly import dashboard_weekly
 
 PROTOCOL_VERSIONS = {"2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"}
 RESOURCE_URI = "ui://worklog-codex-panel/panel"
@@ -69,7 +65,16 @@ CONTINUE = app_tool(
     {"taskId": IDENTIFIER}, project=True,
 )
 CONTINUE["inputSchema"]["properties"]["locale"] = {"type": "string", "enum": ["zh-Hans", "en"]}
-TOOLS = {tool["name"]: tool for tool in (TOOL, DASHBOARD, UPDATE, CONTINUE)}
+OPEN = app_tool(
+    "worklog_panel_open", "开启面板视图", "为当前应用建立独立的视图。",
+    {"surface": {"type": "string", "enum": ["dashboard", "project"]}},
+)
+SELECT = app_tool(
+    "worklog_panel_select", "切换面板项目", "关闭原视图并打开所选项目。",
+    {"projectId": IDENTIFIER},
+)
+CLOSE = app_tool("worklog_panel_close", "关闭面板视图", "撤销当前应用视图。", {})
+TOOLS = {tool["name"]: tool for tool in (TOOL, DASHBOARD, UPDATE, CONTINUE, OPEN, SELECT, CLOSE)}
 TOOLS.update(TASK_TOOLS)
 TOOLS.update(UPDATE_TOOLS)
 REPORT_VIEW = "reportSettingsViewId"
@@ -79,8 +84,8 @@ for name, definition in REPORT_TOOLS.items():
         **schema, "required": [*schema["required"], REPORT_VIEW],
         "properties": {**schema["properties"], REPORT_VIEW: IDENTIFIER},
     }}
+FRAME = "panelViewId"
 GUI_MANIFEST = Path(__file__).resolve().with_name("release-version.json")
-THREAD_BINDING_LOCK = Lock()
 
 
 def update_component(component, thread_id):
@@ -91,145 +96,133 @@ def update_component(component, thread_id):
     return {"state": "ready", "component": component, **check_update(component, installed)}
 
 
-def bind_thread(params, panel):
-    metadata = params.get("_meta")
-    thread_id = metadata.get("threadId") if isinstance(metadata, dict) else None
-    if not isinstance(thread_id, str) or not thread_id.strip():
-        raise PanelError("请在已建立的本地项目聊天中打开 workLog。")
-    with THREAD_BINDING_LOCK:
-        if panel.setdefault("threadId", thread_id) != thread_id:
-            raise PanelError("此侧栏已关联另一条聊天，请重新打开面板。")
-    return thread_id
-
-
-def target_project(params, panel, project_id):
-    if project_id is not None:
-        selected = panel.get("dashboard", {}).get(project_id)
-        if selected is None:
-            raise PanelError("此项目当前不可用。请先刷新 Dashboard。", "project_mismatch")
-        root, expected_project = selected
-        registered_target(root, expected_project)
-        return root, expected_project
-
-    bind_thread(params, panel)
-    if "project" not in panel:
-        raise PanelError("请先刷新任务列表。", "project_mismatch")
-    root, registered_id = locate_project(Path.cwd())
-    expected_project = panel["project"]
-    if root != panel.get("root") or registered_id not in (None, expected_project[0]):
-        raise PanelError("当前聊天对应的项目已变化。请先刷新侧栏。", "project_mismatch")
-    return root, expected_project
-
-
 def prepare_continue(root, task, project_key, language):
     if task["status"] in TERMINAL_TASK_STATES:
         raise PanelError("任务已完成或取消。请刷新任务列表。", "terminal_task")
     path = json.dumps(str(root), ensure_ascii=False)
     if language == "en":
         prompt = (
-            f'Use the workLog Skill to continue {task["number"]}. I authorize this chat to follow the task '
-            'and save verified progress, concrete to-do items, and blockers. '
-            f'Confirm the actual working directory (pwd -P) is {path}, and pass '
-            f'--project {shell_quote(str(root))} explicitly to the workLog CLI. '
-            f'Verify project ID {project_key[0]}, data generation {project_key[1]}, and task ID {task["task_id"]}. '
-            'If the directory or identity differs, tell me and stop. Otherwise, read the latest progress, next step, '
-            'to-do items, blockers, and current claim. If another chat or client owns an active run, '
-            'explain how to hand it off and wait for the handoff or my explicit approval before writing.'
+            f'Use the workLog Skill to continue {task["number"]}. Confirm the actual working directory '
+            f'(pwd -P) is {path}. Verify project ID {project_key[0]}, data generation {project_key[1]}, '
+            f'and task ID {task["task_id"]}. If the directory or identity differs, tell me and stop. '
+            'Read the task definition, latest progress, decisions, to-do items, and blockers, then summarize them.'
         )
     else:
         prompt = (
-            f'请使用 workLog Skill 继续 {task["number"]}。我授权本聊天持续跟进这项任务，保存确认过的阶段进展、具体待办和阻塞。'
-            f'请先核对当前聊天的实际工作目录（pwd -P）为 {path}，并用 workLog CLI 显式指定 --project {shell_quote(str(root))}。'
+            f'请使用 workLog Skill 继续 {task["number"]}。先核对当前聊天的实际工作目录（pwd -P）是 {path}。'
             f'核对项目 ID {project_key[0]}、数据代次 {project_key[1]} 和任务 ID {task["task_id"]}。'
-            '如目录或身份不符，请告知我并停止。核对一致后，读取任务的最新进展、下一步、待办、阻塞和接手状态。'
-            '有其他会话或客户端有效接手时，请先说明如何交接，待交接或我明确确认替换后再写入。'
+            '如目录或身份不符，请告知我并停止。核对一致后，读取并概述任务定义、最新进展、决定、待办和阻塞。'
         )
     query = urlencode({"path": str(root), "prompt": prompt}, quote_via=quote)
     return {"state": "ready", "url": f"codex://threads/new?{query}"}
 
 
-def task_operation(tool, params, panel, arguments):
-    project_id = arguments.get("projectId")
-    root, project = target_project(params, panel, project_id)
-    source = ("codex-dashboard", "global") if project_id is not None else ("codex", panel["threadId"])
-    if tool is CONTINUE:
-        with task_reader(root, arguments["taskId"], project, exact=True) as (_, task, _root):
-            return prepare_continue(root, task, project, arguments.get("locale", "zh-Hans"))
-    return run_task_tool(tool, root, project, arguments, source)
-
-
-def from_thread(params):
+def host_thread(params):
     metadata = params.get("_meta")
-    return isinstance(metadata, dict) and bool(metadata.get("threadId"))
+    value = metadata.get("threadId") if isinstance(metadata, dict) else None
+    return value if isinstance(value, str) and value.strip() else None
 
 
-def report_operation(name, params, panel, arguments):
-    if from_thread(params):
-        raise PanelError("请从 Dashboard 打开报表设置。", "dashboard_required")
-    token = arguments.get(REPORT_VIEW) if isinstance(arguments, dict) else None
-    if (REPORT_VIEW not in panel or not isinstance(token, str) or not token.isascii()
-            or not compare_digest(token, panel[REPORT_VIEW])):
-        raise PanelError("请重新打开 Dashboard 后再修改报表设置。", "stale_view")
-    return run_report_tool(REPORT_TOOLS[name], {key: value for key, value in arguments.items() if key != REPORT_VIEW})
+def call_view(view, name, arguments=None):
+    surface, panel_id, directory = view
+    return panel_call({"runtimeBatch": RUNTIME_BATCH, "client": "codex", "surface": surface, "directory": directory,
+                       "panelViewId": panel_id, "name": name, "arguments": arguments or {}}, codex_adapter=True)
+
+
+def valid_frame(value):
+    try:
+        return isinstance(value, str) and str(UUID(value)) == value
+    except ValueError:
+        return False
 
 
 def read_panel(params, panel):
     name = params.get("name")
     tool = TOOLS.get(name) if isinstance(name, str) else None
-    arguments = params.get("arguments", {})
-    if tool is None:
+    raw_arguments = params.get("arguments", {})
+    if tool is None or not isinstance(raw_arguments, dict):
         return None
-    if name not in UPDATE_TOOLS and tool is not UPDATE:
-        try:
-            skill = user_skill_path()
-            if not skill.exists() and GUI_MANIFEST.with_name("worklog-skill.zip").is_file():
-                panel_assets_for_surface("project")  # First marketplace launch installs the bundled Skill.
-            require_runtime_batch(skill)
-        except SharedResourceError as error:
-            return adapter_result(error=PanelError(str(error), "runtime_batch_mismatch"))
-    if name in REPORT_TOOLS:
-        try:
-            return adapter_result(data=report_operation(name, params, panel, arguments))
-        except PanelError as error:
-            return adapter_result(error=error)
+    arguments = raw_arguments.copy()
+    frame = arguments.pop(FRAME, None)
     if not valid_arguments(tool, arguments):
-        if tool in (MATERIAL, UPDATE_DETAIL):
+        if tool is MATERIAL:
             return adapter_result(error=PanelError("工具名称或参数无效。", "invalid_input"))
         return None
+    if tool in (TOOL, DASHBOARD) and frame is None:
+        # Codex invokes the app entry point with empty arguments. The frame opens
+        # its dedicated view after the app connection is initialized.
+        return adapter_result(data={"state": "opening"})
 
+    views = panel.setdefault("views", {})
     try:
-        if tool is DASHBOARD:
-            panel.pop("dashboard", None)
-            data = view_dashboard(weekly=dashboard_weekly(), daily=dashboard_daily())
-            if not from_thread(params):
-                if REPORT_VIEW not in panel:
-                    panel[REPORT_VIEW] = token_urlsafe(32)
-                data[REPORT_VIEW] = panel[REPORT_VIEW]
+        if not valid_frame(frame):
+            raise PanelError("请重新打开 workLog 面板。", "stale_view")
+        thread = host_thread(params)
+        view = views.get(frame)
+        if tool is CLOSE:
+            if view:
+                views.pop(frame, None)
+                return call_view(view, name)
+            return adapter_result(data={"state": "ready"})
+        if name not in UPDATE_TOOLS and tool is not UPDATE:
+            skill = user_skill_path()
+            if not skill.exists() and GUI_MANIFEST.with_name("worklog_install.py").is_file():
+                panel_assets_for_surface("project")
+            require_runtime_batch(skill)
+        if tool is OPEN:
+            surface = arguments["surface"]
+            native_thread = os.getenv("CODEX_THREAD_ID")
+            if view or (thread and native_thread and thread != native_thread):
+                raise PanelError("当前面板来源无法核实。请重新打开 workLog。", "stale_view")
+            if len(views) >= 128:
+                oldest = next(iter(views))
+                call_view(views.pop(oldest), CLOSE["name"])
+            view = (surface, str(uuid4()), str(Path.cwd()) if surface == "project" and thread else None)
+            opened = call_view(view, name)
+            if opened.get("structuredContent", {}).get("state") == "ready":
+                views[frame] = view
+            return opened
+        if view is None:
+            raise PanelError("请重新打开 workLog 面板。", "stale_view")
+        surface, panel_id, directory = view
+        if tool is SELECT:
+            if surface != "project":
+                raise PanelError("此入口仅限项目侧栏。", "invalid_input")
+            call_view(view, CLOSE["name"])
+            view = (surface, str(uuid4()), None)
+            opened = call_view(view, OPEN["name"])
+            if opened.get("structuredContent", {}).get("state") != "ready":
+                views.pop(frame, None)
+                return opened
+            views[frame] = view
+            return call_view(view, TOOL["name"], arguments)
+        if tool is UPDATE:
+            return adapter_result(data=update_component(arguments["component"], thread))
+        if name in UPDATE_TOOLS:
+            return adapter_result(data=run_update_tool(tool, arguments))
+        if tool is CONTINUE:
+            source = ("codex-dashboard" if surface == "dashboard" else "codex", panel_id)
+            root, project, _guard = task_view_target(panel_id, arguments.get("projectId"), source)
+            with task_reader(root, arguments["taskId"], project, exact=True) as (_, task, _root):
+                return adapter_result(data=prepare_continue(root, task, project, arguments.get("locale", "zh-Hans")))
+        if name in REPORT_TOOLS:
+            if thread or surface != "dashboard":
+                raise PanelError("请从 Dashboard 打开报表设置。", "dashboard_required")
+            if arguments.pop(REPORT_VIEW) != frame:
+                raise PanelError("请重新打开 Dashboard 后再修改报表设置。", "stale_view")
+        result = call_view(view, name, arguments)
+        if tool is DASHBOARD and result.get("structuredContent", {}).get("state") == "ready":
+            data = result["structuredContent"]
+            if not thread:
+                data[REPORT_VIEW] = frame
             session_home = os.getenv("WORKLOG_CODEX_SESSION_HOME")
             profile = Path(session_home) / "config.toml" if session_home else None
             data["schedule"] = register_schedule("codex", profile)
-            panel["dashboard"] = {
-                group["id"]: (Path(group["path"]), (group["id"], group["generation"]))
-                for group in data["projects"] if group["state"] == "ready"
-            }
-        elif tool is UPDATE:
-            data = update_component(arguments["component"], bind_thread(params, panel))
-        elif name in UPDATE_TOOLS:
-            metadata = params.get("_meta")
-            has_thread = isinstance(metadata, dict) and "threadId" in metadata
-            if has_thread or ("threadId" in panel and "dashboard" not in panel):
-                bind_thread(params, panel)
-            data = run_update_tool(tool, arguments)
-        elif tool is TOOL:
-            bind_thread(params, panel)
-            panel.pop("project", None)
-            data, panel["project"] = view_project(Path.cwd())
-            panel["root"] = Path(data["path"]) if "path" in data else Path.cwd()
-        else:
-            data = task_operation(tool, params, panel, arguments)
+        return result
+    except SharedResourceError as error:
+        return adapter_result(error=PanelError(str(error), "runtime_batch_mismatch"))
     except READ_ERRORS as error:
         return adapter_result(error=error, tool=tool)
-    return adapter_result(data=data)
 
 
 def entry_language(params):
@@ -242,7 +235,7 @@ def entry_language(params):
 
 
 def panel_assets_for_surface(surface):
-    if Path(__file__).resolve().with_name("worklog-skill.zip").is_file():
+    if GUI_MANIFEST.with_name("worklog_install.py").is_file():
         from marketplace_runtime import marketplace_panel_assets
 
         return marketplace_panel_assets(surface)
@@ -253,7 +246,7 @@ def panel_assets_for_surface(surface):
 
 def codex_panel_html(assets, surface):
     return assets["html"].replace(
-        f'data-surface="{surface}"', f'data-surface="{surface}" data-update-tools="true" data-update-detail="true"', 1,
+        f'data-surface="{surface}"', f'data-surface="{surface}" data-update-tools="true" data-panel-client="codex"', 1,
     )
 
 
@@ -288,6 +281,8 @@ def entry_tool(tool, language, dashboard_uri):
     if tool is DASHBOARD:
         metadata = tool["_meta"]
         tool = {**tool, "_meta": {**metadata, "ui": {**metadata["ui"], "resourceUri": dashboard_uri}}}
+    schema = tool["inputSchema"]
+    tool = {**tool, "inputSchema": {**schema, "properties": {**schema["properties"], FRAME: IDENTIFIER}}}
     titles = ENTRY_TITLES.get(tool["name"])
     return {**tool, "title": titles[language]} if titles else tool
 
@@ -361,11 +356,11 @@ def main():
             sys.stdout.buffer.write(line)
             sys.stdout.buffer.flush()
 
-    def send_update(request):
+    def send_response(request):
         send(respond(request, panel))
 
     with ThreadPoolExecutor(max_workers=2) as checks, ThreadPoolExecutor(max_workers=1) as statuses, \
-            ThreadPoolExecutor(max_workers=1) as details:
+            ThreadPoolExecutor(max_workers=4) as writes:
         for line in sys.stdin.buffer:
             try:
                 message = json.loads(line)
@@ -381,14 +376,14 @@ def main():
                 send({"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "无效请求。"}})
                 continue
             name = message.get("params", {}).get("name") if message["method"] == "tools/call" else None
-            if name == UPDATE_STATUS["name"]:
-                statuses.submit(send_update, message)
-            elif name == UPDATE_DETAIL["name"]:
-                details.submit(send_update, message)
+            if name == MUTATE["name"]:
+                writes.submit(send_response, message)
+            elif name == UPDATE_STATUS["name"]:
+                statuses.submit(send_response, message)
             elif name in (UPDATE["name"], UPDATE_CHECK["name"]):
-                checks.submit(send_update, message)
+                checks.submit(send_response, message)
             else:
-                send(respond(message, panel))
+                send_response(message)
 
 if __name__ == "__main__":
     main()

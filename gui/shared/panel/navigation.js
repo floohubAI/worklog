@@ -28,9 +28,10 @@
     return dashboardStatus(task) === "BLOCKED" ? "blocked" : "pending";
   }
 
-  function boardTasks(project) {
-    if (!dashboard || !listState.archived || listState.status !== "DONE") return project.tasks || [];
-    return [...(project.tasks || []), ...(project.archivedCompleted || [])]
+  function boardTasks(project, status = listState.status) {
+    if (!terminal.has(status)) return project.tasks || [];
+    const archived = status === "DONE" ? project.archivedCompleted : project.archivedCancelled;
+    return [...(project.tasks || []), ...(archived || [])]
       .sort((a, b) => a.number.localeCompare(b.number, undefined, {numeric: true}));
   }
 
@@ -66,7 +67,6 @@
     listState.tags.clear();
     listState.status = status;
     listState.priority = "all";
-    listState.archived = status === "DONE";
     listState.page = 1;
     listState.expanded = target;
     closedProjects.delete(listState.project);

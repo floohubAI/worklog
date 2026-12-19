@@ -5,15 +5,17 @@
     complete: ["完成", "task-complete"],
     cancel: ["取消任务", "task-cancel"],
     reopen: ["重新打开", "task-reopen"],
+    archive: ["归档", "task-archive"],
+    unarchive: ["取消归档", "task-unarchive"],
     setBlocker: ["设为受阻", "blocker-set"],
     resolveBlocker: ["解除阻塞", "blocker-resolve"],
   };
   const allowed = {
     TODO: ["start", "pause", "setBlocker", "complete", "cancel"],
     IN_PROGRESS: ["pause", "setBlocker", "complete", "cancel"],
-    PAUSED: ["resume", "complete", "cancel"],
-    DONE: ["reopen"],
-    CANCELLED: ["reopen"],
+    PAUSED: ["resume", "setBlocker", "complete", "cancel"],
+    DONE: ["reopen", "archive"],
+    CANCELLED: ["reopen", "archive"],
   };
   const menu = byId("status-menu");
   const dialog = byId("task-dialog");
@@ -71,7 +73,7 @@
     const wasOpen = menuTrigger === trigger && menu.matches(":popover-open");
     closeStatusMenu();
     if (wasOpen) return;
-    const choices = [...(allowed[task.lifecycle] || [])];
+    const choices = task.archived ? ["reopen", "unarchive"] : [...(allowed[task.lifecycle] || [])];
     if (task.status === "BLOCKED" || (task.lifecycle === "PAUSED" && task.blocked)) {
       choices.splice(choices.indexOf("complete"), 0, "resolveBlocker");
     }
@@ -135,22 +137,25 @@
     if (!writable.length) return;
     resetDialog(t("添加任务"), t("添加"));
     const select = element("select");
-    if (dashboard) {
-      const preselected = writable.some((project) => projectViewKey(project) === listState.project) ? listState.project : "";
-      projectOptions(select, writable, t("请选择项目"), preselected);
+    const selected = dashboard
+      ? writable.find((project) => projectViewKey(project) === listState.project)
+      : writable[0];
+    if (!selected) {
+      projectOptions(select, writable, t("请选择项目"), "");
       dialogFields.append(labeled(t("所属项目"), select));
     }
     const title = element("input");
     title.type = "text";
     title.placeholder = t("例如：整理报价单 #售前 #客户A");
     dialogFields.append(labeled(t("任务标题"), title));
-    (dashboard && !select.value ? select : title).focus();
+    (selected ? title : select).focus();
     confirmAction = () => {
-      const project = dashboard ? writable.find((item) => projectViewKey(item) === select.value) : writable[0];
+      const project = selected || writable.find((item) => projectViewKey(item) === select.value);
       if (!project) return invalid(t("请选择所属项目。"), select);
       const parsed = splitTaggedTitle(title.value);
       if (!parsed.title) return invalid(t("请填写任务标题。"), title);
-      return mutate(project, null, "task-create", parsed);
+      const fields = parsed.tags.length ? parsed : {title: parsed.title};
+      return mutate(project, null, "task-create", fields);
     };
   }
 
@@ -177,7 +182,7 @@
     const resolving = action === "resolveBlocker";
     resetDialog(t(label), resolving ? t("确认解除") : t("确认设置"), taskLabel(project, task));
     submitButton.disabled = true;
-    const loading = element("p", t("正在核对任务和接手状态…"), "meta");
+    const loading = element("p", t("正在核对任务和生效阻塞…"), "meta");
     dialogFields.append(loading);
     closeButton.focus();
     const result = await callTool("read_worklog_blocker_options", {
@@ -197,7 +202,6 @@
       return;
     }
     const guards = {expected_context_position: result.contextPosition};
-    if (result.runId) guards.run_id = result.runId;
     const primary = element(resolving ? "select" : "textarea");
     const explanation = element("textarea");
     explanation.rows = 3;
@@ -337,17 +341,17 @@
   }
 
   function mutate(project, task, command, fields) {
+    const viewId = currentTaskViewId();
     const request = {
       operation_id: operationId(),
-      project_id: project.id,
-      data_generation: project.generation,
+      ...(viewId ? {} : {project_id: project.id, data_generation: project.generation}),
       ...fields,
     };
     if (task) {
       request.task_id = task.id;
       request.expected_revision = task.revision;
     }
-    return sendWrite({project, task, command, request});
+    return sendWrite({project, task, command, request, viewId, epoch: viewEpoch});
   }
 
   function focusAfterWrite(project, id, command) {
@@ -362,10 +366,10 @@
   }
 
   async function sendWrite(write) {
-    if (isWriting || refreshInProgress) return;
+    if (isWriting || refreshInProgress || write.epoch !== viewEpoch || panelClosed) return;
     isWriting = true;
     refresh.disabled = true;
-    const {project, task, command, request} = write;
+    const {project, task, command, request, viewId, lookup} = write;
     if (dialog.open) {
       submitButton.disabled = true;
       closeButton.disabled = true;
@@ -373,22 +377,35 @@
     } else {
       refreshStatus.textContent = t("正在保存任务…");
     }
-    const result = await callTool("mutate_worklog_task", {...projectTarget(project), command, request}, 15000);
+    const args = {...projectTarget(project), command, request};
+    if (viewId) args.taskViewId = viewId;
+    if (lookup) {
+      args.mode = "lookup";
+      if (currentTaskViewId() !== viewId) {
+        args.originalTaskViewId = viewId;
+        args.taskViewId = currentTaskViewId();
+      }
+    }
+    const result = await callTool("mutate_worklog_task", args, 15000);
+    if (write.epoch !== viewEpoch || panelClosed) return;
     isWriting = false;
     refresh.disabled = false;
     if (result.state !== "ready" && result.retryable) {
+      const uncertainCreate = viewId && command === "task-create" &&
+        (lookup || result.code !== "database_busy");
+      const nextAttempt = uncertainCreate ? {...write, lookup: true} : write;
       if (dialog.open) {
-        pendingWrite = write;
+        pendingWrite = nextAttempt;
         dialogError.textContent = result.message;
         for (const control of dialogFields.querySelectorAll("input, textarea, select, button")) control.disabled = true;
         submitButton.disabled = false;
-        submitButton.textContent = t("重试原请求");
+        submitButton.textContent = uncertainCreate ? t("查证原结果") : t("重试原请求");
         closeButton.disabled = false;
         submitButton.focus();
       } else {
         refreshStatus.textContent = result.message + " ";
         const retry = button(t("重试原请求"));
-        retry.addEventListener("click", () => { void sendWrite(write); });
+        retry.addEventListener("click", () => { void sendWrite(nextAttempt); });
         refreshStatus.append(retry);
         retry.focus();
       }

@@ -16,7 +16,7 @@ import unittest
 from unittest.mock import patch
 from zipfile import ZipFile
 
-from build_local import REPO, build_full_package, build_release_assets
+from build_local import REPO, build_full_package, build_marketplace, build_release_assets
 from install import InstallError, install, find_codex
 from package_skill import build_package
 from panel_assets import load_panel_assets
@@ -55,10 +55,9 @@ class BundleInstallTests(unittest.TestCase):
         extract_skill(self.bundle / f"worklog-skill-{self.bundled_version}.zip", path)
         (path / "old-local-note.txt").write_text("现有安装标记", encoding="utf-8")
         manifest = path / "scripts/release-version.json"
-        if version is None:
-            manifest.unlink()
-        else:
-            manifest.write_text(json.dumps({"version": version}), encoding="utf-8")
+        metadata = json.loads(manifest.read_bytes())
+        metadata["version"] = version
+        manifest.write_text(json.dumps(metadata), encoding="utf-8")
         return self.fingerprint(path)
 
     def fingerprint(self, skill=None):
@@ -118,12 +117,16 @@ class BundleInstallTests(unittest.TestCase):
             root = "worklog-codex-gui-v0.3.0/"
             self.assertNotIn(root + "worklog-panel/panel.html", gui.namelist())
             self.assertNotIn(root + "worklog-panel/gui-resource.json", gui.namelist())
-            material_runtime = {name: gui.read(root + "worklog-panel/runtime/" + name)
-                                for name in ("material_actions.py", "materials.py")}
+            shared_runtime = {name: gui.read(root + "worklog-panel/runtime/" + name)
+                              for name in ("material_actions.py", "materials.py", "worklog_followup.py")}
             inner_zip = BytesIO(gui.read(root + "worklog-skill-v0.6.0.zip"))
+        market = build_marketplace(self.fixture, candidate_version="0.3.0", candidate_cli_version="v0.6.0")
         with ZipFile(inner_zip) as inner, ZipFile(build_package(self.fixture, candidate_version="v0.6.0")) as standalone:
-            for name, runtime in material_runtime.items():
-                self.assertEqual(runtime, standalone.read("worklog/scripts/" + name))
+            for name, runtime in shared_runtime.items():
+                skill_path = "worklog/scripts/" + name
+                self.assertEqual(runtime, inner.read(skill_path))
+                self.assertEqual(runtime, standalone.read(skill_path))
+                self.assertEqual(runtime, (market / "worklog-panel/runtime" / name).read_bytes())
             for name in ("worklog/gui/panel.html", "worklog/gui-resource.json"):
                 self.assertEqual(sha256(inner.read(name)).digest(), sha256(standalone.read(name)).digest())
 
@@ -179,7 +182,7 @@ class BundleInstallTests(unittest.TestCase):
 
         def rendered(data, surface):
             return data.replace(b'data-surface="project"',
-                                f'data-surface="{surface}" data-update-tools="true" data-update-detail="true"'.encode(), 1)
+                                f'data-surface="{surface}" data-update-tools="true" data-panel-client="codex"'.encode(), 1)
 
         def dashboard_uri(data):
             return f"{dashboard_base}/{sha256(data).hexdigest()}-{sha256(rendered(data, 'dashboard')).hexdigest()}"

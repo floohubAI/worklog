@@ -12,6 +12,8 @@ from uuid import uuid4
 
 from worklog_schedule import SCHEDULE_ERRORS, paths, read_registration
 from worklog_update_sources import discover_installations, query_updates
+from worklog_store import WorklogError
+from worklog_update_guard import blocked, business_write
 from worklog_weekly import parse_time, read_json, save_json, timestamp
 
 CHECK_INTERVAL = timedelta(hours=24)
@@ -109,31 +111,11 @@ def status(*, home=None, now=None):
     return {"state": "ready", **snapshot(installations, histories, auto_enabled(directory), now or utc_now())}
 
 
-def confirmed_target(row):
-    """Return the complete identity an installation confirmation must bind."""
-    if row.get("status") != "update_available" or not row.get("target"):
-        return None
-    target = row["target"]
-    kind = row["channel"]["kind"]
-    if ((kind == "release" and not target.get("sha256"))
-        or (kind == "registry" and not target.get("integrity"))):
-        return None
-    return {**{key: row[key] for key in ("installation_id", "fingerprint", "installed_version",
-                                       "installed_revision", "channel", "target")},
-            "config_paths": row["evidence"]["config_paths"]}
-
-
-def execute_confirmed_target(confirmation, *, home=None):
-    """Execute one locally confirmed target from a trusted caller."""
-    from worklog_update_execution import execute
-
-    return execute(confirmation, home=home)
-
-
 def set_auto(enabled, *, home=None):
     if type(enabled) is not bool:
         raise ValueError("更新检查开关必须为布尔值。")
-    save_json(update_directory(home) / "update-config.json", {"enabled": enabled})
+    with business_write(home):
+        save_json(update_directory(home) / "update-config.json", {"enabled": enabled})
     return {"state": "ready", "auto_enabled": enabled}
 
 
@@ -144,6 +126,8 @@ def disabled_check():
 
 def check(trigger, *, home=None, clock=None):
     """Check due or manually requested installations in one shared batch."""
+    if blocked(update_directory(home)):
+        return {**status(home=home), "state": "not_changed"}
     if trigger not in ("auto", "manual"):
         raise ValueError("更新检查触发方式必须为 auto 或 manual。")
     clock = utc_now if clock is None else clock
@@ -195,7 +179,13 @@ def check(trigger, *, home=None, clock=None):
                 else:
                     history["last_success"] = {**attempt, "target": result["target"], "channel": result["channel"]}
                 histories[identity] = history
-            save_json(status_path, histories)
+            try:
+                with business_write(home):
+                    save_json(status_path, histories)
+            except WorklogError as error:
+                if error.code != "update_verification_pending":
+                    raise
+                return {**status(home=home), "state": "not_changed"}
 
         state = "checked" if checked else "reused" if reused else "waiting"
         return {

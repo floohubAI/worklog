@@ -24,7 +24,7 @@ SKILLS_DIR="$PROJECT_ROOT/.agents/skills"
 mkdir -p "$SKILLS_DIR"
 test ! -e "$SKILLS_DIR/worklog" &&
   unzip -n "$SKILL_ZIP" -d "$SKILLS_DIR" &&
-  python3 -B "$SKILLS_DIR/worklog/scripts/worklog.py" release-version
+  python3 -B "$SKILLS_DIR/worklog/scripts/worklog.py" --chat release-version
 ```
 
 命令会先检查是否已有 workLog 安装。当前发布版本为 `v0.10.3`，CLI 的 `--version` 输出为 `workLog CLI protocol 2.0`。升级时先把新版本解压到临时目录，用解压后的 CLI 执行 `release-version` 核对发布版本和协议，再整体替换 `.agents/skills/worklog/` 并开启新会话。每个工作项目的 SQLite 数据位于自己的 `.worklog/`。本机客户端的登记、设置及日报和周报快照在 `~/.local/share/worklog/`，这些数据独立于 Skill 安装目录。移除 Skill 时只移除安装的 `.agents/skills/worklog/` 目录。
@@ -41,19 +41,18 @@ test ! -e "$SKILLS_DIR/worklog" &&
 - 「用 workLog 摘要发现当前项目中的任务，读取项目和任务上下文。继续其中待做的验证，并把确认的结果写回。」
 - 「开始 T001。」
 - 「把 T001 的优先级设为 p1，再看看当前待推进的任务。」
-- 「暂停 T001，保留接手；把进展交给另一个会话。」
-- 「接手 T001，先告诉我上次交接的下一步。」
+- 「暂停 T001，并把刚完成的检查保存为进展。」
+- 「继续 T001，先告诉我最近保存的进展、待办和阻塞。」
 - 「将这些检查结果记到 T001，下一步是核对零金额。」
 - 「引用刚才保存的验证记录，把 T001 标记为完成。」
-- 「把 T001 交接出去，说明下一位应该核对什么。」
 
-空项目可明确请 Skill 「初始化 workLog，项目名称为北辰样例」并「新建一个任务，标题为核对金额」。数据已经初始化时，查看请求可直接执行。开始任务无需接手。标记完成时引用已有日志。需要交接时，当前会话须持有对应任务的接手。查询已完成任务使用 `context --task T001`。
+空项目可明确请 Skill 「初始化 workLog，项目名称为北辰样例」并「新建一个任务，标题为核对金额」。数据已经初始化时，查看请求可直接执行。开始任务无需接手。标记完成时引用已有日志。查询已完成任务使用 `--chat task_get`。读取原交接使用历史记录入口。
 
 版本查询和更新检查可在任意目录执行。用实际加载的 Skill 目录定位下列脚本。更新检查会访问 GitHub Releases，返回对应正式版及链接，由用户手动下载和安装。
 
 ```sh
-python3 -B "/absolute/path/to/worklog/scripts/worklog.py" release-version
-python3 -B "/absolute/path/to/worklog/scripts/worklog.py" check-update
+python3 -B "/absolute/path/to/worklog/scripts/worklog.py" --chat release-version
+python3 -B "/absolute/path/to/worklog/scripts/worklog.py" --chat check-update
 ```
 
 发布版本缺失时会显示「无法识别」。本机版本未知或远程查询失败时，更新状态显示「无法判断」。再次执行 `check-update` 可重试。

@@ -1,4 +1,4 @@
-"""Open the fixed macOS update detail and submit background notifications."""
+"""Send best-effort macOS notifications from the existing background task."""
 
 from contextlib import contextmanager
 import fcntl
@@ -8,45 +8,16 @@ import os
 from pathlib import Path
 import subprocess
 import sys
-from tempfile import TemporaryDirectory
 import time
 
 from worklog_weekly import read_json, save_json
 
-APP_NAME = "workLog Updates.app"
-APP_EXECUTABLE = f"{APP_NAME}/Contents/MacOS/worklog-updates"
-OPEN_ERROR = "本机的 workLog 更新详情不可用。"
 RETRY_DELAY_SECONDS = 300
-
-
-def app_path(home):
-    return Path(home) / ".agents/skills/worklog/native" / APP_NAME
-
-
-def installed_app(home):
-    app = app_path(home)
-    executable = app.parent / APP_EXECUTABLE
-    if sys.platform == "darwin" and executable.is_file() and os.access(executable, os.X_OK):
-        return app
-    return None
-
-
-def open_detail(*, home=None):
-    home = Path.home() if home is None else Path(home)
-    app = installed_app(home)
-    try:
-        if app is not None:
-            subprocess.run(["/usr/bin/open", "-a", str(app), "--args", "--detail-home", str(home.absolute())],
-                           check=True, capture_output=True, timeout=8)
-            return {"state": "opened"}
-    except (OSError, subprocess.SubprocessError):
-        pass
-    return {"state": "unavailable", "code": "update_detail_unavailable", "message": OPEN_ERROR}
 
 
 @contextmanager
 def delivery_lock(directory):
-    fd = os.open(directory / "delivery.lock", os.O_CREAT | os.O_RDWR, 0o600)
+    fd = os.open(directory / "delivery.lock", os.O_CREAT | os.O_NOFOLLOW | os.O_RDWR, 0o600)
     with os.fdopen(fd, "r+b") as lock:
         fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
         yield
@@ -57,33 +28,23 @@ def notification_id(pairs):
     return f"worklog-update-{sha256(key).hexdigest()}"
 
 
-def submit(app, directory, pairs, *, home):
-    with TemporaryDirectory(prefix="request-", dir=directory) as request_directory:
-        receipt = Path(request_directory) / "receipt"
-        subprocess.run(
-            ["/usr/bin/open", "-g", "-n", "-a", str(app), "--args", "--notify",
-             receipt.parent.name, str(len(pairs)), notification_id(pairs), str(home.absolute())],
-            check=True, capture_output=True, timeout=8,
-        )
-        deadline = time.monotonic() + 8
-        while time.monotonic() < deadline:
-            if receipt.is_file():
-                state = receipt.read_text(encoding="ascii")
-                return state if state in {"submitted", "permission_required"} else "unavailable"
-            time.sleep(0.1)
-    return "unavailable"
+def submit(count):
+    message = f"workLog 有可用更新（{count} 项）。请在工作台或项目侧栏查看版本并发起升级请求。"
+    subprocess.run(
+        ["/usr/bin/osascript", "-e", f'display notification "{message}" with title "workLog 更新"'],
+        check=True, capture_output=True, timeout=8,
+    )
 
 
 def notify(snapshot, *, home=None):
-    """Persist only Mac notification requests that the system accepted."""
+    """Deduplicate submitted notifications, which macOS may suppress."""
     home = Path.home() if home is None else Path(home)
     pairs = {(row["installation_id"], row["target"]["version"]): (row.get("last_attempt") or {}).get("id")
              for row in snapshot.get("installations", ())
              if row.get("status") == "update_available" and (row.get("target") or {}).get("version")}
     if not pairs or not snapshot.get("auto_enabled"):
         return {"state": "idle"}
-    app = installed_app(home)
-    if app is None:
+    if sys.platform != "darwin":
         return {"state": "unavailable"}
     directory = home / ".local/share/worklog/update-notifications"
     try:
@@ -122,7 +83,8 @@ def notify(snapshot, *, home=None):
                     and 0 <= now - retry["at"] < RETRY_DELAY_SECONDS):
                 return {"state": retry["state"]}
             try:
-                state = submit(app, directory, pending, home=home)
+                submit(len(pending))
+                state = "submitted"
             except (OSError, subprocess.SubprocessError):
                 state = "unavailable"
             if state == "submitted":

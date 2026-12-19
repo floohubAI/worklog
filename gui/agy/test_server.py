@@ -3,6 +3,8 @@ import json
 import os
 from pathlib import Path
 import shutil
+import select
+import sqlite3
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -22,8 +24,10 @@ class AgyServerTest(unittest.TestCase):
         temp = TemporaryDirectory(prefix="worklog-agy-server-")
         self.addCleanup(temp.cleanup)
         self.home = Path(temp.name).resolve()
-        self.env = {**os.environ, "HOME": str(self.home), "PLUGIN_DATA": str(self.home / "plugin-data"),
-                    "PYTHONDONTWRITEBYTECODE": "1"}
+        host_markers = {"CODEX_THREAD_ID", "CODEX_SESSION_ID", "CODEX_SHELL", "WORKLOG_CHAT_HOST",
+                        "OPENCODE_SESSION_ID", "DSH_SESSION_ID", "ANTIGRAVITY_CONVERSATION_ID"}
+        self.env = {key: value for key, value in os.environ.items() if key not in host_markers}
+        self.env.update(HOME=str(self.home), PLUGIN_DATA=str(self.home / "plugin-data"), PYTHONDONTWRITEBYTECODE="1")
         archive = build_package(self.home, candidate_version="v0.90.0")
         packed = build_local.build(self.home, archive, "0.90.0")
         with ZipFile(packed) as z:
@@ -53,101 +57,77 @@ class AgyServerTest(unittest.TestCase):
                                       input=json.dumps(data),text=True,env=self.env,cwd=self.home)
         return json.loads(raw)
 
-    def rpc(self, method, params):
+    def send(self, method, params):
         self.seq += 1
-        self.process.stdin.write(json.dumps({"jsonrpc":"2.0","id":self.seq,"method":method,"params":params})+"\n")
+        self.process.stdin.write(json.dumps({"jsonrpc": "2.0", "id": self.seq, "method": method, "params": params})+"\n")
         self.process.stdin.flush()
+        return self.seq
+
+    def receive(self, expected):
+        self.assertTrue(select.select([self.process.stdout], [], [], 5)[0], "Agy server returned no reply")
         reply = json.loads(self.process.stdout.readline())
-        self.assertEqual(reply["id"], self.seq)
+        self.assertEqual(reply["id"], expected, reply)
         return reply["result"]
+
+    def rpc(self, method, params):
+        return self.receive(self.send(method, params))
 
     def tool(self, helper, *, session=None, **args):
         params = {"name": helper, "arguments": args}
         if session is not None:
             params["_meta"] = {"antigravity.google/conversation_id": session}
-        result = self.rpc("tools/call", params)
-        if helper.startswith("agy_followup_"):
-            self.assertEqual(json.loads(result["content"][0]["text"]), result["structuredContent"])
-        return result["structuredContent"]
+        return self.rpc("tools/call", params)["structuredContent"]
 
-    def observe(self, session, cwd, *roots, event="PreInvocation"):
-        payload = {"hookEventName": event, "conversationId": session,
-                   "cwd": str(cwd), "workspacePaths": [str(root) for root in roots]}
-        result = subprocess.run([sys.executable, "-B", self.home / "bundle/plugin/session.py"],
-                                env=self.env, input=json.dumps(payload), text=True, check=True, capture_output=True)
-        self.assertEqual(json.loads(result.stdout), {})
+    def select(self, view, project=None, epoch=1, session=None):
+        return self.tool("worklog_agy_select", viewId=view, projectId=project or self.keys["project_id"],
+                         epoch=epoch, session=session)
 
-    def test_native_project_selection_and_followup_history(self):
-        alpha_session, beta_session, empty_session = (str(uuid4()) for _ in range(3))
-        beta = self.home / "Beta"
-        beta.mkdir()
-        beta_identity = self.cli("init", data={"name": "Beta"}, project=beta)
-        beta_key = {k: beta_identity[k] for k in self.keys}
-        beta_task = self.cli("task-create", data={**beta_key, "operation_id": str(uuid4()), "title": "Beta T001"},
-                             project=beta)["result"]["task"]
-        self.cli("followup", "apply", "--work-dir", self.project, "--project-id", self.keys["project_id"],
-                 "--data-generation", self.keys["data_generation"], "--enable")
-        self.observe(beta_session, beta, beta)
+    def priority(self, view, data):
+        return {"viewId": view, "epoch": 1, "name": "mutate_worklog_task", "arguments": {
+            "taskViewId": data["taskViewId"], "command": "task-set-priority",
+            "request": {"task_id": self.task["task_id"], "expected_revision": self.task["revision"],
+                        "operation_id": str(uuid4()), "priority": "p1"},
+        }}
 
-        alpha_view = self.tool("worklog_agy_view", session=alpha_session, surface="project")
-        self.assertIsNone(alpha_view["autoProjectId"])
-        self.observe(alpha_session, self.project, self.project)
-        alpha_selected = self.tool("worklog_agy_autoselect", session=alpha_session, viewId=alpha_view["viewId"])
-        beta_view = self.tool("worklog_agy_view", session=beta_session, surface="project")
-        self.assertEqual(alpha_selected["autoProjectId"], self.keys["project_id"])
-        self.assertEqual(beta_view["autoProjectId"], beta_key["project_id"])
-        for session, view, key, task in ((alpha_session, alpha_view, self.keys, self.task),
-                                         (beta_session, beta_view, beta_key, beta_task)):
-            result = self.tool("worklog_agy_call", session=session, viewId=view["viewId"], epoch=0,
-                               name="open_worklog_codex_panel", arguments={})
-            self.assertEqual([item["id"] for item in result["tasks"]], [task["task_id"]])
-        self.assertNotEqual(self.task["task_id"], beta_task["task_id"])
-        mismatch = self.tool("worklog_agy_call", session=beta_session, viewId=alpha_view["viewId"], epoch=0,
-                             name="open_worklog_codex_panel", arguments={})
-        self.assertEqual(mismatch["code"], "stale_view")
+    def test_manual_selection_has_its_own_panel_id_and_no_native_chat_tools(self):
+        tools = self.rpc("tools/list", {})["tools"]
+        self.assertTrue(all(not item["name"].startswith("agy_followup_") for item in tools))
+        self.assertFalse((self.home / "bundle/plugin/hooks.json").exists())
+        self.assertFalse((self.home / "bundle/plugin/skills/worklog/SKILL.md").exists())
+        session, other = str(uuid4()), str(uuid4())
+        view = self.tool("worklog_agy_view", surface="project", session=session)
+        self.assertEqual([(p["name"], Path(p["path"])) for p in view["projects"]], [("Alpha", self.project)])
+        self.assertEqual(self.tool("worklog_agy_call", session=session, viewId=view["viewId"], epoch=0,
+                                   name="open_worklog_codex_panel", arguments={})["state"], "project_required")
+        selected = self.select(view["viewId"], session=session)
+        self.assertEqual([task["id"] for task in selected["tasks"]], [self.task["task_id"]])
+        read = self.priority(view["viewId"], selected)
+        self.assertEqual(self.tool("worklog_agy_call", session=other, **read)["code"], "stale_view")
+        self.assertEqual(self.tool("worklog_agy_call", session=session, **read)["state"], "ready")
+        self.assertEqual(self.cli("task-get", "T001")["result"]["priority"], "p1")
 
-        denied = self.tool("agy_followup_context", session=beta_session, task="T001")
-        self.assertEqual((denied["can_write"], denied["reason"]), (False, "disabled"))
-        read = self.tool("agy_followup_context", session=alpha_session, task="T001")
-        current = read["context"]["task"]
-        request = {**self.keys, "task_id": current["task_id"], "expected_revision": current["revision"],
-                   "expected_context_position": current["context_position"], "scope": "TASK",
-                   "operation_id": str(uuid4()), "records": [{"kind": "PROGRESS", "summary": "Agy 验收",
-                   "body_md": "在真实来源测试夹具中完成", "details": {"processed_scope": ["Alpha"], "impacts": []}}]}
-        result = self.tool("agy_followup_record", session=alpha_session,
-                           request={**request, "session_id": beta_session})
-        self.assertEqual(result["code"], "invalid_followup_source")
-        result = self.tool("agy_followup_record", session=empty_session, request=request)
-        self.assertEqual(result["code"], "project_required")
-        result = self.tool("agy_followup_record", session=alpha_session, request=request)
-        self.assertEqual(result["state"], "ready")
-        replay = self.tool("agy_followup_record", session=alpha_session, request=request)
-        self.assertEqual(replay, result)
-        alpha = self.cli("context", "--task", self.task["task_id"])["result"]["progress"]
-        self.assertEqual([(item["client"], item["session_id"]) for item in alpha], [("agy", alpha_session)])
-        self.assertEqual(self.cli("context", "--task", "T001", project=beta)["result"]["progress"], [])
-
-        self.observe(alpha_session, self.project, self.project, event="Stop")
-        self.assertEqual(self.tool("agy_followup_record", session=alpha_session, request=request)["code"],
-                         "project_required")
-        self.assertEqual(self.tool("worklog_agy_view", session=alpha_session, surface="project")["autoProjectId"],
-                         self.keys["project_id"])
-        empty_view = self.tool("worklog_agy_view", session=empty_session, surface="project")
-        self.assertIsNone(empty_view["autoProjectId"])
-        self.observe(alpha_session, beta, beta)
-        self.assertEqual(self.tool("worklog_agy_view", session=alpha_session, surface="project")["autoProjectId"],
-                         beta_key["project_id"])
-        self.observe(alpha_session, self.project, self.project, beta)
-        self.assertIsNone(self.tool("worklog_agy_view", session=alpha_session, surface="project")["autoProjectId"])
-        self.assertEqual(self.tool("worklog_agy_call", session=alpha_session, viewId=alpha_view["viewId"], epoch=0,
-                                   name="open_worklog_codex_panel", arguments={})["code"], "project_context_changed")
+    def test_close_revokes_panel_while_save_waits_for_database_lock(self):
+        view = self.tool("worklog_agy_view", surface="project")["viewId"]
+        selected = self.select(view)
+        db = sqlite3.connect(self.project / ".worklog/worklog.sqlite3")
+        try:
+            db.execute("BEGIN IMMEDIATE")
+            pending = self.send("tools/call", {"name": "worklog_agy_call", "arguments": self.priority(view, selected)})
+            self.assertFalse(select.select([self.process.stdout], [], [], 0.25)[0],
+                             "The write replied while the database lock was held")
+            self.assertEqual(self.tool("worklog_agy_close", viewId=view)["state"], "ready")
+        finally:
+            db.rollback()
+            db.close()
+        result = self.receive(pending)["structuredContent"]
+        self.assertEqual(result["code"], "stale_view")
+        self.assertIsNone(self.cli("task-get", "T001")["result"]["priority"])
 
     def test_running_plugin_rejects_new_writes_if_public_skill_batch_or_files_change(self):
         view = self.tool("worklog_agy_view", surface="project")["viewId"]
-        self.assertEqual(self.tool("worklog_agy_select",viewId=view,projectId=self.keys["project_id"],epoch=1)["state"],"ready")
-        write = dict(viewId=view,epoch=1,name="mutate_worklog_task",arguments={"command":"task-set-priority","request":{
-            **self.keys,"task_id":self.task["task_id"],"expected_revision":self.task["revision"],
-            "operation_id":str(uuid4()),"priority":"p1"}})
+        data = self.select(view)
+        self.assertEqual(data["state"], "ready")
+        write = self.priority(view, data)
         for path in (self.skill/"scripts/release-version.json", self.skill/"scripts/panel_bridge.py"):
             before = path.read_bytes()
             path.write_bytes(b"{}" if path.suffix==".json" else before+b"\n")
@@ -176,7 +156,7 @@ class AgyServerTest(unittest.TestCase):
 
     def test_old_process_keeps_its_version_and_rejects_writes_after_both_packages_upgrade(self):
         view = self.tool("worklog_agy_view",surface="project")["viewId"]
-        self.tool("worklog_agy_select",viewId=view,projectId=self.keys["project_id"],epoch=1)
+        selected = self.select(view)
         archive = build_package(self.home, candidate_version="v0.90.1")
         bundle = build_local.build(self.home, archive, "0.90.1")
         with ZipFile(archive) as zipped:
@@ -184,9 +164,7 @@ class AgyServerTest(unittest.TestCase):
         with ZipFile(bundle) as zipped:
             zipped.extractall(self.home / "bundle")
         self.assertEqual(self.rpc("initialize", {})["serverInfo"]["version"], "0.90.0")
-        result = self.tool("worklog_agy_call",viewId=view,epoch=1,name="mutate_worklog_task",arguments={
-            "command":"task-set-priority","request":{**self.keys, "task_id":self.task["task_id"],
-            "expected_revision":self.task["revision"],"operation_id":str(uuid4()),"priority":"p1"}})
+        result = self.tool("worklog_agy_call", **self.priority(view, selected))
         self.assertEqual(result["code"], "runtime_batch_mismatch")
         self.assertEqual(self.cli("task-get","T001")["result"]["revision"],self.task["revision"])
 

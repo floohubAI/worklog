@@ -52,6 +52,30 @@ class UpdateSourcesTests(unittest.TestCase):
         self.dsh = self.home / ".dsh/profiles/desktop/package.json"
         self.skill = self.home / ".agents/skills/worklog"
 
+    def test_managed_product_update_uses_full_release_and_separate_component_version(self):
+        self.write(self.skill / "SKILL.md", "# Test skill")
+        self.write(self.skill / "scripts/worklog.py", "# Synthetic CLI")
+        metadata = {"version": "v7.0.0", "productVersion": "v8.0.0", "deliveryProfile": "release"}
+        manifest = self.skill / "scripts/release-version.json"
+        self.write(manifest, json.dumps(metadata))
+        rows = discover_installations(home=self.home)
+        self.assertEqual([(row["component"], row["installed_version"]) for row in rows],
+                         [("product", "v8.0.0"), ("cli", "v7.0.0")])
+        old_skill = release("v9.1.0", "worklog-skill-v9.1.0.zip")
+        target = release("v8.2.0", "delivery.json")
+        target["assets"].extend(release("v8.2.0", "install-worklog.pyz")["assets"])
+        updates = query_updates(rows, releases=lambda: [old_skill, target])
+        self.assertEqual([(row["component"], row["status"]) for row in updates],
+                         [("product", "update_available"), ("cli", "managed_component")])
+        self.assertEqual(updates[0]["target"]["version"], "v8.2.0")
+
+        self.write(manifest, json.dumps({**metadata, "deliveryProfile": "local-test"}))
+        rows = discover_installations(home=self.home)
+        with patch("worklog_update_sources.github_releases") as releases:
+            updates = query_updates(rows)
+        self.assertEqual([row["status"] for row in updates], ["locked", "managed_component"])
+        releases.assert_not_called()
+
     def write(self, path, text):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
@@ -335,14 +359,16 @@ test "$CODEX_HOME" = "$HOME/.codex" || exit 9
         result, = query_updates([ambiguous], git_reader=lambda *_: self.fail("unverified current package"))
         self.assertEqual(result["status"], "manual")
 
-    def test_known_git_refs_are_canonical_and_plugins_key_takes_precedence(self):
+    def test_known_git_refs_are_canonical_and_both_plugin_keys_are_checked(self):
         codex = self.codex_plugin(ref="refs/heads/codex-marketplace")
         alias = ALIAS.replace("#main", "#refs/heads/main")
         self.json(self.opencode, {"plugins": [SELECTOR, alias],
-                                  "plugin": [SELECTOR.replace("#main", "#refs/tags/ignored")]})
+                                  "plugin": [SELECTOR.replace("#main", "#refs/tags/fixed")]})
         self.opencode_lock(alias)
-        codex_row, open_row = self.discover(codex_inventory=lambda _: [codex])
+        codex_row, fixed_row, open_row = self.discover(codex_inventory=lambda _: [codex])
         self.assertEqual(codex_row["channel"]["ref"], "codex-marketplace")
+        self.assertEqual(fixed_row["channel"]["ref"], "refs/tags/fixed")
+        self.assertIsNone(fixed_row["installed_revision"])
         self.assertEqual(open_row["channel"]["ref"], "main")
         self.assertEqual(open_row["installed_revision"], OLD_COMMIT)
         self.codex_plugin(ref="refs/heads/unsupported")

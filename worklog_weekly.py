@@ -1,7 +1,7 @@
 """Read, build, and preserve the user's weekly Dashboard snapshots."""
 
-from contextlib import closing, contextmanager
-from datetime import datetime, time, timedelta, timezone
+from contextlib import nullcontext, closing, contextmanager
+from datetime import date, datetime, time, timedelta, timezone
 import json
 import os
 from pathlib import Path
@@ -9,7 +9,8 @@ import sqlite3
 from tempfile import NamedTemporaryFile
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from worklog_projects import read_registry, registry_path
+from worklog_update_guard import business_write
+from worklog_projects import registered_projects, registry_path
 from worklog_store import (
     PROTOCOL_V2_SCHEMA_VERSION, SCHEMA_VERSION, TASK_PRIORITIES, WorklogError, connect, metadata,
     project_db, require_project_id, schema_version,
@@ -140,7 +141,7 @@ def save_report_settings(group, values, directory=None):
     root = user_dir() if directory is None else directory
     path = root / "config.json"
     try:
-        with config_lock(path):
+        with business_write() if directory is None else nullcontext(), config_lock(path):
             destination = path.resolve(strict=True) if path.is_symlink() else path
             document = read_config(destination)
             settings, _ = validated_settings(group, values)
@@ -251,12 +252,19 @@ def project_totals(db, start, end):
 def collect_projects(registry, start, end):
     projects_by_id = {}
     missing_by_id = {}
-    for path, item in read_registry(registry).items():
+    for item in registered_projects(registry):
         project_id = item["project_id"]
         if project_id in projects_by_id:
             continue
+        path = item["path"]
         root = Path(path)
-        name = root.name or path
+        name = item.get("name", root.name or path)
+        if item["status"] == "duplicate_project":
+            missing_by_id[project_id] = {"id": project_id, "name": name, "reason": "duplicate_project"}
+            continue
+        if item["status"] != "available":
+            missing_by_id.setdefault(project_id, {"id": project_id, "name": name})
+            continue
         try:
             database = project_db(root)
             if database.resolve() != database or not database.is_file():
@@ -277,13 +285,17 @@ def collect_projects(registry, start, end):
             missing_by_id.pop(project_id, None)
             projects_by_id[project_id] = {"id": project_id, "name": name, **project_result}
     projects = list(projects_by_id.values())
+    return projects, list(missing_by_id.values()), report_totals(projects)
+
+
+def report_totals(projects):
     totals = empty_totals()
     for project in projects:
         totals["records"] += project["records"]
         for series in SERIES:
             for level in PRIORITIES:
                 totals[series][level] += project[series][level]
-    return projects, list(missing_by_id.values()), totals
+    return totals
 
 
 def snapshot_path(directory, end):
@@ -337,3 +349,50 @@ def dashboard_weekly(now=None, directory=None):
     weeks = sorted(weeks, key=lambda item: parse_time(item["end"]))[-6:]
     return {"settings": settings, "latest": snapshots[-1] if snapshots else None,
             "weeks": weeks, **({"warning": warning} if warning else {})}
+
+
+def get_report(kind, period=None, *, directory=None, project_ids=None):
+    """Read a saved report and limit the returned projects to the caller's scope."""
+    directory = user_dir() if directory is None else directory
+    if kind == "daily":
+        from worklog_daily import load_snapshots as load_daily_snapshots
+
+        snapshots = load_daily_snapshots(directory)
+        date_key = "date"
+    elif kind == "weekly":
+        snapshots = load_snapshots(directory)
+        date_key = "end"
+    else:
+        raise WorklogError("invalid_input", "Report type must be daily or weekly.")
+    if period is not None:
+        try:
+            if not isinstance(period, str):
+                raise ValueError
+            if kind == "weekly" and "T" in period:
+                expected = datetime.fromisoformat(period.replace("Z", "+00:00"))
+                if expected.tzinfo is None:
+                    raise ValueError
+                snapshots = [item for item in snapshots if parse_time(item[date_key]) == expected]
+            else:
+                expected = date.fromisoformat(period)
+                snapshots = [item for item in snapshots if item[date_key][:10] == expected.isoformat()]
+        except (TypeError, ValueError) as exc:
+            raise WorklogError("invalid_input", "Report period must be an ISO 8601 date or weekly cutoff.") from exc
+    snapshot = snapshots[-1] if snapshots else None
+    if snapshot is None:
+        return {"type": kind, "state": "no_snapshot", "snapshot": None}
+    state = "saved"
+    if project_ids is not None:
+        allowed = set(project_ids)
+        try:
+            projects = [item for item in snapshot["projects"] if item["id"] in allowed]
+            missing = [item for item in snapshot.get("missingProjects", ()) if item["id"] in allowed]
+            if allowed - {item["id"] for item in projects}:
+                state = "project_unmeasured"
+            # Only pass through known metadata so unrecognized historical fields cannot expand access.
+            snapshot = {key: snapshot[key] for key in ("date", "start", "end", "timezone", "savedAt")
+                        if key in snapshot}
+            snapshot.update(projects=projects, missingProjects=missing, totals=report_totals(projects))
+        except (KeyError, TypeError, ValueError) as exc:
+            raise WorklogError("invalid_report", "The saved report is unreadable.") from exc
+    return {"type": kind, "state": state, "snapshot": snapshot}

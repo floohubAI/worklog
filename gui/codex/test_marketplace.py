@@ -29,7 +29,10 @@ class NativeMarketplaceTests(unittest.TestCase):
         self.profile = self.root / "codex"
         self.profile.mkdir()
         self.skill = self.root / ".agents/skills/worklog"
-        self.env = {**os.environ, "HOME": str(self.root), "CODEX_HOME": str(self.profile)}
+        self.env = {key: value for key, value in os.environ.items()
+                    if key not in ("CODEX_THREAD_ID", "CODEX_SESSION_ID", "CODEX_SHELL", "OPENCODE_SESSION_ID", "DSH_SESSION_ID",
+                                   "CODEX_API_KEY", "OPENAI_API_KEY", "CHATGPT_ACCESS_TOKEN", "OPENAI_ACCESS_TOKEN")}
+        self.env.update(HOME=str(self.root), CODEX_HOME=str(self.profile))
         self.installer = Path(__file__).with_name("marketplace.py")
         if sys.platform == "darwin":
             suffix = sha256(os.fsencode(self.root)).hexdigest()[:16]
@@ -40,7 +43,7 @@ class NativeMarketplaceTests(unittest.TestCase):
     def run_checked(self, args, *, cwd=None, payload=None):
         result = subprocess.run(args, cwd=cwd or self.root, env=self.env, input=payload,
                                 text=True, capture_output=True, timeout=30)
-        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
         return result.stdout
 
     def native(self, *args):
@@ -73,6 +76,22 @@ class NativeMarketplaceTests(unittest.TestCase):
             "session_id": "codex-marketplace", "records": [{"kind": "PROGRESS", "summary": "合成资料",
                 "body_md": f"🧪 `{missing}`", "details": {"processed_scope": ["fixture"], "impacts": []}}],
         }))
+        # Seed a real structured current definition before any host calls.
+        self.run_checked([sys.executable, "-B", "-c", """
+from contextlib import closing
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from worklog_context import add_record
+from worklog_store import connect, project_db, task_row, timestamp
+
+database = project_db(Path.cwd())
+with closing(connect(database, "rw")) as db, db:
+    db.execute("BEGIN IMMEDIATE")
+    task = task_row(db, sys.argv[2])
+    add_record(db, "TASK", task, (None, None, None), {"kind": "GOAL",
+        "details": {"objective": "现行侧栏定义", "scope": ["读取当前原文"]}}, [], timestamp(), structured_goal=True)
+""", str(self.skill / "scripts"), task["task_id"]], cwd=project)
 
     def local_mcp(self, plugin, project, *requests):
         mcp = json.loads((plugin / ".mcp.json").read_text(encoding="utf-8"))
@@ -119,6 +138,9 @@ class NativeMarketplaceTests(unittest.TestCase):
                 request("initialize", {"clientInfo": {"name": "worklog-marketplace-test", "version": "1"}}, 1)
                 request("initialized", {})
                 thread = request("thread/start", {"cwd": str(project), "sandbox": "read-only"}, 2)["thread"]["id"]
+                hook_groups = request("hooks/list", {"threadId": thread}, 49)["data"]
+                worklog_hooks = [hook for item in hook_groups for hook in item["hooks"] if hook.get("pluginId") == PLUGIN]
+                self.assertEqual(worklog_hooks, [], hook_groups)
                 skills = request("skills/list", {"cwds": [str(project)], "forceReload": True}, 5)["data"]
                 worklog = [item for group in skills for item in group["skills"] if item["name"] == "worklog"]
                 self.assertEqual([item["path"] for item in worklog if item["enabled"]],
@@ -127,48 +149,93 @@ class NativeMarketplaceTests(unittest.TestCase):
                 mcp = next(item for item in inventory if item.get("pluginId") == PLUGIN)
                 self.assertIn("open_worklog_dashboard", mcp["tools"], mcp)
                 self.assertEqual(mcp["serverInfo"]["version"], version)
+                for surface, name in (("project", "panel"), ("dashboard", "dashboard")):
+                    result = request("mcpServer/resource/read", {"threadId": thread, "server": mcp["name"],
+                                     "uri": "ui://worklog-codex-panel/" + name}, 50 if surface == "project" else 51)
+                    self.assertIn(f'data-surface="{surface}"', result["contents"][0]["text"])
 
-                def call(tool, identifier, arguments=None):
-                    return request("mcpServer/tool/call", {"threadId": thread, "server": mcp["name"],
-                                   "tool": tool, "arguments": arguments or {}}, identifier)["structuredContent"]
+                def call(tool, identifier, arguments=None, *, current_thread=thread, frame=None):
+                    scoped = {**(arguments or {}), **({"panelViewId": frame} if frame else {})}
+                    return request("mcpServer/tool/call", {"threadId": current_thread, "server": mcp["name"],
+                                   "tool": tool, "arguments": scoped}, identifier)["structuredContent"]
 
-                sidebar = call("open_worklog_codex_panel", 4)
-                dashboard = call("open_worklog_dashboard", 6)
-                update_status = call("read_worklog_update_status", 30)
+                side_frame, board_frame = str(uuid4()), str(uuid4())
+                self.assertEqual(call("worklog_panel_open", 4, {"surface": "project"}, frame=side_frame)["state"], "ready")
+                self.assertEqual(call("worklog_panel_open", 6, {"surface": "dashboard"}, frame=board_frame)["state"], "ready")
+                sidebar = call("open_worklog_codex_panel", 7, frame=side_frame)
+                if sidebar["state"] == "project_required":
+                    picked = sidebar["projects"][0]["id"]
+                    sidebar = call("worklog_panel_select", 8, {"projectId": picked}, frame=side_frame)
+                dashboard = call("open_worklog_dashboard", 9, frame=board_frame)
+                update_status = call("read_worklog_update_status", 30, frame=side_frame)
                 self.assertEqual(update_status["state"], "ready")
                 version_manifest = self.skill / "scripts/release-version.json"
                 skill_version = json.loads(version_manifest.read_text(encoding="utf-8"))["version"]
                 self.assertIn(skill_version, [item["installed_version"] for item in update_status["installations"]
                                               if item["component"] == "cli"])
-                self.assertFalse(call("set_worklog_update_auto", 31, {"enabled": False})["auto_enabled"])
-                self.assertEqual(call("run_worklog_update_check", 32, {"trigger": "auto"})["state"], "disabled")
-                saved_settings = call("read_worklog_update_status", 33)
+                self.assertFalse(call("set_worklog_update_auto", 31, {"enabled": False}, frame=side_frame)["auto_enabled"])
+                self.assertEqual(call("run_worklog_update_check", 32, {"trigger": "auto"}, frame=side_frame)["state"], "disabled")
+                saved_settings = call("read_worklog_update_status", 33, frame=side_frame)
                 self.assertFalse(saved_settings["auto_enabled"])
-                self.assertTrue(call("set_worklog_update_auto", 34, {"enabled": True})["auto_enabled"])
+                self.assertTrue(call("set_worklog_update_auto", 34, {"enabled": True}, frame=side_frame)["auto_enabled"])
                 group, = dashboard["projects"]
                 task, = sidebar["tasks"]
                 self.assertEqual(group["tasks"][0]["id"], task["id"])
                 for identifier, target in ((10, {"taskId": task["id"]}),
                                            (20, {"taskId": task["id"], "projectId": group["id"]})):
-                    material, = call("read_worklog_task_sections", identifier, target)["materials"]
+                    scope = side_frame if identifier == 10 else board_frame
+                    material, = call("read_worklog_task_sections", identifier, target, frame=scope)["materials"]
                     self.assertEqual(material["address"], str(project / "已移动 原始资料.txt"))
                     origin, = material["sources"]
                     action = {**target, **origin, "action": "open", "dataGeneration": group["generation"]}
-                    missing = call("access_worklog_material", identifier + 1, action)
+                    missing = call("access_worklog_material", identifier + 1, action, frame=scope)
                     self.assertEqual(missing["state"], "unavailable")
                     self.assertEqual(missing["code"], "material_file_unavailable" if sys.platform == "darwin"
                                      else "material_unsupported_platform")
-                    stale = call("access_worklog_material", identifier + 2, {**action, "dataGeneration": "stale"})
+                    stale = call("access_worklog_material", identifier + 2, {**action, "dataGeneration": "stale"}, frame=scope)
                     self.assertEqual(stale["code"], "project_mismatch")
-                arguments = {"command": "task-set-priority", "request": {
-                    "operation_id": str(uuid4()), "project_id": group["id"], "data_generation": group["generation"],
-                    "task_id": task["id"], "expected_revision": task["revision"], "priority": "p1",
+                view = self.root / ".local/share/worklog/panel-task-views" / sidebar["taskViewId"]
+                original_binding = json.loads(view.read_text(encoding="utf-8"))
+                self.assertEqual(original_binding["source"], ["codex", sidebar["taskViewId"]])
+                self.assertEqual(request("thread/read", {"threadId": thread}, 40)["thread"]["cwd"], str(project))
+                definition = call("read_worklog_task_sections", 41, {"taskId": task["id"]},
+                                  frame=side_frame)["definition"]
+                self.assertEqual(definition["fields"]["objective"], "现行侧栏定义")
+
+                other_project = self.root / "另一个同名任务项目"
+                self.task(other_project)
+                other = request("thread/start", {"cwd": str(other_project), "sandbox": "read-only"}, 46)["thread"]
+                other_frame = str(uuid4())
+                self.assertEqual(call("worklog_panel_open", 47, {"surface": "project"},
+                                      current_thread=other["id"], frame=other_frame)["state"], "ready")
+                other_sidebar = call("open_worklog_codex_panel", 48, current_thread=other["id"], frame=other_frame)
+                if other_sidebar["state"] == "project_required":
+                    other_id, = [p["id"] for p in other_sidebar["projects"] if p["path"] == str(other_project)]
+                    other_sidebar = call("worklog_panel_select", 53, {"projectId": other_id},
+                                         current_thread=other["id"], frame=other_frame)
+                self.assertEqual(other_sidebar["path"], str(other_project))
+                self.assertNotEqual(other_sidebar["id"], sidebar["id"])
+                self.assertEqual(other_sidebar["tasks"][0]["number"], task["number"])
+                self.assertEqual(call("read_worklog_task_sections", 54, {"taskId": task["id"]},
+                                      frame=side_frame)["definition"], definition)
+                arguments = {"command": "task-set-priority", "taskViewId": sidebar["taskViewId"], "request": {
+                    "operation_id": str(uuid4()), "task_id": task["id"], "expected_revision": task["revision"], "priority": "p1",
                 }}
-                saved = call("mutate_worklog_task", 7, arguments)
+                self.assertEqual(call("worklog_panel_close", 55, frame=side_frame)["state"], "ready")
+                self.assertEqual(call("mutate_worklog_task", 56, arguments, frame=side_frame)["code"], "stale_view")
+                new_frame = str(uuid4())
+                self.assertEqual(call("worklog_panel_open", 57, {"surface": "project"}, frame=new_frame)["state"], "ready")
+                reopened = call("open_worklog_codex_panel", 58, frame=new_frame)
+                if reopened["state"] == "project_required":
+                    reopened = call("worklog_panel_select", 59, {"projectId": sidebar["id"]}, frame=new_frame)
+                self.assertNotEqual(reopened["taskViewId"], sidebar["taskViewId"])
+                arguments["taskViewId"] = reopened["taskViewId"]
+                saved = call("mutate_worklog_task", 60, arguments, frame=new_frame)
                 self.assertEqual(saved["task"]["revision"], task["revision"] + 1)
-                refreshed = call("open_worklog_dashboard", 8)
-                self.assertEqual(refreshed["projects"][0]["tasks"][0]["priority"], "p1")
-                return sidebar
+                refreshed = call("open_worklog_dashboard", 61, frame=board_frame)
+                self.assertIn("p1", [item["priority"] for group in refreshed["projects"] for item in group["tasks"]])
+                self.assertFalse((self.root / ".local/share/worklog/proposals").exists())
+                return reopened
             finally:
                 server.stdin.close()
                 try:
@@ -211,11 +278,17 @@ class NativeMarketplaceTests(unittest.TestCase):
         self.assertEqual(upgraded["profile"], str(self.profile))
         self.assertFalse(direct.exists())
         plugin = Path(upgraded["installedPath"])
-        [sidebar, dashboard, resource] = self.local_mcp(
+        side, board = str(uuid4()), str(uuid4())
+        def app_call(name, frame, *, thread=None, **args):
+            return {"method": "tools/call", "params": {"name": name,
+                    "arguments": {"panelViewId": frame, **args},
+                    **({"_meta": {"threadId": thread}} if thread else {})}}
+        [_, sidebar, _, dashboard, resource] = self.local_mcp(
             plugin, project,
-            {"method": "tools/call", "params": {"name": "open_worklog_codex_panel",
-                                               "_meta": {"threadId": "isolated-thread"}, "arguments": {}}},
-            {"method": "tools/call", "params": {"name": "open_worklog_dashboard", "arguments": {}}},
+            app_call("worklog_panel_open", side, thread="isolated-thread", surface="project"),
+            app_call("open_worklog_codex_panel", side, thread="isolated-thread"),
+            app_call("worklog_panel_open", board, surface="dashboard"),
+            app_call("open_worklog_dashboard", board),
             {"method": "resources/read", "params": {"uri": "ui://worklog-codex-panel/dashboard"}},
         )
         self.assertEqual(sidebar["result"]["structuredContent"]["tasks"][0]["title"], "从 Marketplace 读回")

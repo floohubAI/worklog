@@ -1,6 +1,7 @@
 """验证 Codex 任务操作的项目边界、确认依据和回执。"""
 
 from contextlib import closing
+import os
 from pathlib import Path
 import sqlite3
 import sys
@@ -12,11 +13,16 @@ from uuid import uuid4
 GUI = Path(__file__).resolve().parent
 REPO = GUI.parent.parent
 sys.path[:0] = [str(REPO), str(GUI.parent / "shared")]
-from task_actions import completion_options, mutate_task
+from legacy_fixture import LEGACY_WRITES, seed_legacy_action
+from task_actions import completion_options, mutate_task as apply_task
 from worklog_context import context, record
 from worklog_store import (
-    WorklogError, connect, initialize, metadata, open_run, project_db, task_position, task_row, write_request,
+    WorklogError, connect, initialize, metadata, project_db, task_position, task_row, write_request,
 )
+
+
+def mutate_task(root, project, command, request):
+    return apply_task(root, project, command, request, view_id=project[0])
 
 
 def operation_id():
@@ -42,6 +48,9 @@ class TaskActionsTests(unittest.TestCase):
         directory = TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         container = Path(directory.name).resolve()
+        environment = patch.dict(os.environ, {"HOME": str(container)})
+        environment.start()
+        self.addCleanup(environment.stop)
         self.first, self.second = container / "甲 项目", container / "乙 项目"
         self.projects = {}
         for root in (self.first, self.second):
@@ -67,9 +76,10 @@ class TaskActionsTests(unittest.TestCase):
             db.execute("BEGIN IMMEDIATE")
             project = metadata(db)
             task = task_row(db, task_id)
-            return write_request(db, project, command, self.request(
-                root, task_id=task_id, expected_revision=task["revision"], **fields,
-            ))
+            request = self.request(root, task_id=task_id, expected_revision=task["revision"], **fields)
+            if command in LEGACY_WRITES:
+                return seed_legacy_action(db, command, request)
+            return write_request(db, project, command, request)
 
     def add_records(self, root, task_id, *records):
         with closing(connect(project_db(root), "rw")) as db, db:
@@ -79,13 +89,10 @@ class TaskActionsTests(unittest.TestCase):
                 request = self.request(root, scope="PROJECT", records=list(records))
             else:
                 task = task_row(db, task_id)
-                active = open_run(db, task_id)
                 request = self.request(
                     root, scope="TASK", task_id=task_id, expected_revision=task["revision"],
                     expected_context_position=task_position(db, task_id), records=list(records),
                 )
-                if active:
-                    request["run_id"] = active["run_id"]
             return [row["record_id"] for row in record(db, project, request)["records"]]
 
     def read_context(self, root, task_id):

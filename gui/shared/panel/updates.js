@@ -6,8 +6,11 @@
   const updateAuto = byId("update-auto");
   const updateAutoControl = byId("update-auto-control");
   const updateFeedback = byId("update-feedback");
-  const openUpdateDetail = byId("open-update-detail");
-  const updateDetailFeedback = byId("update-detail-feedback");
+  const prepareUpgradeRequest = byId("prepare-upgrade-request");
+  const upgradeRequest = byId("upgrade-request");
+  const upgradeRequestText = byId("upgrade-request-text");
+  const upgradeRequestFeedback = byId("upgrade-request-feedback");
+  const upgradeRequestInstructions = "请按 workLog 的 UPGRADE.md 核对已安装的组件，并读取目标发布包的升级说明。请先向我说明目标版本、版本变化、影响、全量安装范围和需要退出的宿主，再等我明确确认。仅同意部分组件时请停止。项目数据库如需迁移，请逐项目另行说明并取得确认。";
   const updateEmpty = byId("update-empty");
   const updateResults = byId("update-results");
   const updateTemplate = byId("update-template");
@@ -17,6 +20,7 @@
     locked: "固定版本或 Git 引用",
     manual: "需要手动核对",
     pending: "等待首次检查",
+    managed_component: "随产品整体更新",
     failed: "上次检查失败",
     legacy_latest: "已是最新正式版",
     ahead: "高于最新正式版",
@@ -27,9 +31,7 @@
     auto: "set_worklog_update_auto",
   };
   const legacyUpdateTool = "check_worklog_update";
-  const updateDetailTool = "open_worklog_update_detail";
-  const updateDetailUnavailable = "本机的 workLog 更新详情不可用。";
-  const updateNames = { codex: "Codex GUI", cli: "CLI／Skill", dsh: "DSH", opencode: "OpenCode" };
+  const updateNames = { product: "workLog 产品", codex: "Codex GUI", cli: "CLI／Skill", dsh: "DSH", opencode: "OpenCode" };
   let updateMode = "";
   let updateRevision = 0;
   let updateBusy = false;
@@ -39,15 +41,11 @@
   let updateMessage = "";
   let updateLookupFailed = false;
   let updateReturn = null;
-  let updateDetailSupported = false;
-  let updateDetailAvailable = null;
-  let updateDetailOpenFailed = false;
-  let openingUpdateDetail = false;
 
   function createUpdateRow(installation) {
     const row = updateTemplate.content.firstElementChild.cloneNode(true);
     const find = (selector) => row.querySelector(selector);
-    find(".update-name").textContent = updateNames[installation.component] || installation.component;
+    find(".update-name").textContent = t(updateNames[installation.component] || installation.component);
     find(".installed-version").textContent = installation.installed_version || t("无法确认版本");
     find(".target-version").textContent = installation.target_version || t("暂无目标");
     find(".update-status").textContent = t(updateStatuses[installation.status] || "无法判断");
@@ -101,17 +99,13 @@
     updateFeedback.hidden = !feedback;
     updateEmpty.hidden = updateRows?.length !== 0;
     updateResults.replaceChildren(...rows.map(createUpdateRow));
-    openUpdateDetail.hidden = !updateDetailSupported;
-    openUpdateDetail.disabled = openingUpdateDetail || updateDetailAvailable === false;
-    openUpdateDetail.classList.toggle("primary-button", ready > 0);
-    const unavailable = updateDetailSupported && (updateDetailOpenFailed || updateDetailAvailable === false);
-    updateDetailFeedback.hidden = !unavailable;
-    updateDetailFeedback.textContent = unavailable ? t(updateDetailUnavailable) : "";
+    prepareUpgradeRequest.hidden = !updateMode;
+    prepareUpgradeRequest.classList.toggle("primary-button", ready > 0);
+    if (!updateMode) showUpgradeRequest(false);
   }
 
   function acceptUpdateResult(result) {
     if (typeof result.auto_enabled === "boolean") updateAutoEnabled = result.auto_enabled;
-    if (typeof result.detail_available === "boolean") updateDetailAvailable = result.detail_available;
     if (result.state !== "disabled" && Array.isArray(result.installations)) updateRows = result.installations;
   }
 
@@ -168,12 +162,23 @@
     if (!updateReturn) return;
     const { windowY, workspaceY, taskListY } = updateReturn;
     updateReturn = null;
+    showUpgradeRequest(false);
     updatesView.hidden = true;
     workspace.hidden = workspaceActions.hidden = false;
     workspace.scrollTop = workspaceY;
     taskListViewport.scrollTop = taskListY;
     window.scrollTo(0, windowY);
     if (!checkUpdates.hidden) checkUpdates.focus({ preventScroll: true });
+  }
+
+  function showUpgradeRequest(show) {
+    upgradeRequest.hidden = !show;
+    prepareUpgradeRequest.setAttribute("aria-expanded", String(show));
+    upgradeRequestFeedback.textContent = "";
+    if (show) {
+      upgradeRequestText.value = t(upgradeRequestInstructions);
+      upgradeRequestText.focus();
+    }
   }
 
   function bindUpdates() {
@@ -189,15 +194,16 @@
     backFromUpdates.addEventListener("click", returnFromUpdates);
     runUpdateCheck.addEventListener("click", runManualUpdateCheck);
 
-    openUpdateDetail.addEventListener("click", async () => {
-      if (!updateDetailSupported || openingUpdateDetail || updateDetailAvailable === false) return;
-      openingUpdateDetail = true;
-      renderUpdateStatus();
-      const result = await callTool(updateDetailTool, {}, 10000);
-      openingUpdateDetail = false;
-      updateDetailOpenFailed = result.state !== "opened";
-      if (!updateDetailOpenFailed) updateDetailAvailable = true;
-      renderUpdateStatus();
+    prepareUpgradeRequest.addEventListener("click", () => showUpgradeRequest(upgradeRequest.hidden));
+    byId("copy-upgrade-request").addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(upgradeRequestText.value);
+        upgradeRequestFeedback.textContent = t("已复制。");
+      } catch {
+        upgradeRequestText.focus();
+        upgradeRequestText.select();
+        upgradeRequestFeedback.textContent = t("已选中提示词，请手动复制。");
+      }
     });
 
     updateAuto.addEventListener("change", async () => {
@@ -227,8 +233,6 @@
     const sharedUpdates = document.documentElement.dataset.updateTools === "true"
       || Object.values(updateTools).every(tool => tools.includes(tool));
     const mode = sharedUpdates ? "shared" : tools.includes(legacyUpdateTool) ? "legacy" : "";
-    updateDetailSupported = mode === "shared" && (document.documentElement.dataset.updateDetail === "true"
-      || tools.includes(updateDetailTool));
     checkUpdates.hidden = !mode;
     if (!mode) returnFromUpdates();
     updateAutoControl.hidden = mode !== "shared";
@@ -241,8 +245,7 @@
       updateRows = null;
       updateMessage = "";
       updateLookupFailed = false;
-      updateDetailAvailable = null;
-      updateDetailOpenFailed = false;
+      showUpgradeRequest(false);
       if (mode === "shared") void readUpdateStatus(updateRevision, true);
       else renderUpdateStatus();
     } else if (mode) {

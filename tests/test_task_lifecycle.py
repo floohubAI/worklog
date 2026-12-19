@@ -112,10 +112,10 @@ class TaskLifecycleTest(SeededContextCase):
                                 task=another_task)["result"]["records"][0]["record_id"]
         goal = self.store("task-goal", [item("GOAL", "任务目标")], task=self.task)
         goal_id = goal["result"]["records"][0]["record_id"]
-        owned = self.write("claim", "claim-other", self.identity, task_id=another_task["task_id"],
+        owned = self.baseline_write("claim", "claim-other", self.identity, task_id=another_task["task_id"],
                            expected_revision=another_task["revision"], client="codex",
                            session_id="other")["result"]["task"]
-        wrong_entry = self.write(
+        wrong_entry = self.baseline_write(
             "checkpoint", "other-checkpoint", self.identity, task_id=owned["task_id"],
             expected_revision=owned["revision"], run_id=owned["active_run"]["run_id"],
             summary="其他任务旧进展", body_md=MARKDOWN, next_step="继续其他任务",
@@ -190,10 +190,10 @@ class TaskLifecycleTest(SeededContextCase):
         self.assertEqual(todo["status"], "OPEN")
 
     def test_legacy_entry_completion_closes_run_and_appears_in_public_reads(self):
-        owned = self.write("claim", "claim", self.identity, task_id=self.task["task_id"],
+        owned = self.baseline_write("claim", "claim", self.identity, task_id=self.task["task_id"],
                            expected_revision=self.task["revision"], client="codex",
                            session_id="legacy-owner")["result"]["task"]
-        logged = self.write("checkpoint", "checkpoint", self.identity, task_id=owned["task_id"],
+        logged = self.baseline_write("checkpoint", "checkpoint", self.identity, task_id=owned["task_id"],
                             expected_revision=owned["revision"], run_id=owned["active_run"]["run_id"],
                             summary="旧进展", body_md=MARKDOWN,
                             next_step="确认结果")["result"]
@@ -216,7 +216,7 @@ class TaskLifecycleTest(SeededContextCase):
         self.assertEqual(self.call("entry-get", entry_id)["result"]["body_md"], MARKDOWN)
         self.write("claim", "claim-again", self.identity, task_id=done["task_id"],
                    expected_revision=done["revision"], client="opencode", session_id="next-owner",
-                   error="task_state_conflict")
+                   error="operation_result_unknown")
         projected = {**done, "display_status": "DONE", "archived": False, "priority": None,
                      "blocker_refs": [], "tags": []}
         self.assertEqual(self.call("task-get", "T001")["result"], projected)
@@ -268,7 +268,7 @@ class TaskLifecycleTest(SeededContextCase):
             db.set_trace_callback(trace)
             return db
 
-        args = argparse.Namespace(project=str(self.project), command="task-complete")
+        args = argparse.Namespace(project=str(self.project), command="task-complete", restore_version=None)
         with ThreadPoolExecutor(max_workers=1) as pool:
             with closing(connect(self.db, "rw")) as writer, writer:
                 writer.execute("BEGIN IMMEDIATE")

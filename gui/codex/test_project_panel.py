@@ -5,6 +5,8 @@ from contextlib import closing
 import hashlib
 from io import BytesIO
 import json
+import os
+import subprocess
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
@@ -17,7 +19,8 @@ from uuid import uuid4
 GUI = Path(__file__).resolve().parent
 REPO = GUI.parent.parent
 sys.path[:0] = [str(REPO), str(GUI / "worklog-panel"), str(GUI.parent / "shared"), str(REPO / "examples")]
-from context_seed import seed
+from context_seed import seed as seed_context
+from legacy_fixture import LEGACY_WRITES, seed_legacy_action
 from worklog_context import record, record_get
 from worklog_store import (
     WorklogError, connect, initialize, metadata, project_db, read_request, task_position, task_row,
@@ -26,11 +29,45 @@ from project_panel import PanelError, read_handoff, read_history, task_sections,
 from server import main, respond
 
 
+def seed(directory, cli, alternate):
+    run_cli = subprocess.run
+
+    def run(args, **kwargs):
+        command = args[-1]
+        if command not in LEGACY_WRITES:
+            return run_cli(args, **kwargs)
+        request = json.loads(kwargs["input"])
+        with closing(connect(project_db(directory), "rw")) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            result = seed_legacy_action(db, command, request)
+        return subprocess.CompletedProcess(args, 0, json.dumps({"ok": True, "result": result}).encode(), b"")
+
+    with patch("context_seed.subprocess.run", side_effect=run):
+        return seed_context(directory, cli, alternate)
+
+
 class ProjectPanelTests(unittest.TestCase):
     def setUp(self):
         batch = patch("server.require_runtime_batch")
         batch.start()
         self.addCleanup(batch.stop)
+        home = TemporaryDirectory()
+        self.addCleanup(home.cleanup)
+        environment = {key: value for key, value in os.environ.items()
+                       if key not in {"CODEX_THREAD_ID", "CODEX_SESSION_ID", "CODEX_SHELL"}}
+        environment["HOME"] = home.name
+        isolated = patch.dict(os.environ, environment, clear=True)
+        isolated.start()
+        self.addCleanup(isolated.stop)
+
+    def open_frame(self, panel, surface="project", thread="test-chat"):
+        frame = str(uuid4())
+        params = {"name": "worklog_panel_open", "arguments": {"panelViewId": frame, "surface": surface}}
+        if thread is not None:
+            params["_meta"] = {"threadId": thread}
+        response = respond({"id": 0, "method": "tools/call", "params": params}, panel)
+        self.assertEqual(response["result"]["structuredContent"]["state"], "ready")
+        return frame
 
     def test_read_projects_and_isolate_handoffs(self):
         with TemporaryDirectory() as folder:
@@ -84,24 +121,23 @@ class ProjectPanelTests(unittest.TestCase):
                     view_project(first)
             self.assertEqual(hashlib.sha256(project_db(first).read_bytes()).digest(), before)
 
-    def test_threadless_call_never_reads_a_project(self):
-        with patch("server.view_project") as read:
+    def test_entry_invocation_requires_an_app_view_before_project_read(self):
+        with patch("server.call_view") as read:
             response = respond({"id": 1, "method": "tools/call", "params": {"name": "open_worklog_codex_panel"}}, {})
-        self.assertEqual(response["result"]["structuredContent"]["state"], "unavailable")
-        self.assertEqual(response["result"]["content"], [])
+        self.assertEqual(response["result"]["structuredContent"]["state"], "opening")
         read.assert_not_called()
 
-    def test_stdio_connection_stays_bound_to_one_chat(self):
-        request = {"id": 1, "method": "tools/call", "params": {"name": "open_worklog_codex_panel", "_meta": {"threadId": "a"}}}
+    def test_frame_is_preserved_across_chat_metadata_changes(self):
         panel = {}
-        view = {"state": "ready", "projectName": "北辰合成项目", "tasks": []}
-        with patch("server.view_project", return_value=(view, ("project", "generation"))) as read:
-            first = respond(request, panel)
-            request["params"]["_meta"]["threadId"] = "b"
-            second = respond(request, panel)
-        self.assertEqual(first["result"]["structuredContent"], view)
-        self.assertEqual(second["result"]["structuredContent"]["state"], "unavailable")
-        read.assert_called_once()
+        with patch("server.call_view", return_value={"structuredContent": {"state": "ready"}}) as read:
+            frame = self.open_frame(panel, thread="a")
+            params = {"name": "open_worklog_codex_panel", "arguments": {"panelViewId": frame}}
+            for thread in ("a", "b"):
+                response = respond({"id": 1, "method": "tools/call", "params": {
+                    **params, "_meta": {"threadId": thread},
+                }}, panel)
+                self.assertEqual(response["result"]["structuredContent"]["state"], "ready")
+            self.assertEqual(read.call_args_list[-2], read.call_args_list[-1])
 
     def test_progress_without_next_step_does_not_resurface_old_step(self):
         with TemporaryDirectory() as folder:
@@ -168,7 +204,8 @@ class ProjectPanelTests(unittest.TestCase):
                 detail = task_sections(root, task_id, project_key)
                 history = detail["history"]
                 indexed = {row["id"]: row for row in history}
-                self.assertEqual({row["kind"] for row in history}, {"PROGRESS", "HANDOFF", "DECISION", "STATUS", "BLOCKER"})
+                self.assertEqual({row["kind"] for row in history},
+                                 {"PROGRESS", "HANDOFF", "DECISION", "STATUS", "BLOCKER", "GOAL"})
                 self.assertEqual([row["at"] for row in history], sorted((row["at"] for row in history), reverse=True))
                 self.assertIn(view["tasks"][0]["progress"]["summary"], [row["summary"] for row in history])
                 self.assertIn(view["tasks"][0]["handoff"]["id"], indexed)
@@ -196,6 +233,8 @@ class ProjectPanelTests(unittest.TestCase):
                         elif item["source"] == "record":
                             cli = record_get(db, item["id"], root)
                             self.assertEqual((item["summary"], original["body"]), (cli["summary"], cli["body_md"]))
+                            if item["kind"] == "GOAL":
+                                self.assertEqual(item["original"], cli["body_md"])
                         else:
                             self.assertIn(item["summary"], original["body"])
                     with self.assertRaises(PanelError):
@@ -216,8 +255,10 @@ class ProjectPanelTests(unittest.TestCase):
                     with closing(connect(project_db(root), "rw")) as db:
                         db.execute(f"PRAGMA user_version = {version}")
                     before = hashlib.sha256(project_db(root).read_bytes()).digest()
+                    panel = {}
+                    request["params"]["arguments"] = {"panelViewId": self.open_frame(panel)}
                     with patch("project_panel.project_tasks") as read_tasks:
-                        result = respond(request, {})["result"]["structuredContent"]
+                        result = respond(request, panel)["result"]["structuredContent"]
                     self.assertEqual(result["state"], "unavailable")
                     self.assertEqual(result["schemaVersion"], version)
                     self.assertEqual(result["supportedSchemas"], [5])
@@ -226,10 +267,11 @@ class ProjectPanelTests(unittest.TestCase):
 
     def test_checks_use_separate_components_without_opening_the_project(self):
         panel = {}
+        frame = self.open_frame(panel)
 
         def call(component, thread_id="test-chat"):
             request = {"id": 2, "method": "tools/call", "params": {
-                "name": "check_worklog_update", "arguments": {"component": component},
+                "name": "check_worklog_update", "arguments": {"component": component, "panelViewId": frame},
                 "_meta": {"threadId": thread_id},
             }}
             return respond(request, panel)["result"]["structuredContent"]
@@ -246,7 +288,7 @@ class ProjectPanelTests(unittest.TestCase):
         with TemporaryDirectory() as folder:
             manifest = Path(folder) / "release-version.json"
             manifest.write_text('{"version":"gui-codex-v0.1.0","bundled_cli_version":"v0.4.0"}')
-            with patch("server.GUI_MANIFEST", manifest), patch("server.view_project") as read, \
+            with patch("server.GUI_MANIFEST", manifest), patch("panel_bridge.view_panel_project") as read, \
                     patch("server.current_skill_version", side_effect=["v0.5.0", None]) as skill, \
                     patch("server.check_update", side_effect=check) as check_version:
                 self.assertEqual(call("codex")["error"], "GitHub Releases 请求失败")
@@ -255,7 +297,6 @@ class ProjectPanelTests(unittest.TestCase):
                 unavailable_cli = call("cli")
                 self.assertEqual((unavailable_cli["installed_version"], unavailable_cli["status"]), (None, "unknown"))
                 self.assertEqual(unavailable_cli["latest_version"], "v0.3.0")
-                self.assertEqual(call("cli", "other-chat")["state"], "unavailable")
                 self.assertEqual([args.args for args in skill.call_args_list], [("test-chat",), ("test-chat",)])
                 read.assert_not_called()
 
@@ -263,12 +304,14 @@ class ProjectPanelTests(unittest.TestCase):
         status, check, setting = (
             "read_worklog_update_status", "run_worklog_update_check", "set_worklog_update_auto",
         )
-        global_panel, thread_panel = {}, {"threadId": "chat-a"}
+        global_panel, thread_panel = {}, {}
         thread = {"threadId": "chat-a"}
-        detail = "open_worklog_update_detail"
+        global_frame = self.open_frame(global_panel, surface="dashboard", thread=None)
+        thread_frame = self.open_frame(thread_panel, thread="chat-a")
 
         def call(panel, name, arguments, meta=None):
-            params = {"name": name, "arguments": arguments}
+            frame = global_frame if panel is global_panel else thread_frame
+            params = {"name": name, "arguments": {**arguments, "panelViewId": frame}}
             if meta is not None:
                 params["_meta"] = meta
             result = respond({"id": 2, "method": "tools/call", "params": params}, panel)
@@ -276,17 +319,10 @@ class ProjectPanelTests(unittest.TestCase):
 
         toc = respond({"id": 1, "method": "tools/list"}, global_panel)["result"]["tools"]
         advertised = {tool["name"]: tool for tool in toc}
-        for name in (status, check, setting, detail, "check_worklog_update"):
+        self.assertNotIn("open_worklog_update_detail", advertised)
+        for name in (status, check, setting, "check_worklog_update"):
             self.assertEqual(advertised[name]["_meta"]["ui"]["visibility"], ["app"])
             self.assertFalse(advertised[name]["inputSchema"]["additionalProperties"])
-        with patch("panel_tools.open_detail", return_value={"state": "opened"}) as open_native:
-            self.assertEqual(call(global_panel, detail, {}), {"state": "opened"})
-            self.assertEqual(call(thread_panel, detail, {}, thread), {"state": "opened"})
-            self.assertEqual(call(thread_panel, detail, {}, {"threadId": "chat-b"})["state"], "unavailable")
-            for field in ("path", "url", "command"):
-                failure = call(global_panel, detail, {field: "/synthetic"})
-                self.assertEqual(failure["code"], "invalid_input")
-            self.assertEqual(open_native.call_count, 2)
         snapshot = {"state": "ready", "auto_enabled": False, "installations": [{
             "installation_id": "dsh:fixture", "component": "dsh", "installed_version": "1.0.0",
             "fingerprint": "private", "evidence": {"installed_path": "/synthetic/private"},
@@ -302,8 +338,6 @@ class ProjectPanelTests(unittest.TestCase):
                                  return_value={"state": "ready", "auto_enabled": True}) as save:
             global_status = call(global_panel, status, {})
             self.assertEqual(call(thread_panel, status, {}, thread), global_status)
-            for meta in (None, {"threadId": "chat-b"}):
-                self.assertEqual(call(thread_panel, status, {}, meta)["state"], "unavailable")
             self.assertEqual(call(global_panel, check, {"trigger": "manual"})["state"], "checked")
             failed = call(thread_panel, check, {"trigger": "auto"}, thread)
             self.assertEqual(failed["code"], "update_unavailable")
@@ -326,7 +360,6 @@ class ProjectPanelTests(unittest.TestCase):
 
     def test_stdio_delivers_status_and_tasks_while_both_check_workers_wait(self):
         entered = {trigger: Event() for trigger in ("auto", "manual")}
-        detail_entered = Event()
         sent = {request_id: Event() for request_id in (3, 4)}
         release = Event()
         snapshot = {"state": "ready", "auto_enabled": True, "installations": []}
@@ -336,24 +369,20 @@ class ProjectPanelTests(unittest.TestCase):
             self.assertTrue(release.wait(10), "test did not release the suspended query")
             return {**snapshot, "state": "checked"}
 
-        def suspended_open():
-            detail_entered.set()
-            self.assertTrue(release.wait(10), "test did not release the native open request")
-            return {"state": "opened"}
+        frame = str(uuid4())
 
         def request(request_id, name, arguments):
             return json.dumps({"jsonrpc": "2.0", "id": request_id, "method": "tools/call",
-                               "params": {"name": name, "arguments": arguments,
+                               "params": {"name": name, "arguments": {**arguments, "panelViewId": frame},
                                           "_meta": {"threadId": "test-chat"}}}).encode() + b"\n"
 
         def requests():
             try:
+                yield request(0, "worklog_panel_open", {"surface": "project"})
                 yield request(1, "run_worklog_update_check", {"trigger": "auto"})
                 yield request(2, "run_worklog_update_check", {"trigger": "manual"})
                 for event in entered.values():
                     self.assertTrue(event.wait(5), "check workers did not enter controlled calls")
-                yield request(5, "open_worklog_update_detail", {})
-                self.assertTrue(detail_entered.wait(5), "detail open waited behind a suspended query")
                 yield request(3, "read_worklog_update_status", {})
                 yield request(4, "open_worklog_codex_panel", {})
                 for event in sent.values():
@@ -373,17 +402,14 @@ class ProjectPanelTests(unittest.TestCase):
         with patch("server.sys.stdin", SimpleNamespace(buffer=requests())), \
                 patch("server.sys.stdout", SimpleNamespace(buffer=output)), \
                 patch("panel_tools.worklog_update.status", return_value=snapshot), \
-                patch("panel_tools.installed_app", return_value=None), \
                 patch("panel_tools.worklog_update.check", side_effect=suspended_check), \
-                patch("panel_tools.open_detail", side_effect=suspended_open), \
-                patch("server.view_project", return_value=({"state": "ready", "tasks": [{"id": "task-a"}]}, "project-a")):
+                patch("panel_bridge.view_panel_project", return_value={"state": "ready", "tasks": [{"id": "task-a"}]}):
             main()
         replies = [json.loads(line) for line in output.getvalue().splitlines()]
-        self.assertEqual({item["id"] for item in replies[:2]}, {3, 4})
+        self.assertEqual({item["id"] for item in replies[1:3]}, {3, 4})
         results = {item["id"]: item["result"]["structuredContent"] for item in replies}
-        self.assertEqual(results[3], {**snapshot, "detail_available": False})
+        self.assertEqual(results[3], snapshot)
         self.assertEqual(results[4]["tasks"], [{"id": "task-a"}])
-        self.assertEqual(results[5], {"state": "opened"})
         self.assertEqual((results[1]["state"], results[2]["state"]), ("checked", "checked"))
 
 

@@ -16,7 +16,7 @@ import tempfile
 from zipfile import BadZipFile, ZipFile
 
 
-BATCH = 'worklog-schema5-v10'
+BATCH = 'worklog-schema5-v11'
 PLUGIN = 'worklog'
 
 

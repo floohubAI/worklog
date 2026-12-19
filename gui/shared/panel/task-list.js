@@ -19,7 +19,7 @@
     const [statusLabel, statusIcon] = statuses.get(task.status) || ["未知状态", "todo"];
     const label = t(statusLabel);
     const key = taskKey(project, task);
-    const writable = project.writable && !task.archived;
+    const writable = project.writable;
     row.dataset.status = task.status;
     row.dataset.key = key;
     find(".task-title").textContent = task.archived ? task.title + " · " + t("已归档") : task.title;
@@ -96,6 +96,7 @@
       continueTask.disabled = true;
       continueFeedback.hidden = true;
       const result = await callTool("prepare_worklog_continue", {...taskTarget(project, task), locale: panelLanguage});
+      if (!continueTask.isConnected || panelClosed) return;
       if (result?.state === "ready" && typeof result.url === "string" && result.url.startsWith("codex://threads/new?")) {
         const response = await callHost("ui/open-link", {url: result.url});
         if (!openedLink(response)) {
@@ -141,25 +142,18 @@
   function renderList(targetTask = null) {
     closeStatusMenu();
     const scopes = scopedProjects();
-    const available = scopes.flatMap(boardTasks);
+    const available = scopes.flatMap(project => boardTasks(project));
     renderTagFilters(available);
-    const statusCounts = new Map([["all", 0], ["active", 0]]);
+    const statusCounts = new Map();
+    for (const key of statuses.keys()) {
+      statusCounts.set(key, scopes.reduce((count, project) => count + boardTasks(project, key)
+        .filter(task => matchesStatus(task, key) && matchesPriority(task) && matchesTags(task)).length, 0));
+    }
     const priorityCounts = new Map([["all", 0]]);
-    for (const task of available.filter(matchesTags)) {
-      if (matchesPriority(task)) {
-        statusCounts.set("all", statusCounts.get("all") + 1);
-        const status = dashboard ? dashboardStatus(task) : task.status;
-        statusCounts.set(status, (statusCounts.get(status) || 0) + 1);
-        if (dashboard && dashboardCategory(task) === "pending") {
-          statusCounts.set("pending", (statusCounts.get("pending") || 0) + 1);
-        }
-        if (!terminal.has(task.status)) statusCounts.set("active", statusCounts.get("active") + 1);
-      }
-      if (matchesStatus(task)) {
-        priorityCounts.set("all", priorityCounts.get("all") + 1);
-        const priority = taskPriority(task);
-        priorityCounts.set(priority, (priorityCounts.get(priority) || 0) + 1);
-      }
+    for (const task of available.filter(task => matchesStatus(task) && matchesTags(task))) {
+      priorityCounts.set("all", priorityCounts.get("all") + 1);
+      const priority = taskPriority(task);
+      priorityCounts.set(priority, (priorityCounts.get(priority) || 0) + 1);
     }
     if (!scopes.some((project) => boardTasks(project).some((task) => visible(task) && taskKey(project, task) === listState.expanded))) {
       listState.expanded = null;
@@ -175,7 +169,6 @@
       filter.addEventListener("click", () => {
         if (listState.status !== key) {
           listState.status = key;
-          if (key !== "DONE") listState.archived = false;
           renderFirstPage();
         }
         focusFilter();
@@ -317,7 +310,6 @@
     projectFilter.addEventListener("change", () => {
       if (listState.project === projectFilter.value) return;
       listState.project = projectFilter.value;
-      listState.archived = false;
       const report = reportTabs.get(activeDashboardTab);
       if (dashboard && report) renderReport(report);
       else renderFirstPage();
@@ -326,7 +318,6 @@
       listState.tags.clear();
       listState.status = "all";
       listState.priority = "all";
-      listState.archived = false;
       renderFirstPage();
       focusFilter();
     });

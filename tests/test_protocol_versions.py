@@ -48,10 +48,10 @@ class PublicProtocolTest(SeededContextCase):
         self.assertEqual([event["kind"] for event in events], ["task-create", "task-set-priority"])
         self.assertEqual([change["task"]["priority"] for change in events], ["p3", "p0"])
 
-        claimed = self.write("claim", "public-entry-claim", self.identity, task_id=other["task"]["task_id"],
+        claimed = self.baseline_write("claim", "public-entry-claim", self.identity, task_id=other["task"]["task_id"],
                              expected_revision=events[-1]["task"]["revision"], client="codex",
                              session_id="public-entry")["result"]["task"]
-        entry = self.write("checkpoint", "public-entry", self.identity, task_id=claimed["task_id"],
+        entry = self.baseline_write("checkpoint", "public-entry", self.identity, task_id=claimed["task_id"],
                            expected_revision=claimed["revision"], run_id=claimed["active_run"]["run_id"],
                            summary="原文核验", body_md=MARKDOWN, next_step="复核")["result"]["entry"]
         changes = ("changes", "--project-id", self.identity["project_id"], "--data-generation",
@@ -71,21 +71,25 @@ class PublicProtocolTest(SeededContextCase):
         positions[reader_key] = latest
         task = self.act("task-start", "start", self.task)
         task = self.act("task-pause", "pause", task)
-        claim = self.write("claim", "claim", self.identity, task_id=task["task_id"],
+        claim = self.baseline_write("claim", "claim", self.identity, task_id=task["task_id"],
                            expected_revision=task["revision"], client="codex", session_id="test")["result"]
         claimed = claim["task"]
         run = claimed["active_run"]["run_id"]
         entry_fields = {"task_id": task["task_id"], "run_id": run, "summary": "核对原文", "body_md": MARKDOWN,
                         "next_step": "打开原文"}
         reported = [item("BLOCKER", "补齐材料", details=BLOCKER_DETAILS)]
-        recorded = self.store("block-paused", reported, task=claimed, run_id=run)
-        self.assertEqual(self.store("block-paused", reported, task=claimed, run_id=run), recorded)
+        fields = {"scope": "TASK", "task_id": claimed["task_id"], "expected_revision": claimed["revision"],
+                  "expected_context_position": 0, "run_id": run, "records": reported}
+        recorded = self.baseline_write("record", "block-paused", self.identity, **fields)
+        request = {**self.identity_fields(self.identity), "operation_id": "block-paused", **fields}
+        self.assertEqual(self.call("lookup", "--legacy-command", "record", data=request,
+                                   markers={"CODEX_THREAD_ID": "test"}), recorded)
         saved = recorded["result"]["records"][0]
         fixed = [resolved_blocker(saved["record_id"], [{"type": "USER_CONFIRMATION", "note": "材料已补齐"}])]
-        self.store("unblock-paused", fixed, task={**claimed, "context_position": saved["position"]}, run_id=run)
-        checkpoint = self.write("checkpoint", "log", self.identity, expected_revision=claimed["revision"],
+        self.store("unblock-paused", fixed, task={**claimed, "context_position": saved["position"]})
+        checkpoint = self.baseline_write("checkpoint", "log", self.identity, expected_revision=claimed["revision"],
                                 **entry_fields)["result"]
-        handoff = self.write("handoff", "handoff", self.identity,
+        handoff = self.baseline_write("handoff", "handoff", self.identity,
                             expected_revision=checkpoint["task"]["revision"], **entry_fields)["result"]
         task = self.act("task-resume", "resume", handoff["task"])
         task = self.act("task-cancel", "cancel", task, reason="演练取消")

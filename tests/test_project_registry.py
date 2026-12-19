@@ -1,8 +1,16 @@
 import json
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from datetime import datetime, timedelta
+from shutil import copy2
+from unittest.mock import patch
+from zoneinfo import ZoneInfo
+
+import worklog_projects as registry
+import worklog_weekly as weekly
 
 from test_context import ContextCase, LEGACY, source_at
+from test_task_lifecycle_upgrade import CONTEXT_FILES
 from worklog_store import connect, project_db, schema_version
 
 
@@ -168,6 +176,65 @@ class ProjectRegistryTest(ContextCase):
         self.registry.write_text('{"projects":[]}', encoding="utf-8")
         self.call("projects", "register")
         self.assertEqual(self.projects()[0]["project_id"], identity["project_id"])
+
+    def test_scope_limits_which_registered_databases_are_read(self):
+        selected = self.call("init", data={"name": "获准读取的项目"})
+        other = self.root / "其他项目"
+        other.mkdir()
+        self.call("init", project=other, data={"name": "其他项目"})
+        with patch.object(registry, "read_identity", wraps=registry.read_identity) as read:
+            found = registry.registered_projects(self.registry, project_id=selected["project_id"])
+        self.assertEqual([entry["name"] for entry in found], ["获准读取的项目"])
+        read.assert_called_once_with(self.project.resolve())
+
+    def test_duplicate_readable_schema_four_and_five_are_excluded_from_future_reports(self):
+        old_cli = source_at("v0.4.0", self.root / "schema4-cli", CONTEXT_FILES + (
+            "schema_lifecycle.sql", "schema_v4.sql", "worklog_projects.py", "worklog_release.py", "release-version.json",
+        ))
+        identity = self.call("init", cli=old_cli, data={"name": "合成项目"})
+        project_id = identity["project_id"]
+        self.write("task-create", "original-task", identity, cli=old_cli, title="原始任务")
+        self.call("projects", "register")
+        utc = ZoneInfo("Etc/UTC")
+        end = datetime.now(utc) + timedelta(hours=1)
+        self.assertTrue(weekly.make_snapshot(self.registry.parent, end, utc, end))
+        previous = weekly.snapshot_path(self.registry.parent, end)
+        original_report = previous.read_bytes()
+        self.assertEqual(weekly.read_json(previous, {})["totals"]["created"]["unset"], 1)
+
+        duplicate = self.root / "已升级的副本"
+        duplicate.mkdir()
+        duplicate_db = project_db(duplicate)
+        duplicate_db.parent.mkdir()
+        copy2(self.db, duplicate_db)
+        destination = self.root / "before-upgrade.sqlite3"
+        self.call("backup", "--output", str(destination), project=duplicate)
+        self.call("upgrade", "--backup", str(destination), project=duplicate)
+        for version, database in ((4, self.db), (5, duplicate_db)):
+            with closing(connect(database, "ro")) as db:
+                self.assertEqual(schema_version(db), version)
+        self.call("projects", "register", project=duplicate)
+        self.assertEqual(len(self.projects()), 2)
+        self.assertTrue(all(item["status"] == "duplicate_project" for item in self.projects()))
+        conflicting_end = end + timedelta(hours=1)
+        self.assertTrue(weekly.make_snapshot(self.registry.parent, conflicting_end, utc, conflicting_end))
+        conflicted = weekly.get_report("weekly", conflicting_end.isoformat(), directory=self.registry.parent,
+                                       project_ids=[project_id])
+        self.assertEqual(conflicted["state"], "project_unmeasured")
+        self.assertEqual(conflicted["snapshot"]["projects"], [])
+        self.assertEqual(conflicted["snapshot"]["missingProjects"], [
+            {"id": project_id, "name": "合成项目", "reason": "duplicate_project"},
+        ])
+        self.call("projects", "remove", "--project-id", project_id, project=duplicate)
+        self.assertEqual(self.projects()[0]["status"], "available")
+        self.assertEqual(self.call("task-get", "T001", project=duplicate)["result"]["title"], "原始任务")
+        restored_end = conflicting_end + timedelta(hours=1)
+        self.assertTrue(weekly.make_snapshot(self.registry.parent, restored_end, utc, restored_end))
+        restored = weekly.get_report("weekly", restored_end.isoformat(), directory=self.registry.parent,
+                                     project_ids=[project_id])
+        self.assertEqual(restored["state"], "saved")
+        self.assertEqual(restored["snapshot"]["totals"]["created"]["unset"], 1)
+        self.assertEqual(previous.read_bytes(), original_report)
 
     def test_backup_and_upgrade_check_selected_identity(self):
         other = self.root / "另一个旧项目"

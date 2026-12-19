@@ -3,6 +3,7 @@
 from contextlib import contextmanager
 from contextlib import redirect_stdout
 from datetime import datetime, timedelta, timezone
+from hashlib import sha256
 from io import StringIO
 import json
 import multiprocessing
@@ -19,6 +20,8 @@ from zoneinfo import ZoneInfo
 import worklog_schedule as schedule
 import worklog_update as update
 from tests.test_update_sources import OLD_COMMIT, OPENCODE, SELECTOR, release, zip_bytes
+from worklog_host_config import opencode_registrations
+from worklog_update_guard import change_gate
 from worklog_update_sources import OPENCODE_MANIFEST, discover_installations, query_updates
 from worklog_weekly import load_snapshots, read_json, save_json, timestamp
 
@@ -383,7 +386,8 @@ class UpdateScheduleTests(unittest.TestCase):
         cache = self.home / "unregistered-cache"
         self.install_opencode(cache=cache)
         self.discover.side_effect = discover_installations
-        with patch.dict(os.environ, {"HOME": str(self.home), "XDG_CACHE_HOME": str(cache)}):
+        with patch.dict(os.environ, {"HOME": str(self.home), "XDG_CACHE_HOME": str(cache),
+                                     "XDG_CONFIG_HOME": str(self.home / ".config")}):
             isolated, = self.status()["installations"]
             foreground, = update.status(now=START)["installations"]
         self.assertIsNone(isolated["installed_version"])
@@ -399,6 +403,99 @@ class UpdateScheduleTests(unittest.TestCase):
                 with self.subTest(value=value, command=command), redirect_stdout(StringIO()) as output:
                     self.assertEqual(update.main([*command, "--home", str(self.home)]), 1)
                     self.assertEqual(json.loads(output.getvalue())["state"], "unavailable")
+
+    def test_opencode_inventory_checks_both_registration_keys(self):
+        path = self.home / "opencode.jsonc"
+        path.write_text('{"plugin":["other", "worklog-opencode-gui@0.2.1"], // old\n'
+                        '"plugins":[["worklog-opencode-gui@0.2.2", {}],],}', encoding="utf-8")
+        self.assertEqual([row[::2] for row in opencode_registrations(path)],
+                         [("plugin", "worklog-opencode-gui@0.2.1"), ("plugins", "worklog-opencode-gui@0.2.2")])
+        path.write_text('{"plugin": [], "plugins": null}', encoding="utf-8")
+        self.assertIsNone(schedule.installed("opencode", path))
+        path.write_text('{"plugin": [], "plugin": ["worklog-opencode-gui"]}', encoding="utf-8")
+        with self.assertRaises(ValueError):
+            opencode_registrations(path)
+
+    def test_refresh_preserves_loaded_job_and_settings_and_runs_new_files(self):
+        self.home = self.home.resolve()
+        self.directory, self.plist = schedule.paths(self.home)
+        self.launcher_profile()
+        registration = self.directory / "schedule.json"
+        original_state = read_json(registration, {})
+        config = (self.directory / "config.json").read_bytes()
+        inventory = Path(schedule.__file__).parent
+        self.install_skill("v1.2.3")
+        skill = self.home / ".agents/skills/worklog"
+        scripts = skill / "scripts"
+        for name in schedule.RUNTIME_FILES:
+            (scripts / name).write_bytes((inventory / name).read_bytes())
+        checked = {f"scripts/{file.name}": sha256(file.read_bytes()).hexdigest() for file in scripts.iterdir()}
+
+        managed = self.directory / "weekly-runtime/old-install"
+        managed.mkdir(parents=True)
+        (managed / "worklog_schedule.py").write_text("raise RuntimeError('old runtime')\n", encoding="utf-8")
+        schedule.write_agent(self.plist, managed, self.home)
+        plist = self.plist.read_bytes()
+        args = plistlib.loads(plist)["ProgramArguments"]
+        launchd_arguments = "arguments = {\n" + "\n".join(f"    {argument}" for argument in args) + "\n}"
+        launchd_result = subprocess.CompletedProcess([], 0, stdout=launchd_arguments, stderr="")
+        reference = f"{schedule.target()}/{schedule.job_label(self.home)}"
+        with patch.object(schedule.sys, "platform", "darwin"), patch.object(schedule, "launchctl") as launchctl:
+            launchctl.return_value = launchd_result
+            with change_gate(self.directory):
+                result = schedule.refresh_installed_schedule(self.home, skill, checked)
+            self.assertEqual(result["state"], "refreshed", result)
+            self.assertEqual(result["entry"], args[2])
+            self.assertEqual(result["version"], [1, 2, 3])
+            self.assertEqual([call.args for call in launchctl.call_args_list], [("print", reference)] * 2)
+        self.assertEqual(self.plist.read_bytes(), plist)
+        self.assertEqual((self.directory / "config.json").read_bytes(), config)
+        current = read_json(registration, {})
+        self.assertEqual(current.pop("runtime")["digest"], result["digest"])
+        self.assertEqual(current, original_state)
+        env = {"HOME": str(self.home), "PATH": os.defpath}
+        background = json.loads(subprocess.check_output(args, env=env, cwd=self.home, timeout=15))
+        self.assertIn("daily", background)
+        with patch.object(schedule.sys, "platform", "darwin"), patch.object(schedule, "launchctl") as launchctl:
+            launchctl.return_value = launchd_result
+            (scripts / "worklog_schedule.py").write_text("# corrupted", encoding="utf-8")
+            before = registration.read_bytes(), (managed / "worklog_schedule.py").read_bytes()
+            invalid = schedule.refresh_installed_schedule(self.home, skill, checked)
+            self.assertEqual(invalid["state"], "unavailable", invalid)
+            self.assertEqual((registration.read_bytes(), (managed / "worklog_schedule.py").read_bytes()), before)
+
+    def test_installing_another_host_preserves_an_unloaded_job(self):
+        self.launcher_profile()
+        state_path = self.directory / "schedule.json"
+        baseline = read_json(state_path, {})
+        baseline["dailyBackfillCompleted"] = "2026-08-02T00:00:00+00:00"
+        save_json(state_path, baseline)
+        config_path = self.directory / "config.json"
+        old_runtime = self.directory / "weekly-runtime/original"
+        schedule.write_agent(self.plist, old_runtime, self.home)
+        profile = self.install_opencode()
+        before = self.plist.read_bytes(), config_path.read_bytes()
+        with patch.object(schedule.sys, "platform", "darwin"), patch.object(schedule, "launchctl") as launchctl:
+            launchctl.return_value = subprocess.CompletedProcess([], 113, stdout="", stderr="Could not find service")
+            result = schedule.register_schedule("opencode", profile, home=self.home, preserve_unloaded=True)
+            self.assertEqual(result, {"state": "not_loaded"})
+            launchctl.assert_called_once_with("print", f"{schedule.target()}/{schedule.job_label(self.home)}")
+        saved = read_json(state_path, {})
+        self.assertEqual(saved["profiles"].pop("opencode"), [str(profile.resolve())])
+        self.assertEqual(saved, baseline)
+        self.assertEqual((self.plist.read_bytes(), config_path.read_bytes()), before)
+        self.assertFalse(old_runtime.exists())
+
+    def test_refresh_keeps_unloaded_job_unloaded(self):
+        self.launcher_profile()
+        schedule.write_agent(self.plist, self.directory / "weekly-runtime/old-install", self.home)
+        before = self.plist.read_bytes(), (self.directory / "schedule.json").read_bytes()
+        with patch.object(schedule.sys, "platform", "darwin"), patch.object(schedule, "launchctl") as launchctl:
+            launchctl.return_value = subprocess.CompletedProcess([], 113, stdout="", stderr="Could not find service")
+            self.assertEqual(schedule.refresh_installed_schedule(self.home, self.home / "unused", {}),
+                             {"state": "not_loaded"})
+            launchctl.assert_called_once_with("print", f"{schedule.target()}/{schedule.job_label(self.home)}")
+        self.assertEqual((self.plist.read_bytes(), (self.directory / "schedule.json").read_bytes()), before)
 
     def test_existing_launch_agent_upgrades_and_its_actual_command_persists_status(self):
         profile = self.launcher_profile()

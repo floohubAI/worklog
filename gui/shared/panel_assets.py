@@ -10,7 +10,7 @@ import re
 
 
 CONTRACT_VERSION = 2
-RUNTIME_BATCH = "worklog-schema5-v10"
+RUNTIME_BATCH = "worklog-schema5-v11"
 BATCH_ERROR = "workLog 插件与 CLI／Skill 批次不匹配，请同步更新后重新打开。"
 PANEL_FILE = Path("gui/panel.html")
 CONFIG_FILE = Path("gui-resource.json")

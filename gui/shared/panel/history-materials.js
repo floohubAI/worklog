@@ -3,6 +3,7 @@
     PROGRESS: ["进展", "progress"],
     HANDOFF: ["交接", "handoff"],
     DECISION: ["决策", "file"],
+    GOAL: ["任务定义", "file"],
     BLOCKER: ["阻塞", "blocked"],
     STATUS: ["状态变更", "play"],
   };
@@ -19,8 +20,9 @@
       || (Array.isArray(localeSource.worklogTools) && localeSource.worklogTools.includes("access_worklog_material"));
   }
 
-  function supportsMaterialActions(project) {
-    return project.materialActions === true && hostAllowsMaterialActions();
+  function supportsMaterialActions(project, task) {
+    return project.materialActions === true && hostAllowsMaterialActions()
+      && (!task.archived || (dashboard && task.status === "DONE"));
   }
 
   function materialActions(project, task, container) {
@@ -138,7 +140,7 @@
       loaded = true;
       status.hidden = true;
       const refs = Array.isArray(result.materials) ? result.materials : [];
-      const materialButton = refs.length && supportsMaterialActions(project) ? materialActions(project, task, original) : null;
+      const materialButton = refs.length && supportsMaterialActions(project, task) ? materialActions(project, task, original) : null;
       renderOriginalText(text, result.body || emptyMessage, refs, "body", materialButton, origin);
       text.hidden = false;
       renderOriginalText(next.querySelector("p"), result.nextStep || "", refs, "nextStep", materialButton, origin);
@@ -197,14 +199,124 @@
       sources.append(source);
     }
     item.append(sources);
-    const label = firstOrigin && supportsMaterialActions(project) ? materialActions(project, task, item)(material, firstOrigin, "material-label")
+    const label = firstOrigin && supportsMaterialActions(project, task) ? materialActions(project, task, item)(material, firstOrigin, "material-label")
       : element("span", material.label, "material-label");
     label.title = material.address;
     item.prepend(label);
     return item;
   }
 
-  function renderHistory(project, task, record, onReady) {
+  const definitionLabels = {
+    objective: "目标",
+    background: "背景",
+    scope: "工作范围",
+    exclusions: "范围限制",
+    deliverables: "交付物",
+    completion_criteria: "完成条件",
+  };
+
+  function definitionValue(value) {
+    if (Array.isArray(value)) {
+      if (!value.length) return element("span", t("明确无此项"), "meta");
+      const list = element("ul", "", "definition-values");
+      for (const item of value) list.append(element("li", item));
+      return list;
+    }
+    return element("span", value == null ? t("尚未填写") : value);
+  }
+
+  function definitionSource(record) {
+    const source = element("p", record.client || t("任务记录"), "meta definition-source");
+    if (record.session_id) source.append(element("code", " · " + record.session_id, "source-session"));
+    const at = formatTime(record.recorded_at);
+    if (at) source.append(" · ", at);
+    return source;
+  }
+
+  function appendEvidence(container, refs, openReference) {
+    if (!refs?.length) return;
+    const list = element("ul", "", "definition-evidence");
+    for (const ref of refs) {
+      const item = element("li");
+      if (ref.type === "USER_CONFIRMATION") item.textContent = ref.note;
+      else if (ref.type === "FILE") item.textContent = t("文件引用") + " · " + ref.path + (ref.locator ? " · " + ref.locator : "");
+      else if (ref.type === "COMMIT") item.textContent = t("提交引用") + " · " + ref.commit_hash;
+      else {
+        const record = ref.type === "RECORD";
+        const origin = { source: record ? "record" : "entry", recordId: record ? ref.target_record_id : ref.target_entry_id };
+        const reference = openReference(origin);
+        const label = t(record ? "记录引用" : "交接条目") + " · " + (reference?.record.summary || origin.recordId);
+        if (reference) {
+          const link = button(label);
+          link.addEventListener("click", () => openReference(origin, true));
+          item.append(link);
+        } else item.textContent = label;
+      }
+      list.append(item);
+    }
+    container.append(element("h4", t("确认依据")), list);
+  }
+
+  function renderTaskDefinition(section, definition, openReference) {
+    if (!definition) return;
+    const content = section.querySelector(".definition-content");
+    section.hidden = false;
+    if (definition.state === "invalid") {
+      content.append(element("p", t("任务定义或相关决定的数据异常。")));
+      if (definition.original) content.append(element("p", definition.original, "definition-original"));
+      return;
+    }
+    if (definition.state === "missing") content.append(element("p", t("尚未填写任务定义"), "empty"));
+    if (definition.state === "legacy") {
+      content.append(element("p", t("旧格式任务定义"), "meta"),
+        element("p", definition.body_md, "definition-original"));
+    }
+    if (definition.fields) {
+      const fields = element("dl", "", "definition-fields");
+      for (const [key, label] of Object.entries(definitionLabels)) {
+        if (!Object.hasOwn(definition.fields, key)) continue;
+        const value = element("dd");
+        value.append(definitionValue(definition.fields[key]));
+        fields.append(element("dt", t(label)), value);
+      }
+      if (fields.childElementCount) content.append(fields);
+    }
+    if (definition.source) {
+      content.append(definitionSource(definition.source));
+      appendEvidence(content, definition.source.refs, openReference);
+    }
+    if (definition.decisions?.length) {
+      const decisions = element("ul", "", "definition-decisions");
+      for (const decision of definition.decisions) {
+        const item = element("li");
+        const read = button(decision.summary, "text-button definition-decision");
+        const origin = {source: "record", recordId: decision.record_id};
+        read.addEventListener("click", () => openReference(origin, true));
+        read.setAttribute("aria-label", t("查看决定原文") + " · " + decision.summary);
+        item.append(read, definitionSource(decision));
+        decisions.append(item);
+      }
+      content.append(element("h4", t("关键决定")), decisions);
+    }
+  }
+
+  function appendDefinitionChanges(container, changes) {
+    const fields = element("dl", "", "definition-changes");
+    for (const [key, label] of Object.entries(definitionLabels)) {
+      if (!Object.hasOwn(changes || {}, key)) continue;
+      const change = changes[key];
+      const value = element("dd");
+      for (const [title, side] of [["变更前", "before"], ["变更后", "after"]]) {
+        const line = element("div");
+        line.append(element("span", t(title) + " · ", "meta"), definitionValue(change[side]));
+        value.append(line);
+      }
+      fields.append(element("dt", t(label)), value);
+    }
+    if (fields.childElementCount) container.append(element("h4", t("字段变化")), fields);
+  }
+
+  function renderHistory(project, task, record, onReady, openReference) {
     const entry = historyTemplate.content.firstElementChild.cloneNode(true);
     const details = entry.querySelector("details");
     const [label, mark] = historyKinds[record.kind] || [record.kind, "file"];
@@ -222,11 +334,19 @@
     if (record.sessionId) sourceNode.append(element("code", " · " + record.sessionId, "source-session"));
     entry.querySelector(".history-superseded").hidden = !record.superseded;
     const origin = { source: record.source, recordId: record.id };
-    const load = originalLoader(entry.querySelector(".original"), project, task, origin,
-      () => callTool("read_worklog_history", { ...taskTarget(project, task), ...origin }),
+    const original = entry.querySelector(".original");
+    const load = originalLoader(original, project, task, origin,
+      () => typeof record.original === "string" ? Promise.resolve({state: "ready", body: record.original})
+        : callTool("read_worklog_history", { ...taskTarget(project, task), ...origin }),
       t("这条历史记录没有原文。"), () => onReady(details));
+    const evidence = element("div", "", "definition-history");
+    appendDefinitionChanges(evidence, record.changes);
+    if (evidence.childElementCount) original.append(evidence);
     details.addEventListener("toggle", () => { if (details.open) void load(); });
-    return { entry, details, load, record };
+    return { entry, details, load, record, addReferences() {
+      appendEvidence(evidence, record.refs, openReference);
+      if (evidence.childElementCount && !evidence.isConnected) original.append(evidence);
+    }};
   }
 
   function renderItems(container, items, render) {
@@ -245,12 +365,13 @@
       if (loaded || loading) return;
       loading = true;
       state.hidden = false;
-      state.textContent = t("正在读取待办和历史…");
+      state.textContent = t("正在读取任务详情…");
       retry.hidden = true;
       const result = await callTool("read_worklog_task_sections", taskTarget(project, task));
       loading = false;
+      if (!row.isConnected || row.querySelector(".task-detail").hidden || listState.expanded !== taskKey(project, task)) return;
       if (result?.state !== "ready" || !result.todos || !Array.isArray(result.history)) {
-        state.textContent = result?.message || t("无法读取待办和历史。");
+        state.textContent = result?.message || t("无法读取任务详情。");
         retry.hidden = false;
         return;
       }
@@ -290,11 +411,23 @@
         destination.focus({ preventScroll: true });
         destination.scrollIntoView({ block: "nearest" });
       }
+      function openReference(origin, select = false) {
+        const record = history.get(historyKey(origin.source, origin.recordId));
+        if (record && select) {
+          historySection.open = true;
+          record.details.open = true;
+          record.details.querySelector("summary").focus();
+          record.load();
+        }
+        return record;
+      }
       renderItems(row.querySelector(".history-entries"), result.history, record => {
-        const rendered = renderHistory(project, task, record, focusSource);
+        const rendered = renderHistory(project, task, record, focusSource, openReference);
         history.set(historyKey(record.source, record.id), rendered);
         return rendered.entry;
       });
+      for (const record of history.values()) record.addReferences();
+      renderTaskDefinition(row.querySelector(".task-definition"), result.definition, openReference);
       const materials = Array.isArray(result.materials) ? result.materials : [];
       const materialsSection = row.querySelector(".materials-section");
       materialsSection.hidden = !materials.length;

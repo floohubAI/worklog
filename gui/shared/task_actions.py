@@ -1,16 +1,19 @@
 """共享面板的任务操作，使用现有 workLog 本地写入规则。"""
 
-from contextlib import closing
+from contextlib import ExitStack, closing
+from hashlib import sha256
 import json
 from pathlib import Path
 import sqlite3
 
 from worklog_context import find_record, record
+from worklog_followup import require_database_file
+from worklog_update_guard import business_write, require_business_writes_enabled
 from worklog_store import (
-    BLOCKED_DISPLAY_BASE_STATES, OPEN_TASK_STATES, SCHEMA_VERSION, TAG_COMMANDS, TASK_TRANSITIONS, WorklogError, connect,
-    effective_blockers, effective_todos, entry_refs, integer, metadata, open_run, project_db,
+    OPEN_TASK_STATES, SCHEMA_VERSION, TAG_COMMANDS, TASK_TRANSITIONS, TASK_VISIBILITY_WRITES, WorklogError, connect,
+    effective_blockers, effective_todos, entry_refs, integer, metadata, project_db,
     require_fields, require_project, require_task_state, schema_version, string_field, task_position, task_row,
-    write_request,
+    append_change, business_operation_id, change_view, create_task, json_text, timestamp, write_request,
 )
 
 
@@ -21,6 +24,7 @@ ACTION_FIELDS = {
     **{command: () for command in TASK_TRANSITIONS},
     "task-cancel": ("reason",),
     "task-reopen": ("reason",),
+    **{command: () for command in TASK_VISIBILITY_WRITES},
     "task-complete": ("completed_scope", "evidence"),
     "blocker-set": ("blocked_work", "unblock_condition"),
     "blocker-resolve": ("blocker_id", "outcome_md"),
@@ -34,8 +38,6 @@ MESSAGES = {
     "task_blocked": "存在未解除的任务级阻塞。请处理阻塞后再确认完成。",
     "todo_disposition_required": "请刷新任务，并为每条当前开放的待办填写处置说明。",
     "revision_conflict": "任务已变化。请刷新列表后重新确认本次操作。",
-    "handoff_required": "另一会话正在接手此任务。请先在该会话完成交接，再刷新任务并操作阻塞。",
-    "stale_run": "任务的接手状态已变化。请刷新列表后重新确认本次操作。",
     "record_conflict": "这条阻塞已变化。请刷新列表后重新选择。",
     "record_not_found": "这条阻塞已不可用。请刷新列表后重新选择。",
     "task_state_conflict": "任务当前状态不支持此操作。请刷新列表。",
@@ -46,6 +48,10 @@ MESSAGES = {
     "upgrade_required": "当前数据库版本不受支持。请先备份，并使用 workLog CLI 升级。",
     "invalid_project_path": "项目目录或数据库已不可用。请检查目录并刷新列表。",
     "database_busy": "项目数据库正忙。可以重试本次操作。",
+    "stale_view": "项目或视图已变化。请重新打开面板后确认本次操作。",
+    "project_file_changed": "项目数据库已变化。请刷新面板后重新确认本次操作。",
+    "outcome_unknown": "没有查到此次创建的结果。请核对任务列表，暂勿重复创建。",
+    "receipt_unavailable": "此次创建的原结果无法核实。请核对任务列表，暂勿重复创建。",
     "storage_error": "无法写入 workLog 数据库。请检查文件权限和项目目录。",
 }
 
@@ -64,7 +70,7 @@ def action_unavailable(error):
         "state": "unavailable",
         "code": code,
         "message": MESSAGES.get(code, "无法操作这项任务。请检查项目并刷新列表。"),
-        "retryable": code == "database_busy",
+        "retryable": code in {"database_busy", "outcome_unknown"},
     }
 
 
@@ -104,19 +110,9 @@ def completion_options(db, task, expected_revision):
     }
 
 
-def blocker_run(db, task, source):
-    active = open_run(db, task["task_id"])
-    if active is not None and (
-        source[0] not in {"codex", "dsh", "opencode"} or (active["client"], active["session_id"]) != source
-    ):
-        raise WorklogError("handoff_required", "Hand off the active task run before editing blockers.")
-    return active["run_id"] if active else None
-
-
-def blocker_options(db, task, expected_revision, source):
+def blocker_options(db, task, expected_revision):
     require_revision(task, expected_revision)
     require_task_state(task, OPEN_TASK_STATES)
-    run_id = blocker_run(db, task, source)
     task_id = task["task_id"]
     blockers = []
     for row in effective_blockers(db, task_id):
@@ -128,7 +124,6 @@ def blocker_options(db, task, expected_revision, source):
     return {
         "state": "ready",
         "contextPosition": task_position(db, task_id),
-        "runId": run_id,
         "blockers": blockers,
     }
 
@@ -162,17 +157,13 @@ def mutate_blocker(db, project, task, command, payload, source):
     if not db.execute("SELECT 1 FROM context_operations WHERE operation_id = ?", (operation_id,)).fetchone():
         if task["archived"]:
             raise WorklogError("task_not_found", "Task is archived.")
-        allowed = BLOCKED_DISPLAY_BASE_STATES if command == "blocker-set" else OPEN_TASK_STATES
-        require_task_state(task, allowed)
-        blocker_run(db, task, source)
+        require_task_state(task, OPEN_TASK_STATES)
         if command == "blocker-resolve" and not any(
             row["record_id"] == payload["blocker_id"] for row in effective_blockers(db, task["task_id"])
         ):
             raise WorklogError("record_conflict", "Select a currently active blocker.")
     fields = COMMON_FIELDS + TASK_FIELDS + ("expected_context_position",)
     request = {key: payload[key] for key in fields}
-    if "run_id" in payload:
-        request["run_id"] = payload["run_id"]
     result = record(db, project, {
         **request, "scope": "TASK", "client": source[0], "session_id": source[1],
         "records": [blocker_item(db, command, payload)],
@@ -189,7 +180,6 @@ def prepare_request(command, request):
     optional = {"task-complete": ("todo_dispositions",), "task-create": ("tags",)}.get(command, ())
     if command in BLOCKER_COMMANDS:
         required += ("expected_context_position",)
-        optional = ("run_id",)
     require_fields(request, required, optional)
     payload = dict(request)
     if command == "task-create":
@@ -199,7 +189,43 @@ def prepare_request(command, request):
     return payload
 
 
-def mutate_task(root, expected_project, command, request, *, source=None):
+def panel_create_result(db, operation_id, digest, title):
+    row = db.execute("SELECT * FROM changes WHERE operation_id = ?", (operation_id,)).fetchone()
+    if row is None:
+        if db.execute("SELECT 1 FROM context_operations WHERE operation_id = ?", (operation_id,)).fetchone():
+            raise WorklogError("operation_conflict", "Operation ID belongs to a context request.")
+        return None
+    if row["request_hash"] != digest:
+        raise WorklogError("operation_conflict", "Operation ID belongs to another panel request.")
+    try:
+        result = change_view(row)
+        saved = result["task"]
+        actual = task_row(db, saved["task_id"])
+        published = json.loads(row["task_v2_json"])
+        if (result["kind"] != "task-create" or result["entry"] is not None or saved["status"] != "TODO"
+                or saved["revision"] != 1 or saved["title"] != title
+                or saved["number"] != actual["number"]
+                or any(published[key] != saved[key] for key in ("task_id", "number", "title", "status", "revision"))):
+            raise ValueError("Invalid task-create receipt.")
+        return result
+    except (KeyError, TypeError, ValueError, WorklogError):
+        raise WorklogError("receipt_unavailable", "The original panel result could not be verified.") from None
+
+
+def create_from_view(db, payload, view_id, *, lookup=False):
+    operation_id = business_operation_id(payload)
+    digest = sha256(json_text(["panel-task-create", view_id, payload]).encode("utf-8")).hexdigest()
+    prior = panel_create_result(db, operation_id, digest, payload["title"])
+    if prior is not None:
+        return prior
+    if lookup:
+        raise WorklogError("outcome_unknown", "No verified receipt for the original panel request.")
+    at = timestamp()
+    task_id, _ = create_task(db, payload, at)
+    return append_change(db, "task-create", operation_id, digest, at, task_id, include_tags="tags" in payload)
+
+
+def mutate_task(root, expected_project, command, request, *, source=None, guard=None, view_id=None, lookup=False):
     """Write to a management directory already resolved by the calling panel."""
     try:
         payload = prepare_request(command, request)
@@ -207,27 +233,41 @@ def mutate_task(root, expected_project, command, request, *, source=None):
         database = project_db(root)
         if database.parent.parent != root or not database.is_file() or database.resolve() != database:
             raise WorklogError("invalid_project_path", "The selected database path is unavailable.")
-        with closing(connect(database, "rw")) as db, db:
-            db.execute("BEGIN IMMEDIATE")
+        if lookup and (guard is None or command != "task-create"):
+            raise WorklogError("stale_view", "The original panel view is required for lookup.")
+        if not lookup:
+            require_business_writes_enabled()
+        with ExitStack() as update_guard, closing(connect(database, "ro" if lookup else "rw")) as db, db:
+            db.execute("BEGIN" if lookup else "BEGIN IMMEDIATE")
+            if not lookup:
+                update_guard.enter_context(business_write())
             if schema_version(db) != SCHEMA_VERSION:
                 raise WorklogError("upgrade_required", f"The GUI requires schema {SCHEMA_VERSION}. Back up and upgrade the project.")
             project = metadata(db)
             require_project(project, *expected_project)
             require_project(project, string_field(payload, "project_id"), string_field(payload, "data_generation"))
+            file_id = guard(database, project) if guard is not None else None
             operation_id = string_field(payload, "operation_id")
-            if command != "task-create":
-                # The GUI sends the internal ID. The CLI also accepts T001-style
-                # numbers, which must not be used as a GUI write target.
+            if command == "task-create" and guard is not None:
+                result = create_from_view(db, payload, view_id, lookup=lookup)
+            elif command in BLOCKER_COMMANDS:
+                if source is None:
+                    raise WorklogError("invalid_input", "Missing workLog panel source.")
                 task = task_row(db, string_field(payload, "task_id"))
-                if command in BLOCKER_COMMANDS:
-                    if source is None:
-                        raise WorklogError("invalid_input", "Missing workLog panel source.")
-                    return mutate_blocker(db, project, task, command, payload, source)
-                if task["archived"] and not db.execute(
-                    "SELECT 1 FROM changes WHERE operation_id = ?", (operation_id,),
-                ).fetchone():
-                    raise WorklogError("task_not_found", "Task is archived.")
-            result = write_request(db, project, command, payload)
+                result = mutate_blocker(db, project, task, command, payload, source)
+            else:
+                if command != "task-create":
+                    # The GUI sends the internal ID. A display number cannot be used as a write target.
+                    task = task_row(db, string_field(payload, "task_id"))
+                    if task["archived"] and command not in (*TAG_COMMANDS, "task-set-priority", "task-unarchive", "task-reopen") and not db.execute(
+                        "SELECT 1 FROM changes WHERE operation_id = ?", (operation_id,),
+                    ).fetchone():
+                        raise WorklogError("task_not_found", "Task is archived.")
+                result = write_request(db, project, command, payload)
+            if file_id is not None:
+                require_database_file(database, file_id)
+        if command in BLOCKER_COMMANDS:
+            return result
         task = result["task"]
         return {
             "state": "ready",

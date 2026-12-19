@@ -1,5 +1,7 @@
 # workLog 公开只读协议 2.0
 
+在采用公共聊天写入入口的版本中，普通进展写入工作记录。公开字段 `active_run`、`latest_entry`、`latest_handoff` 和 `next_step` 继续反映原接力历史，既有快照和变更仍可读取。普通进展不产生公开进展事件，任务状态和生效阻塞变化继续产生原有事件。旧接力原文仍由 `entry-get` 读取。
+
 公开只读命令默认使用 2.0，也可在子命令前显式传入 `--protocol-version 2.0`。请求 1.0 会返回 `invalid_input`。以下示例用 `$WORKLOG_CLI` 指向 `worklog.py`，用 `$WORKLOG_PROJECT` 指向已选定的项目目录。
 
 ```sh

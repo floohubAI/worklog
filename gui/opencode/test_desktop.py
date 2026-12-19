@@ -41,7 +41,10 @@ def run(command, *, env, cwd, request=None):
 
 def seed_projects(workspace, home, cli, material_server=None):
     fixtures = []
-    env = {**os.environ, "HOME": str(home)}
+    host_markers = {"CODEX_THREAD_ID", "CODEX_SESSION_ID", "CODEX_SHELL", "WORKLOG_CHAT_HOST",
+                    "OPENCODE_SESSION_ID", "DSH_SESSION_ID", "ANTIGRAVITY_CONVERSATION_ID"}
+    env = {key: value for key, value in os.environ.items() if key not in host_markers}
+    env["HOME"] = str(home)
     for suffix in ("a", "b"):
         project = workspace / f"project-{suffix}"
         project.mkdir()
@@ -208,7 +211,9 @@ def install_package(plugin_tar, target):
     required = {"package/package.json", "package/gui-experimental.cjs", "package/README.md"}
     with tarfile.open(plugin_tar, "r:gz") as archive:
         members = archive.getmembers()
-        if len(members) != len(required) or {member.name for member in members} != required:
+        files = {member.name for member in members}
+        allowed = {"package/server.mjs", "package/runtime.cjs"}
+        if len(files) != len(members) or not required <= files <= required | allowed:
             raise RuntimeError("OpenCode 包文件清单有误。")
         (target / "package").mkdir(parents=True)
         for member in members:

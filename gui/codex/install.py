@@ -2,11 +2,10 @@
 """将 workLog Codex GUI 和随包的 CLI／Skill 安装到本机。"""
 
 import argparse
-from contextlib import contextmanager, ExitStack, nullcontext
+from contextlib import contextmanager, ExitStack
 import ctypes
 import fcntl
 from hashlib import sha256
-from functools import partial
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -25,7 +24,6 @@ MARKET = "worklog-codex-local"
 MARKET_FILE = Path(".agents/plugins/marketplace.json")
 VERSION_FILE = "release-version.json"
 SKILL_VERSION_FILE = Path("scripts") / VERSION_FILE
-NATIVE_EXECUTABLE = "worklog/native/workLog Updates.app/Contents/MacOS/worklog-updates"
 DESKTOP_CLIENTS = (
     "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
     "/Applications/Codex.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
@@ -116,8 +114,6 @@ def extract_skill(archive_path, target):
             path = target.joinpath(*relative.parts[1:])
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(archive.read(member))
-            if member.filename == NATIVE_EXECUTABLE and mode & stat.S_IXUSR:
-                path.chmod(0o755)
     if not (target / "SKILL.md").is_file():
         raise InstallError("随包 CLI／Skill 缺少 SKILL.md。")
 
@@ -165,29 +161,16 @@ def exchange_paths(left, right):
 
 
 @contextmanager
-def activate_skill(skill, candidate, previous, staging, version, legacy, load_panel_assets, *, writer=None):
+def activate_skill(skill, candidate, previous, staging, version, legacy, load_panel_assets):
     step = "验证共享资源"
     original_present = candidate is not None and exists(skill)
     legacy_backup = legacy_pending_backup(legacy) if legacy is not None else None
     try:
         if candidate is not None:
-            native_relative = Path(NATIVE_EXECUTABLE).relative_to("worklog")
-            existing_app = skill / native_relative.parents[2]
-            candidate_app = candidate / native_relative.parents[2]
-            if os.access(skill / native_relative, os.X_OK) and not os.access(candidate / native_relative, os.X_OK):
-                step = "保留已安装的更新详情 App"
-                if candidate_app.exists():
-                    raise InstallError("新包包含不完整的更新详情 App。原 App 已保留。")
-                shutil.copytree(existing_app, candidate_app, symlinks=True)
-            step = "备份原有 CLI／Skill"
             step = "启用新 CLI／Skill"
-            if writer is not None:
-                with writer():
-                    exchange_paths(skill, candidate)
-            else:
-                if original_present:
-                    skill.rename(previous)
-                candidate.rename(skill)
+            if original_present:
+                skill.rename(previous)
+            candidate.rename(skill)
             step = "验证新 CLI／Skill"
             validate_skill(skill, version)
         load_panel_assets(skill, "project")
@@ -198,8 +181,6 @@ def activate_skill(skill, candidate, previous, staging, version, legacy, load_pa
         step = "启用 Codex GUI"
         yield legacy_backup
     except (Exception, KeyboardInterrupt) as error:
-        if writer is not None:
-            raise
         recovery_errors = []
         legacy_moved = legacy_backup is not None and exists(legacy_backup)
         original_moved = exists(previous)
@@ -222,67 +203,6 @@ def activate_skill(skill, candidate, previous, staging, version, legacy, load_pa
             raise InstallError(f"CLI／Skill 安装失败（{step}）并且恢复失败。{error}。{' '.join(recovery_errors)}") from error
         recovery = "已恢复原有 CLI／Skill。" if original_moved or legacy_moved else "已保留安装前的 Skill 状态。"
         raise InstallError(f"CLI／Skill 安装失败（{step}）。{recovery} {error}") from error
-
-
-def install_skill_archive(home, archive, allow_migration, *, expected_version=None, previous_version=None,
-                          before_mutation=None, writer=None, verify_candidate=None):
-    try:
-        from panel_assets import SharedResourceError, load_panel_assets
-    except ModuleNotFoundError as error:
-        if error.name != "panel_assets":
-            raise
-        from gui.shared.panel_assets import SharedResourceError, load_panel_assets
-    from worklog_release import parse_version, read_release_version
-
-    folder = home / ".agents/skills"
-    skill = folder / "worklog"
-    previous = folder / ".worklog-install-previous"
-    with locked(folder, ".worklog-install.lock"):
-        with TemporaryDirectory(prefix=".worklog-install-", dir=folder) as storage:
-            staging = Path(storage)
-            installed_version = read_release_version(skill / SKILL_VERSION_FILE)
-            if previous_version is not None and (
-                not exists(skill) or skill.is_symlink() or exists(previous) or installed_version != previous_version
-            ):
-                raise InstallError("已确认的 CLI／Skill 安装发生变化，或有待恢复的原备份。")
-            recover_skill(skill, previous, staging / "interrupted")
-            candidate = staging / "candidate"
-            archive = archive(staging) if callable(archive) else archive
-            extract_skill(archive, candidate)
-            version = read_release_version(candidate / SKILL_VERSION_FILE)
-            if version is None or (expected_version is not None and version != expected_version):
-                raise InstallError("公共 CLI／Skill 安装包缺少可识别且相符的版本。")
-            validate_skill(candidate, version)
-            load_panel_assets(candidate, "project")
-            if writer is not None and not (candidate / "scripts/worklog_update_transaction.py").is_file():
-                raise InstallError("已确认的新 CLI／Skill 包缺少本机更新和恢复入口。")
-            if exists(skill):
-                try:
-                    load_panel_assets(skill, "project")
-                    installed_version = read_release_version(skill / SKILL_VERSION_FILE)
-                    installed_number, candidate_number = parse_version(installed_version), parse_version(version)
-                    native_upgrade = installed_number == candidate_number and not matches_native_app(skill, candidate)
-                    if installed_number is not None and installed_number >= candidate_number and not native_upgrade:
-                        return {"state": "reused", "version": installed_version, "path": str(skill)}
-                except SharedResourceError:
-                    pass
-                if not allow_migration:
-                    raise InstallError("已有公共 CLI／Skill 需要升级。请核对路径后使用 --migrate 备份并替换。")
-            if before_mutation is not None:
-                before_mutation()
-            if verify_candidate is not None:
-                verify_candidate(candidate)
-            with activate_skill(skill, candidate, previous, staging, version, None, load_panel_assets,
-                                writer=writer):
-                backup = None
-                old = candidate if writer is not None else previous
-                if old.exists():
-                    backup_root = folder / "worklog-backups"
-                    backup_root.mkdir(exist_ok=True)
-                    backup = Path(mkdtemp(prefix="previous-", dir=backup_root)) / "worklog"
-                    old.rename(backup)
-            return {"state": "installed", "version": version, "path": str(skill),
-                    **({"backup": str(backup)} if backup else {})}
 
 
 def legacy_pending_backup(legacy):
@@ -316,17 +236,6 @@ def matches_skill(installed, candidate):
     return True
 
 
-def matches_native_app(installed, candidate):
-    relative = Path(NATIVE_EXECUTABLE).relative_to("worklog")
-    executable = installed / relative
-    if not (candidate / relative).is_file():
-        return True
-    old_app, new_app = installed / relative.parents[2], candidate / relative.parents[2]
-    return (os.access(executable, os.X_OK) and not old_app.is_symlink()
-            and not any(path.is_symlink() for path in old_app.rglob("*"))
-            and matches_skill(old_app, new_app) and matches_skill(new_app, old_app))
-
-
 def write_atomic(path, data):
     path.parent.mkdir(parents=True, exist_ok=True)
     with NamedTemporaryFile(dir=path.parent, prefix=".worklog-", delete=False) as stream:
@@ -341,12 +250,16 @@ def write_atomic(path, data):
 
 def restore_disabled_plugin(codex, root, environment, plugin_target, *, pass_fds=()):
     # Codex CLI 的 plugin add 总会启用插件。交由 Codex 修改这个配置值，保留其他设置。
+    write_codex_config(codex, root, environment, f"plugins.{plugin_target}.enabled", False, pass_fds=pass_fds)
+
+
+def write_codex_config(codex, root, environment, key, value, *, pass_fds=()):
     initialize = {"id": 0, "method": "initialize",
                   "params": {"clientInfo": {"name": "worklog-installer", "version": "1"}}}
     write_config = {
         "id": 1, "method": "config/value/write", "params": {
-            "keyPath": f"plugins.{plugin_target}.enabled",
-            "value": False,
+            "keyPath": key,
+            "value": value,
             "mergeStrategy": "replace",
         },
     }
@@ -378,8 +291,8 @@ def restore_disabled_plugin(codex, root, environment, plugin_target, *, pass_fds
                     elif reply.get("id") == 1:
                         if reply.get("result", {}).get("status") == "ok":
                             return
-                        raise InstallError(f"Codex 未能恢复插件停用状态。{reply.get('error', reply.get('result'))}")
-            raise InstallError("等待 Codex 恢复插件停用状态时未收到回执。")
+                        raise InstallError(f"Codex 未能修改指定配置。{reply.get('error', reply.get('result'))}")
+            raise InstallError("等待 Codex 修改指定配置时未收到回执。")
         finally:
             server.stdin.close()
             try:
@@ -388,17 +301,16 @@ def restore_disabled_plugin(codex, root, environment, plugin_target, *, pass_fds
                 server.kill()
 
 
-def install_plugin(payload, archive_id, version, codex_home, codex, *, environment=None,
-                   previous_version=None, verify=None, before_mutation=None, writer=None, pass_fds=()):
+def install_plugin(payload, archive_id, version, codex_home, codex):
     root = codex_home / "worklog/codex"
     releases = root / "releases"
     interpreter_id = sha256(os.fsencode(sys.executable)).hexdigest()[:8]
     release = releases / f"{version}-{archive_id}-{interpreter_id}"
     plugin_root = release / "worklog-panel"
-    supplied_environment = environment
-    options = {"pass_fds": pass_fds} if pass_fds else {}
-    bounded_run = checked_run if supplied_environment is None else partial(checked_run, timeout=45, **options)
     plugin_files = {name: data for name, data in payload.items() if name.startswith("worklog-panel/")}
+    skill_version = json.loads(plugin_files["worklog-panel/release-version.json"])["bundled_cli_version"]
+    if f"worklog-skill-{skill_version}.zip" in payload:
+        plugin_files["worklog-panel/worklog-skill.zip"] = payload[f"worklog-skill-{skill_version}.zip"]
     plugin_files["worklog-panel/.mcp.json"] = json.dumps({
         "mcpServers": {
             # 兼容插件格式省略 cwd，Codex 会从当前聊天的工作目录启动服务。
@@ -417,13 +329,8 @@ def install_plugin(payload, archive_id, version, codex_home, codex, *, environme
                 path = staging / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(data)
-            if supplied_environment is None:
-                checked_run([sys.executable, "-B", "-c", "import server"], staging / "worklog-panel")
-            else:
-                bounded_run([sys.executable, "-B", "-c", "import server"], staging / "worklog-panel",
-                            supplied_environment)
-            with writer(release) if writer is not None else nullcontext():
-                staging.rename(release)
+            checked_run([sys.executable, "-B", "-c", "import server"], staging / "worklog-panel")
+            staging.rename(release)
         finally:
             shutil.rmtree(staging, ignore_errors=True)
     elif any((release / name).read_bytes() != data for name, data in plugin_files.items()):
@@ -435,12 +342,12 @@ def install_plugin(payload, archive_id, version, codex_home, codex, *, environme
     if market["name"] != MARKET or market["plugins"][0]["name"] != PLUGIN:
         raise InstallError("完整包的 Codex 插件标识无效。")
     market["plugins"][0]["source"]["path"] = f"./{plugin_root.relative_to(root).as_posix()}"
-    environment = {**(os.environ if environment is None else environment), "CODEX_HOME": str(codex_home)}
+    environment = {**os.environ, "CODEX_HOME": str(codex_home)}
     command = [codex, "plugin"]
     plugin_target = f"{PLUGIN}@{MARKET}"
 
     def native(*args):
-        return bounded_run([*command, *args], root, environment)
+        return checked_run([*command, *args], root, environment)
 
     def listed(raw, key):
         document = json.loads(raw)
@@ -469,8 +376,6 @@ def install_plugin(payload, archive_id, version, codex_home, codex, *, environme
         raise InstallError("workLog 的本地 marketplace 已登记到另一目录。请先处理已有登记。")
     if previous is not None and (earlier is None or marketplace is None):
         raise InstallError("找不到已安装插件的原 marketplace 清单，无法安全升级。")
-    if previous_version is not None and (previous is None or previous["version"] != previous_version):
-        raise InstallError("已确认的 Codex 插件登记发生变化。")
 
     def restore_plugin():
         if previous is None and plugin_state() is not None:
@@ -484,33 +389,20 @@ def install_plugin(payload, archive_id, version, codex_home, codex, *, environme
         if previous is not None:
             native("add", plugin_target, "--json")
             if not previous["enabled"]:
-                restore_disabled_plugin(codex, root, environment, plugin_target, **options)
+                restore_disabled_plugin(codex, root, environment, plugin_target)
         if plugin_state() != previous or registered_market() != marketplace:
             raise InstallError("回查结果与安装前的 Codex 插件或 marketplace 状态不一致。")
 
-    if before_mutation is not None:
-        before_mutation()
     step = "写入本地插件清单"
     try:
-        with writer() if writer is not None else nullcontext():
-            write_atomic(manifest, (json.dumps(market, ensure_ascii=False, indent=2) + "\n").encode())
-            step = "登记本地插件"
-            native("marketplace", "add", str(root))
-            step = "启用 Codex 侧栏"
-            report_text = native("add", plugin_target, "--json")
-            report = json.loads(report_text)
-            if not isinstance(report, dict) or f"gui-codex-v{report.get('version')}" != version:
-                raise InstallError("Codex 返回的插件版本与完整包不一致。")
-            if previous_version is not None and not previous["enabled"]:
-                restore_disabled_plugin(codex, root, environment, plugin_target, **options)
-                if plugin_state() != {"version": report["version"], "enabled": False}:
-                    raise InstallError("无法保留原有的插件停用状态。")
-        if verify is not None:
-            step = "验证新版侧栏"
-            verify(plugin_files, report)
+        write_atomic(manifest, (json.dumps(market, ensure_ascii=False, indent=2) + "\n").encode())
+        step = "登记本地插件"
+        native("marketplace", "add", str(root))
+        step = "启用 Codex 侧栏"
+        report = json.loads(native("add", plugin_target, "--json"))
+        if not isinstance(report, dict) or f"gui-codex-v{report.get('version')}" != version:
+            raise InstallError("Codex 返回的插件版本与完整包不一致。")
     except (Exception, KeyboardInterrupt) as error:
-        if writer is not None:
-            raise
         try:
             restore_plugin()
         except (InstallError, OSError, KeyError, TypeError, ValueError, subprocess.SubprocessError) as recovery_error:
@@ -525,13 +417,15 @@ def install(bundle, codex_home, codex):
     payload, archive_id = verified_payload(bundle)
     plugin_manifest = json.loads(payload[f"worklog-panel/{VERSION_FILE}"])
     sys.path.insert(0, str(bundle / "worklog-panel/runtime"))
-    from panel_assets import SharedResourceError, load_panel_assets, user_skill_path
+    from panel_assets import SharedResourceError, load_panel_assets, require_runtime_batch, user_skill_path
     from worklog_release import parse_version, read_release_version
 
     gui = plugin_manifest["version"]
     bundled = plugin_manifest["bundled_cli_version"]
     if parse_version(gui, "codex") is None or parse_version(bundled) is None:
         raise InstallError("完整包的版本清单无效。")
+    if plugin_manifest.get("bundle_skill") is False:
+        raise InstallError("此 Codex 包依赖同批公共 CLI／Skill，请运行交付件的 install-worklog.pyz。")
     with ExitStack() as locks:
         locks.enter_context(locked(codex_home, ".worklog-codex-install.lock"))
         skill, former = user_skill_path(), codex_home / "skills/worklog"
@@ -570,6 +464,7 @@ def install(bundle, codex_home, codex):
             extract_skill(archive, candidate)
             validate_skill(candidate, bundled)
             try:
+                require_runtime_batch(candidate)
                 load_panel_assets(candidate, "project")
             except SharedResourceError as error:
                 raise InstallError(str(error)) from error
@@ -577,6 +472,7 @@ def install(bundle, codex_home, codex):
             if not replace:
                 resource_error = None
                 try:
+                    require_runtime_batch(skill)
                     load_panel_assets(skill, "project")
                 except SharedResourceError as error:
                     resource_error = error
@@ -584,9 +480,7 @@ def install(bundle, codex_home, codex):
                 current = read_release_version(skill / SKILL_VERSION_FILE)
                 replace = confirm_replacement(
                     current, bundled, parse_version,
-                    same_version_changed=current == bundled and (
-                        not matches_skill(skill, candidate) or not matches_native_app(skill, candidate)
-                    ),
+                    same_version_changed=current == bundled and not matches_skill(skill, candidate),
                     incompatible=resource_error is not None,
                 )
                 if resource_error is not None and not replace:

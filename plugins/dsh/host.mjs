@@ -1,16 +1,16 @@
 import { spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { readFile, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const name = "worklog-dsh";
-export const inject = ["connection", "sessions", "workingDirectory", "skills"];
+export const inject = ["connection", "sessions", "workingDirectory"];
 
 const bundledRoot = fileURLToPath(new URL("./skills/worklog", import.meta.url));
 const guiResourceVersion = 2;
-const runtimeBatch = "worklog-schema5-v10";
+const runtimeBatch = "worklog-schema5-v11";
 const batchError = "workLog 插件与 CLI／Skill 批次不匹配，请同步更新后重新打开。";
 const api = "/api/worklog-dsh";
 const updateCheckTool = "run_worklog_update_check";
@@ -18,24 +18,40 @@ const reportTools = new Set(["read_worklog_report_settings", "save_worklog_repor
 const toolNames = new Set([
   "open_worklog_dashboard", "open_worklog_codex_panel", "read_worklog_codex_handoff",
   "read_worklog_task_sections", "read_worklog_history", "access_worklog_material", "check_worklog_update",
-  "read_worklog_update_status", updateCheckTool, "set_worklog_update_auto", "open_worklog_update_detail",
-  "read_worklog_completion_options", "read_worklog_blocker_options", "mutate_worklog_task", ...reportTools,
+  "read_worklog_update_status", updateCheckTool, "set_worklog_update_auto",
+  "read_worklog_completion_options", "read_worklog_blocker_options", "mutate_worklog_task",
+  "worklog_panel_select", ...reportTools,
 ]);
 const assetErrors = new Set(["shared_resources_unavailable", "shared_resources_incompatible"]);
 const maxOutput = 16 * 1024 * 1024;
 const maxRequest = 256 * 1024;
 const unavailable = (code, message) => ({ state: "unavailable", code, message });
-const stale = () => unavailable("stale_view", "会话或工作目录已变化，请重新打开 workLog 面板。");
+const stale = () => unavailable("stale_view", "面板已关闭或切换项目，请重新打开 workLog 面板。");
 const invalid = () => unavailable("invalid_input", "workLog 面板请求无效。");
 
-function runPython(skillRoot, script, args, payload, timeout = 30_000) {
+function panelEnvironment() {
+  const env = { ...process.env };
+  for (const marker of ["CODEX_THREAD_ID", "CODEX_SESSION_ID", "CODEX_SHELL", "WORKLOG_CODEX_SKILL",
+    "OPENCODE_SESSION_ID", "OPENCODE", "AI_AGENT", "WORKLOG_CHAT_HOST",
+    "DSH_SESSION_ID", "DSH_PTY_SESSION_ID", "DSH_SHELL",
+    "ANTIGRAVITY_CONVERSATION_ID", "ANTIGRAVITY_ROOT_CONVERSATION_ID"]) {
+    delete env[marker];
+  }
+  return env;
+}
+
+function runPython(skillRoot, script, args, payload, { timeout = 30_000, commit = false } = {}) {
   return new Promise((resolve, reject) => {
-    const child = spawn("python3", ["-B", join(skillRoot, "scripts", script), ...args], { timeout });
+    const child = spawn("python3", ["-B", join(skillRoot, "scripts", script), ...args], {
+      env: panelEnvironment(), ...(commit ? {} : { timeout }),
+    });
     const chunks = [];
     let size = 0;
     child.stdout.on("data", chunk => {
       size += chunk.length;
-      if (size > maxOutput) child.kill();
+      if (size > maxOutput) {
+        if (!commit) child.kill();
+      }
       else chunks.push(chunk);
     });
     child.stderr.resume();
@@ -57,13 +73,20 @@ function runPython(skillRoot, script, args, payload, timeout = 30_000) {
   });
 }
 
+const digest = bytes => createHash("sha256").update(bytes).digest("hex");
 async function loadSkill(root, source) {
   const directory = await realpath(root);
   const path = join(directory, "SKILL.md");
-  const [document, manifest] = await Promise.all([
-    readFile(path, "utf8"),
-    readFile(join(directory, "scripts", "release-version.json"), "utf8"),
-  ]);
+  const cliPath = join(directory, "scripts", "worklog.py");
+  const bridgePath = join(directory, "scripts", "panel_bridge.py");
+  const panelPath = join(directory, "gui", "panel.html");
+  const manifestPath = join(directory, "scripts", "release-version.json");
+  const paths = [path, cliPath, bridgePath, panelPath, manifestPath];
+  if ((await Promise.all(paths.map(file => realpath(file)))).some((real, i) => real !== paths[i])) {
+    throw new Error("workLog Skill 包含外部运行资源链接。");
+  }
+  const [skillContents, cli, bridge, panel, manifest] = await Promise.all(paths.map(file => readFile(file)));
+  const document = skillContents.toString("utf8");
   const frontmatter = /^---\r?\n([\s\S]+?)\r?\n---\r?\n/.exec(document);
   const description = frontmatter?.[1].match(/^description: (.+)$/m)?.[1].trim();
   const { version, runtimeBatch: batch } = JSON.parse(manifest);
@@ -71,8 +94,8 @@ async function loadSkill(root, source) {
     throw new Error("workLog Skill 缺少有效的说明或发布版本。");
   }
   return {
-    version, batch,
-    cliPath: join(directory, "scripts", "worklog.py"),
+    version, batch, cliPath, bridgePath, panelPath,
+    skillSha256: digest(skillContents), cliSha256: digest(cli), bridgeSha256: digest(bridge), panelSha256: digest(panel),
     definition: {
       name: "worklog", description, source, path, resourceBase: { kind: "directory", path: directory },
       content: document.slice(frontmatter[0].length).trim(),
@@ -87,8 +110,22 @@ function supportsRevision(version, minimum) {
   return parts[1] === baseline[1] ? parts[2] >= baseline[2] : parts[1] > baseline[1];
 }
 
+async function validatedPanel(skill, surface) {
+  const { code, result } = await runPython(bundledRoot, "panel_assets.py",
+    ["--skill", skill.definition.resourceBase.path, "--surface", surface]);
+  if (code !== 0 || typeof result?.html !== "string" || result.config?.version !== guiResourceVersion
+      || result.config?.panelSha256 !== skill.panelSha256) {
+    return unavailable(assetErrors.has(result?.code) ? result.code : "shared_resources_unavailable",
+      "无法加载兼容的 workLog 页面，请重新安装 workLog 插件。");
+  }
+  return result;
+}
+
 async function chooseSkill() {
   const bundled = await loadSkill(bundledRoot, "bundled");
+  if (bundled.batch !== runtimeBatch || !(await validatedPanel(bundled, "dashboard")).html) {
+    throw new Error(batchError);
+  }
   const publicRoot = join(homedir(), ".agents", "skills", "worklog");
   try {
     await stat(publicRoot);
@@ -97,18 +134,18 @@ async function chooseSkill() {
   }
   try {
     const shared = await loadSkill(publicRoot, "user-agents");
-    if (shared.batch !== runtimeBatch) return { skill: shared, reason: "runtime_batch_mismatch" };
+    if (shared.batch !== runtimeBatch) return { skill: bundled, reason: "public_batch_mismatch" };
     const root = shared.definition.resourceBase.path;
     const required = [shared.cliPath, join(root, "scripts", "panel_assets.py"),
       join(root, "scripts", "panel_bridge.py")];
     const scripts = await Promise.all(required.map(path => stat(path)));
-    if (!supportsRevision(shared.version, bundled.version) || scripts.some(file => !file.isFile())) {
+    if (!supportsRevision(shared.version, bundled.version) || scripts.some(file => !file.isFile())
+        || (shared.version === bundled.version
+          && (shared.cliSha256 !== bundled.cliSha256 || shared.bridgeSha256 !== bundled.bridgeSha256))) {
       return { skill: bundled, reason: "public_incompatible" };
     }
     // The installed bundle validates the public assets against its own supported contract.
-    const { code, result } = await runPython(bundledRoot, "panel_assets.py",
-      ["--skill", root, "--surface", "dashboard"]);
-    if (code === 0 && result?.config?.version === guiResourceVersion && typeof result.html === "string") {
+    if ((await validatedPanel(shared, "dashboard")).html) {
       return { skill: shared, reason: null };
     }
   } catch {
@@ -136,71 +173,22 @@ async function readJson(request) {
   }
 }
 
-function registerWorklogSkill(ctx, definition) {
-  ctx.skills.register(definition);
-  const mounted = new Map();
-  let active = true;
-
-  // Desktop presets discover filesystem skills in their own scope, ahead of
-  // host-global registrations. Select the same runtime in a new agent's
-  // scope when that discovery would otherwise pick a different user copy.
-  const scopedSkill = {
-    name: "worklog-dsh-agent-skill",
-    inject: ["skills"],
-    apply(agentContext) {
-      agentContext.skills.register(definition);
-    },
-  };
-  ctx.on("agent/created", async ({ agent, signal }) => {
-    try {
-      const cwd = ctx.workingDirectory.get(agent.session);
-      const current = (await ctx.skills.list({ scope: agent, cwd, signal }))
-        .find(skill => skill.name === definition.name);
-      if (!active || signal?.aborted || current?.source === "project-dsh"
-          || current?.source === "project-agents" || current?.path === definition.path) return;
-      const fiber = agent.ctx.plugin(scopedSkill);
-      mounted.set(agent, fiber);
-      await fiber;
-    } catch (error) {
-      if (active && !signal?.aborted) ctx.logger.warn("无法为当前会话注册 workLog Skill。", error);
-    }
-  });
-  ctx.on("agent/disposed", ({ agent }) => {
-    const fiber = mounted.get(agent);
-    mounted.delete(agent);
-    return fiber?.dispose();
-  });
-  ctx.effect(() => () => {
-    active = false;
-    const fibers = [...mounted.values()];
-    mounted.clear();
-    return Promise.all(fibers.map(fiber => fiber.dispose()));
-  }, "workLog scoped skills");
-}
-
 export async function apply(ctx) {
   const { skill, reason } = await chooseSkill();
   const { definition, version, cliPath } = skill;
   const skillRoot = definition.resourceBase.path;
-  const runtime = { source: definition.source, skillPath: definition.path, version, cliPath, reason };
-  registerWorklogSkill(ctx, definition);
-  const reportSettingsViewId = randomUUID();
+  const runtime = { source: definition.source, skillPath: definition.path, version, cliPath, reason,
+    batch: skill.batch, bridgePath: skill.bridgePath, panelPath: skill.panelPath,
+    skillSha256: skill.skillSha256, cliSha256: skill.cliSha256, bridgeSha256: skill.bridgeSha256,
+    panelSha256: skill.panelSha256 };
+  const views = new Map();
 
-  async function binding(surface, sessionId) {
-    if (surface === "dashboard" && sessionId === null) {
-      return { surface, sessionId, directory: null, reportSettingsViewId };
-    }
-    if (surface !== "project" || typeof sessionId !== "string" || !sessionId || sessionId.length > 128) {
-      return undefined;
-    }
-    const session = ctx.sessions.get(sessionId);
-    if (!session) return undefined;
-    const workingDirectory = ctx.workingDirectory.get(session);
-    try {
-      return { surface, sessionId, directory: await realpath(workingDirectory) };
-    } catch {
-      return undefined;
-    }
+  async function bridge(target, name, args = {}) {
+    const { surface, directory, panelViewId } = target;
+    const { result } = await runPython(skillRoot, "panel_bridge.py", [], {
+      runtimeBatch, client: "dsh", surface, directory, panelViewId, name, arguments: args,
+    }, { timeout: name === updateCheckTool ? 120_000 : 30_000, commit: name === "mutate_worklog_task" });
+    return result;
   }
 
   function route(leaf, action, fail) {
@@ -211,10 +199,15 @@ export async function apply(ctx) {
       async fetch(request) {
         try {
           // The public Skill can be replaced while the plugin process is open.
-          const manifest = JSON.parse(await readFile(join(skillRoot, "scripts", "release-version.json"), "utf8"));
-          if (skill.batch !== runtimeBatch || manifest.runtimeBatch !== runtimeBatch) {
-            const mismatch = unavailable("runtime_batch_mismatch", batchError);
-            return Response.json(leaf === "/tool" ? { content: [], structuredContent: mismatch } : mismatch);
+          if (leaf !== "/close") {
+            const current = await loadSkill(skillRoot, definition.source).catch(() => undefined);
+            if (!current || current.batch !== runtimeBatch || current.version !== version
+                || current.definition.path !== definition.path || current.cliSha256 !== skill.cliSha256
+                || current.skillSha256 !== skill.skillSha256 || current.bridgeSha256 !== skill.bridgeSha256
+                || current.panelSha256 !== skill.panelSha256) {
+              const mismatch = unavailable("runtime_batch_mismatch", batchError);
+              return Response.json(leaf === "/tool" ? { content: [], structuredContent: mismatch } : mismatch);
+            }
           }
           const response = await action(await readJson(request));
           return Response.json(response, { headers: { "cache-control": "no-store" } });
@@ -227,38 +220,56 @@ export async function apply(ctx) {
 
   route("/assets", async body => {
     if (!body) return invalid();
-    const target = await binding(body.surface, body.sessionId);
-    if (!target) return stale();
-    const { code, result } = await runPython(skillRoot, "panel_assets.py",
-      ["--skill", skillRoot, "--surface", target.surface]);
-    if (code !== 0 || typeof result?.html !== "string" || result.config?.version !== guiResourceVersion) {
-      return unavailable(
-        assetErrors.has(result?.code) ? result.code : "shared_resources_unavailable",
-        "无法加载兼容的 workLog 页面，请重新安装 workLog 插件。",
-      );
-    }
-    const worklogTools = [...toolNames].filter(name => target.surface === "dashboard" || !reportTools.has(name));
-    return { ...result, binding: target, runtime, worklogTools };
+    const { surface, sessionId } = body;
+    if (surface === "dashboard" ? sessionId !== null : surface !== "project") return invalid();
+    const session = typeof sessionId === "string" ? ctx.sessions.get(sessionId) : undefined;
+    const cwd = session && ctx.workingDirectory.get(session);
+    const directory = cwd ? await realpath(cwd).catch(() => null) : null;
+    const assets = await validatedPanel(skill, surface);
+    if (!assets.html) return assets;
+    const viewId = randomUUID();
+    const target = { surface, directory, panelViewId: viewId };
+    const opened = await bridge(target, "worklog_panel_open");
+    if (opened.structuredContent?.state !== "ready") return opened.structuredContent;
+    views.set(viewId, target);
+    const worklogTools = [...toolNames].filter(name => surface === "dashboard" || !reportTools.has(name));
+    return { ...assets, binding: { viewId }, runtime, worklogTools };
   }, unavailable("shared_resources_unavailable", "无法加载 workLog 页面，请检查 Python 3 并重新安装插件。"));
+
+  route("/close", async body => {
+    const key = body?.binding?.viewId;
+    const target = views.get(key);
+    views.delete(key);
+    if (target) await bridge(target, "worklog_panel_close");
+    return {};
+  }, unavailable("stale_view", "当前 workLog 面板视图已经失效。"));
 
   route("/tool", async body => {
     if (!body || !toolNames.has(body.name) || !body.arguments || typeof body.arguments !== "object"
         || Array.isArray(body.arguments)) return { content: [], structuredContent: invalid() };
-    const target = await binding(body.binding?.surface, body.binding?.sessionId);
-    if (!target || target.directory !== body.binding.directory) {
-      return { content: [], structuredContent: stale() };
+    const key = body.binding?.viewId;
+    const target = views.get(key);
+    if (!target || target.switching || Object.keys(body.binding).length !== 1) return { content: [], structuredContent: stale() };
+    if (reportTools.has(body.name) && target.surface !== "dashboard") {
+      return { content: [], structuredContent: unavailable("dashboard_required", "请从 Dashboard 打开报表设置。") };
     }
-    if (reportTools.has(body.name)) {
-      if (target.surface !== "dashboard") {
-        return { content: [], structuredContent: unavailable("dashboard_required", "请从 Dashboard 打开报表设置。") };
-      }
-      if (body.binding.reportSettingsViewId !== reportSettingsViewId) {
+    if (body.name === "worklog_panel_select") {
+      if (target.surface !== "project" || typeof body.arguments.projectId !== "string"
+          || Object.keys(body.arguments).length !== 1) return { content: [], structuredContent: invalid() };
+      const next = { ...target, panelViewId: randomUUID(), directory: null, switching: true };
+      views.set(key, next);
+      await bridge(target, "worklog_panel_close");
+      if (views.get(key) !== next) return { content: [], structuredContent: stale() };
+      const opened = await bridge(next, "worklog_panel_open");
+      if (views.get(key) !== next) {
+        await bridge(next, "worklog_panel_close");
         return { content: [], structuredContent: stale() };
       }
+      next.switching = false;
+      if (opened.structuredContent?.state !== "ready") return opened;
+      return bridge(next, "open_worklog_codex_panel", body.arguments);
     }
-    const { result } = await runPython(skillRoot, "panel_bridge.py", [], {
-      runtimeBatch, client: "dsh", ...target, name: body.name, arguments: body.arguments,
-    }, body.name === updateCheckTool ? 120_000 : undefined);
+    const result = await bridge(target, body.name, body.arguments);
     if (body.name === "open_worklog_dashboard" && result.structuredContent?.state === "ready") {
       result.structuredContent.runtime = runtime;
     }

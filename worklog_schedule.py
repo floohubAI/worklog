@@ -15,7 +15,13 @@ import sys
 from tempfile import NamedTemporaryFile
 
 from worklog_daily import update_snapshots
+from worklog_host_config import (
+    JSON_COMMENTS, JSON_TRAILING_COMMA, OPENCODE_PACKAGE, config_paths, opencode_registrations,
+    opencode_selector, opencode_worklog,
+)
+from worklog_update_guard import blocked, business_write
 from worklog_store import WorklogError
+from worklog_runtime_files import SCHEDULE_FILES as RUNTIME_FILES
 from worklog_weekly import (
     DEFAULTS, initialize_daily_settings, last_cutoff, load_snapshots, make_snapshot, parse_time,
     read_json, read_settings, save_json, timestamp,
@@ -29,27 +35,8 @@ CODEX_DESKTOP = (
     "/Applications/Codex.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
 )
 DSH_PACKAGE = "worklog-dsh"
-OPENCODE_PACKAGE = "worklog-opencode-gui"
 INTERVAL_SECONDS = 60
-RUNTIME_FILES = (
-    "worklog_schedule.py", "worklog_weekly.py", "worklog_daily.py", "worklog_store.py", "worklog_projects.py",
-    "worklog_update.py", "worklog_update_native.py", "worklog_update_sources.py", "worklog_release.py",
-)
 SCHEDULE_ERRORS = (OSError, ValueError, TypeError, KeyError, WorklogError, subprocess.SubprocessError)
-JSON_COMMENTS = re.compile(r'("(?:\\.|[^"\\])*")|//[^\r\n]*|/\*[\s\S]*?\*/')
-JSON_TRAILING_COMMA = re.compile(r'("(?:\\.|[^"\\])*")|,(?=\s*[}\]])')
-
-
-def config_paths(client, home, *, environ=None):
-    environ = os.environ if environ is None else environ
-    if client == "codex":
-        return [Path(environ.get("CODEX_HOME", home / ".codex")) / "config.toml"]
-    if client == "dsh":
-        return [Path(environ.get("DSH_HOME", home / ".dsh")) / "profiles/desktop/package.json"]
-    root = Path(environ.get("XDG_CONFIG_HOME", home / ".config")) / "opencode"
-    paths = [root / "opencode.json", root / "opencode.jsonc"]
-    override = environ.get("OPENCODE_CONFIG")
-    return [Path(override), *paths] if override else paths
 
 
 def native_codex_installed(path):
@@ -90,58 +77,23 @@ def codex_installed(text, path):
     return any(CODEX_PLUGIN.fullmatch(name) for name in plugins)
 
 
-def opencode_selector(spec):
-    if isinstance(spec, list):
-        return spec[0] if spec else None
-    if isinstance(spec, dict):
-        return spec.get("package")
-    return spec
-
-
-def opencode_worklog(spec, config):
-    spec = opencode_selector(spec)
-    if not isinstance(spec, str):
-        return False
-    normalized = spec.lower().split("#")[0].removesuffix(".git")
-    if normalized in {"github:floohubai/worklog", "https://github.com/floohubai/worklog",
-                      "git+https://github.com/floohubai/worklog", "floohubai/worklog"}:
-        return "::path:gui/opencode" in spec
-    if spec.partition("@")[0] == OPENCODE_PACKAGE:
-        return True
-    if spec.startswith("git+file://") and "::path:gui/opencode" in spec:
-        from urllib.parse import unquote, urlsplit
-        source = Path(unquote(urlsplit(spec[4:]).path))
-        return read_json(source / "gui/opencode/package.json", {}).get("name") == OPENCODE_PACKAGE
-    if spec.startswith(("file://", "/", "./", "../")) and "::" not in spec:
-        from urllib.parse import unquote, urlsplit
-        raw = unquote(urlsplit(spec).path) if spec.startswith("file://") else spec
-        path = config.parent / raw
-        try:
-            return read_json(path / "package.json", {}).get("name") == OPENCODE_PACKAGE
-        except FileNotFoundError:
-            return False
-    return False
-
-
 def installed(client, path):
     try:
+        if client == "opencode":
+            return bool(opencode_registrations(path))
         try:
             text = path.read_text(encoding="utf-8")
         except FileNotFoundError:
             return False
         if client == "codex":
             return codex_installed(text, path)
-        if client == "opencode":
-            text = JSON_COMMENTS.sub(lambda match: match[1] or "", text)
-            text = JSON_TRAILING_COMMA.sub(lambda match: match[1] or "", text)
         data = json.loads(text)
         if not isinstance(data, dict):
             return None
         if client == "dsh":
             found = data.get("dependencies", {})
             return DSH_PACKAGE in found if isinstance(found, dict) else None
-        specs = data.get("plugins", data.get("plugin", []))
-        return any(opencode_worklog(spec, path) for spec in specs) if isinstance(specs, list) else None
+        return None
     except (OSError, UnicodeError, ValueError, TypeError, AttributeError):
         return None
 
@@ -151,7 +103,7 @@ def schedule_lock(directory):
     import fcntl
 
     directory.mkdir(parents=True, mode=0o700, exist_ok=True)
-    fd = os.open(directory / "schedule.lock", os.O_CREAT | os.O_RDWR, 0o600)
+    fd = os.open(directory / "schedule.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
     with os.fdopen(fd, "r+b") as lock:
         fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
         yield
@@ -193,8 +145,8 @@ def target():
     return f"gui/{os.getuid()}"
 
 
-def runtime_payload():
-    source = Path(__file__).resolve().parent
+def runtime_payload(source=None):
+    source = Path(__file__).resolve().parent if source is None else source
     files = {name: (source / name).read_bytes() for name in RUNTIME_FILES}
     digest = sha256(b''.join(sha256(files[name]).digest() for name in RUNTIME_FILES)).hexdigest()[:16]
     manifest = read_json(source / 'release-version.json', {})
@@ -206,17 +158,21 @@ def runtime_payload():
     return digest, list(map(int, match.groups())) if match else [], files
 
 
+def replace_runtime_file(path, payload):
+    with NamedTemporaryFile(dir=path.parent, delete=False) as file:
+        temp = Path(file.name)
+        try:
+            file.write(payload)
+            file.close()
+            os.replace(temp, path)
+        finally:
+            temp.unlink(missing_ok=True)
+
+
 def copy_runtime(destination, files):
     destination.mkdir(parents=True, mode=0o700, exist_ok=True)
     for name, payload in files.items():
-        with NamedTemporaryFile(dir=destination, delete=False) as file:
-            temp = Path(file.name)
-            try:
-                with file:
-                    file.write(payload)
-                os.replace(temp, destination / name)
-            finally:
-                temp.unlink(missing_ok=True)
+        replace_runtime_file(destination / name, payload)
 
 
 def write_agent(plist, runtime, home):
@@ -234,7 +190,7 @@ def write_agent(plist, runtime, home):
             outstanding.unlink(missing_ok=True)
 
 
-def register_schedule(client, profile=None, *, home=None):
+def register_schedule(client, profile=None, *, home=None, preserve_unloaded=False):
     if client not in CLIENTS:
         raise ValueError("Unsupported workLog desktop client")
     if sys.platform != "darwin":
@@ -243,14 +199,28 @@ def register_schedule(client, profile=None, *, home=None):
     home = current_home if home is None else Path(home)
     environment = os.environ if home.resolve() == current_home.resolve() else {}
     directory, plist = paths(home)
+    if blocked(directory):
+        return {"state": "not_changed", "message": "正在核验 workLog 更新，暂不修改报表计划。"}
     candidates = config_paths(client, home, environ=environment) if profile is None else [Path(profile)]
     candidates = [path.resolve() for path in candidates]
     if not any(installed(client, path) is True for path in candidates):
         return {"state": "unregistered", "message": "尚未找到 workLog 的桌面插件安装登记。"}
     try:
-        with schedule_lock(directory):
+        with business_write(home), schedule_lock(directory):
             state_path = directory / "schedule.json"
             state = read_registration(state_path)
+            registered = launchctl("print", f"{target()}/{job_label(home)}").returncode == 0
+            profiles = state.setdefault("profiles", {})
+            profiles[client] = sorted(set(profiles.get(client, [])) | {str(path) for path in candidates})
+            if client == "opencode":
+                cache_home = environment.get("XDG_CACHE_HOME")
+                if cache_home:
+                    state["opencodeCacheHome"] = str(Path(cache_home).expanduser().resolve())
+                elif profile is None and environment:
+                    state.pop("opencodeCacheHome", None)
+            if preserve_unloaded and not registered and (state_path.exists() or plist.exists()):
+                save_json(state_path, state)
+                return {"state": "not_loaded"}
             if "startsAfter" not in state:
                 state.update(startsAfter=timestamp(datetime.now(timezone.utc)), wasEnabled=False)
                 try:
@@ -262,14 +232,6 @@ def register_schedule(client, profile=None, *, home=None):
                     state.update(wasEnabled=config["enabled"], schedule=schedule_key(config, zone))
             if not (directory / "config.json").exists():
                 initialize_daily_settings(directory)
-            profiles = state.setdefault("profiles", {})
-            profiles[client] = sorted(set(profiles.get(client, [])) | {str(path) for path in candidates})
-            if client == "opencode":
-                cache_home = environment.get("XDG_CACHE_HOME")
-                if cache_home:
-                    state["opencodeCacheHome"] = str(Path(cache_home).expanduser().resolve())
-                elif profile is None and environment:
-                    state.pop("opencodeCacheHome", None)
             digest, version, files = runtime_payload()
             previous = state.get("runtime", {})
             if not isinstance(previous, dict):
@@ -278,7 +240,6 @@ def register_schedule(client, profile=None, *, home=None):
             # An earlier runtime without daily snapshots may have the same candidate version.
             replace = (not plist.exists() or version > prior_version
                        or (version == prior_version and not previous.get("dailySnapshots")))
-            registered = launchctl("print", f"{target()}/{job_label(home)}").returncode == 0
             if replace:
                 runtime = directory / "weekly-runtime" / digest
                 copy_runtime(runtime, files)
@@ -302,6 +263,69 @@ def register_schedule(client, profile=None, *, home=None):
         return {"state": "unavailable", "message": str(error)}
 
 
+def refresh_installed_schedule(home, skill, expected_files):
+    """Refresh an already loaded LaunchAgent under the installer's business gate."""
+    if sys.platform != "darwin":
+        return {"state": "unsupported"}
+    directory, plist = paths(home)
+    reference = f"{target()}/{job_label(home)}"
+    state_path = directory / "schedule.json"
+    try:
+        loaded = launchctl("print", reference)
+        if loaded.returncode:
+            if "Could not find service" in loaded.stderr:
+                return {"state": "not_loaded"}
+            raise ValueError("无法核对 workLog 后台任务是否已加载。")
+        with schedule_lock(directory):
+            if any(path.resolve() != path for path in (directory, plist, state_path)):
+                raise ValueError("workLog 后台配置不可使用符号链接。")
+            body = plistlib.loads(plist.read_bytes())
+            args = body["ProgramArguments"]
+            actual = re.search(r"(?ms)^[ \t]*arguments = \{\n(.*?)^[ \t]*\}$", loaded.stdout)
+            if (body["Label"] != job_label(home) or not isinstance(args, list) or len(args) != 6 or args[1] != "-B"
+                    or args[3:] != ["run", "--home", str(home)]
+                    or actual is None or [line.strip() for line in actual[1].strip().splitlines()] != args):
+                raise ValueError("已加载的 workLog 后台任务与磁盘登记不一致。")
+            entry = Path(args[2])
+            managed = directory / "weekly-runtime"
+            if (entry.name != "worklog_schedule.py" or entry.parent.parent != managed or entry.resolve() != entry):
+                raise ValueError("已加载的 workLog 后台任务使用无法核对的运行路径。")
+            state = read_registration(state_path)
+            if "startsAfter" not in state:
+                raise ValueError("已加载的 workLog 后台任务缺少开始时间。")
+            source = skill / "scripts"
+            digest, version, files = runtime_payload(source)
+            manifest = source / "release-version.json"
+            for name, data in {**files, manifest.name: manifest.read_bytes()}.items():
+                if (source / name).resolve() != source / name or sha256(data).hexdigest() != expected_files.get(f"scripts/{name}"):
+                    raise ValueError(f"workLog 后台运行资源不符合交付摘要：{name}")
+            if not version:
+                raise ValueError("workLog 后台运行资源缺少有效版本。")
+            runtime = managed / digest
+            if runtime.resolve() != runtime:
+                raise ValueError("workLog 后台运行目录不可使用符号链接。")
+            copy_runtime(runtime, files)
+            if any((runtime / name).read_bytes() != payload for name, payload in files.items()):
+                raise ValueError("无法核对安装后的 workLog 后台运行文件。")
+            if runtime != entry.parent:
+                # The interval job starts a fresh Python process each time. Redirect
+                # the loaded path atomically and keep its macOS registration intact.
+                launcher = ("# Continue using the already loaded workLog LaunchAgent path.\n"
+                            "import runpy\nimport sys\n"
+                            f"sys.path.insert(0, {str(runtime)!r})\n"
+                            f"runpy.run_path({str(runtime / entry.name)!r}, run_name='__main__')\n")
+                replace_runtime_file(entry, launcher.encode("utf-8"))
+            if launchctl("print", reference).returncode:
+                raise ValueError("刷新后无法确认 workLog 后台任务仍已加载。")
+            state["runtime"] = {"version": version, "digest": digest, "updateCheck": True,
+                                "updateNotifications": True, "dailySnapshots": True}
+            save_json(state_path, state)
+        return {"state": "refreshed", "loaded": True, "nextRun": "scheduled",
+                "entry": str(entry), "runtime": str(runtime), "digest": digest, "version": version}
+    except SCHEDULE_ERRORS as error:
+        return {"state": "unavailable", "message": str(error)}
+
+
 def schedule_key(config, zone):
     return [config["weekday"], config["hour"], config["minute"], config["timezone"], zone.key]
 
@@ -318,7 +342,7 @@ def run_scheduled(*, home=None, now=None):
     home = Path.home() if home is None else Path(home)
     now = datetime.now(timezone.utc) if now is None else now
     directory, plist = paths(home)
-    with schedule_lock(directory):
+    with schedule_lock(directory), business_write(home):
         state_path = directory / "schedule.json"
         state = read_registration(state_path)
         if "startsAfter" not in state:
@@ -366,7 +390,7 @@ def run_daily_scheduled(*, home=None, now=None):
     home = Path.home() if home is None else Path(home)
     now = datetime.now(timezone.utc) if now is None else now
     directory, _ = paths(home)
-    with schedule_lock(directory):
+    with schedule_lock(directory), business_write(home):
         state_path = directory / "schedule.json"
         state = read_registration(state_path)
         if "startsAfter" not in state:
@@ -381,6 +405,8 @@ def run_daily_scheduled(*, home=None, now=None):
 
 
 def run_background(*, home=None, now=None):
+    if blocked(paths(Path.home() if home is None else Path(home))[0]):
+        return {"state": "not_changed"}
     try:
         weekly = {"state": run_scheduled(home=home, now=now)}
     except SCHEDULE_ERRORS as error:

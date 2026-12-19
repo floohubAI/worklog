@@ -13,6 +13,8 @@ import unittest
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
+from test_context import write_historical_relay
+
 import worklog_daily as daily
 import worklog_schedule as schedule
 import worklog_weekly as weekly
@@ -69,7 +71,10 @@ class WeeklyTests(unittest.TestCase):
                 "worklog_context.timestamp", return_value=date.isoformat()):
             with closing(connect(self.db_path, "rw")) as db, db:
                 db.execute("BEGIN IMMEDIATE")
-                result = function(db, self.project, *args, {**self.common, "operation_id": operation, **fields})
+                request = {**self.common, "operation_id": operation, **fields}
+                if kind in ("claim", "checkpoint", "handoff"):
+                    return write_historical_relay(db, self.project, kind, request, date.isoformat())
+                result = function(db, self.project, *args, request)
         return result
 
     def change(self, date, command, operation, task, **fields):
@@ -206,15 +211,15 @@ class WeeklyTests(unittest.TestCase):
         original = weekly.snapshot_path(self.directory, end).read_bytes()
         self.assertEqual(json.loads(original)["totals"]["records"], 0)
         progress = {"processed_scope": ["fixture"], "impacts": []}
-        saved = self.context_record(after, "progress", task, "PROGRESS", progress, source={"run_id": run_id})
+        saved = self.context_record(after, "progress", task, "PROGRESS", progress, source=session)
         saved = self.context_record(after, "decision", task, "DECISION", {}, position=saved["context_position"],
-                                    source={"run_id": run_id},
+                                    source=session,
                                     refs=[{"type": "USER_CONFIRMATION", "note": "Synthetic evidence"}])
         saved = self.context_record(after, "blocker", task, "BLOCKER",
                                     {"status": "OPEN", "blocked_work": "Waiting", "unblock_condition": "Ready"},
-                                    position=saved["context_position"], source={"run_id": run_id})
+                                    position=saved["context_position"], source=session)
         saved = self.context_record(after, "discussion", task, "QUESTION", {"status": "OPEN"},
-                                    position=saved["context_position"], source={"run_id": run_id})
+                                    position=saved["context_position"], source=session)
         task = self.change(after, "handoff", "handoff", task, run_id=run_id, summary="Hand off",
                            body_md="Evidence", next_step="Continue")
         saved = self.context_record(after, "without-session", task, "PROGRESS", progress,

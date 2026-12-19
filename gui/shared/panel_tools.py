@@ -1,7 +1,6 @@
 """Shared workLog panel tool definitions and dispatch."""
 
 import re
-from pathlib import Path
 
 import worklog_update
 from material_actions import access_material
@@ -9,7 +8,6 @@ from project_panel import READ_ERRORS, PanelError, read_handoff, read_history, t
 from task_actions import ACTION_FIELDS, action_unavailable, blocker_options, completion_options, mutate_task
 from worklog_schedule import SCHEDULE_ERRORS
 from worklog_store import WorklogError
-from worklog_update_native import installed_app, open_detail
 from worklog_weekly import REPORT_DEFAULTS, read_report_settings, save_report_settings
 
 
@@ -55,13 +53,16 @@ COMPLETION = app_tool(
     {"taskId": IDENTIFIER, "expectedRevision": {"type": "integer", "minimum": 1}}, project=True,
 )
 BLOCKERS = app_tool(
-    "read_worklog_blocker_options", "读取任务阻塞", "核对接手归属并读取当前任务的生效阻塞。",
+    "read_worklog_blocker_options", "读取任务阻塞", "读取当前任务的生效阻塞。",
     {"taskId": IDENTIFIER, "expectedRevision": {"type": "integer", "minimum": 1}}, project=True,
 )
 MUTATE = app_tool(
     "mutate_worklog_task", "保存任务操作", "按项目和任务版本校验并保存用户提交的任务操作。",
     {"command": {"type": "string", "enum": list(ACTION_FIELDS)}, "request": {"type": "object"}},
     project=True, write=True,
+)
+MUTATE["inputSchema"]["properties"].update(
+    mode={"type": "string", "enum": ["lookup"]}, originalTaskViewId=IDENTIFIER,
 )
 UPDATE_STATUS = app_tool(
     "read_worklog_update_status", "读取 workLog 更新状态", "读取已安装组件和保存的本机检查结果。", {},
@@ -74,12 +75,6 @@ UPDATE_AUTO = app_tool(
     "set_worklog_update_auto", "设置 workLog 自动检查更新", "设置本机共用的更新检查开关。",
     {"enabled": {"type": "boolean"}}, write=True,
 )
-UPDATE_DETAIL = app_tool(
-    "open_worklog_update_detail", "打开 workLog 更新详情", "打开本机固定的 workLog 更新详情应用。",
-    {}, open_world=True, write=True,
-)
-
-
 REPORT_GROUP = {"type": "string", "enum": list(REPORT_DEFAULTS)}
 REPORT_READ = app_tool(
     "read_worklog_report_settings", "读取报表设置", "在 Dashboard 读取指定报表的当前配置。",
@@ -113,7 +108,10 @@ def valid_arguments(tool, arguments):
 
 
 TASK_TOOLS = {tool["name"]: tool for tool in (HANDOFF, SECTIONS, HISTORY, MATERIAL, COMPLETION, BLOCKERS, MUTATE)}
-UPDATE_TOOLS = {tool["name"]: tool for tool in (UPDATE_STATUS, UPDATE_CHECK, UPDATE_AUTO, UPDATE_DETAIL)}
+for task_tool in TASK_TOOLS.values():
+    task_tool["inputSchema"]["properties"]["taskViewId"] = IDENTIFIER
+
+UPDATE_TOOLS = {tool["name"]: tool for tool in (UPDATE_STATUS, UPDATE_CHECK, UPDATE_AUTO)}
 
 
 def run_report_tool(tool, arguments):
@@ -153,13 +151,10 @@ def update_panel_snapshot(result):
             "last_success_status": success.get("status"),
             "next_auto_check_at": row["next_auto_check_at"],
         })
-    return {"state": result["state"], "auto_enabled": result["auto_enabled"], "installations": rows,
-            "detail_available": installed_app(Path.home()) is not None}
+    return {"state": result["state"], "auto_enabled": result["auto_enabled"], "installations": rows}
 
 
 def run_update_tool(tool, arguments):
-    if tool is UPDATE_DETAIL:
-        return open_detail()
     try:
         if tool is UPDATE_AUTO:
             return worklog_update.set_auto(arguments["enabled"])
@@ -182,9 +177,13 @@ def run_update_tool(tool, arguments):
                 "message": messages[tool["name"]]}
 
 
-def run_task_tool(tool, root, project, arguments, source):
+def run_task_tool(tool, root, project, arguments, source, *, guard=None):
     if tool is MUTATE:
-        return mutate_task(root, project, arguments["command"], arguments["request"], source=source)
+        request = arguments["request"]
+        if guard is not None:
+            request = {**request, "project_id": project[0], "data_generation": project[1]}
+        return mutate_task(root, project, arguments["command"], request, source=source, guard=guard,
+                           view_id=arguments.get("originalTaskViewId", arguments.get("taskViewId")), lookup=arguments.get("mode") == "lookup")
     task_id = arguments["taskId"]
     archived_completed = source[0].endswith("-dashboard")
     if tool is MATERIAL:
@@ -196,10 +195,10 @@ def run_task_tool(tool, root, project, arguments, source):
         return task_sections(root, task_id, project, exact=True, archived_completed=archived_completed)
     if tool is HISTORY:
         return read_history(root, task_id, arguments["source"], arguments["recordId"], project, exact=True,
-                            archived_completed=archived_completed)
+                            archived_completed=archived_completed, archived_history=True)
     with task_reader(root, task_id, project, exact=True) as (db, task, _root):
         if tool is BLOCKERS:
-            return blocker_options(db, task, arguments["expectedRevision"], source)
+            return blocker_options(db, task, arguments["expectedRevision"])
         return completion_options(db, task, arguments["expectedRevision"])
 
 

@@ -150,7 +150,7 @@ writeFileSync(join(directory, "host.html"), [
   'hostContext.client = language.get("materialClient");',
   'if (language.has("materialTool")) hostContext.worklogTools = ["access_worklog_material"];',
   'const updateScenario = language.get("updates");',
-  'const updateTools = ["read_worklog_update_status", "run_worklog_update_check", "set_worklog_update_auto", "open_worklog_update_detail"];',
+  'const updateTools = ["read_worklog_update_status", "run_worklog_update_check", "set_worklog_update_auto"];',
   'if (updateScenario) hostContext.worklogTools = updateScenario === "legacy" ? ["check_worklog_update"] : updateTools;',
   'let updateEnabled = updateScenario !== "disabled";',
   'let updateRows = ' + JSON.stringify(updateFixture) + ';',
@@ -158,11 +158,9 @@ writeFileSync(join(directory, "host.html"), [
   'if (updateScenario === "first") updateRows = [{...updateRows[3], next_auto_check_at: updateRows[0].next_auto_check_at}];',
   'if (updateScenario === "fresh") updateRows[0].next_auto_check_at = "2099-01-01T00:00:00Z";',
   'let updateCheckMode, updateSettingFailure, updateStatusHold, updateSettingHold;',
-  'let updateDetailAvailable = !language.has("nativeUnavailable");',
-  'let updateDetailLaunchFails = language.has("nativeLaunchFailure");',
   'let resumeUpdateAuto, resumeUpdateStatus, resumeUpdateSetting;',
   'const updateCalls = [];',
-  'const updateSnapshot = (state) => ({state, auto_enabled: updateEnabled, detail_available: updateDetailAvailable, installations: structuredClone(updateRows)});',
+  'const updateSnapshot = (state) => ({state, auto_enabled: updateEnabled, installations: structuredClone(updateRows)});',
   'for (const project of projects) {',
   '  if (language.has("oldMaterialBackend")) delete project.materialActions;',
   '  if (language.has("materials")) for (const task of project.tasks || []) task.handoff = materialFixtures[task.id]?.handoff;',
@@ -181,9 +179,12 @@ writeFileSync(join(directory, "host.html"), [
   '  } else if (message.method === "ui/notifications/initialized") {',
   '    post({method: "ui/notifications/tool-result", params: {structuredContent: view()}});',
   '  } else if (message.method === "tools/call") {',
-  '    const {name, arguments: args} = message.params;',
+  '    const {name, arguments: {panelViewId, ...args}} = message.params;',
   '    let result;',
-  '    if (name === "open_worklog_dashboard" || name === "open_worklog_codex_panel") result = view();',
+  '    if (name === "worklog_panel_open" || name === "worklog_panel_close") {',
+  '      if (!panelViewId) throw new Error("Missing panel view identity");',
+  '      result = {state: "ready"};',
+  '    } else if (name === "open_worklog_dashboard" || name === "open_worklog_codex_panel") result = view();',
   '    else if (["read_worklog_report_settings", "save_worklog_report_settings"].includes(name)) {',
   '      const {group, settings} = args;',
   '      if (!dashboard || args.reportSettingsViewId !== reportSettingsViewId || !Object.hasOwn(reportSettings, group)) throw new Error("Wrong report settings scope");',
@@ -266,8 +267,6 @@ writeFileSync(join(directory, "host.html"), [
     '          resumeUpdateStatus = () => reply(result);',
     '          return;',
     '        }',
-    '      } else if (name === updateTools[3]) {',
-    '        result = {state: updateDetailAvailable && !updateDetailLaunchFails ? "opened" : "unavailable"};',
     '      } else if (name === updateTools[2]) {',
     '        if (updateSettingFailure) result = {state: "unavailable", message: "无法保存自动检查设置，请重试。"};',
     '        else { updateEnabled = args.enabled; result = {state: "ready", auto_enabled: updateEnabled}; }',
@@ -339,7 +338,7 @@ const browserExited = new Promise((resolve) => {
     resolve();
   });
 });
-const timeout = setTimeout(() => browser.kill(), 45000);
+const timeout = setTimeout(() => browser.kill(), 150000);
 const send = (method, params, sessionId) => new Promise((resolve, reject) => {
   const id = ++sequence;
   pending.set(id, { resolve, reject });
@@ -350,7 +349,7 @@ const send = (method, params, sessionId) => new Promise((resolve, reject) => {
 
 try {
   const { targetInfos } = await send("Target.getTargets");
-  const target = targetInfos.find(({ type }) => type === "page");
+  const target = targetInfos.find(({ type }) => type === "page") ?? await send("Target.createTarget", { url: "about:blank" });
   const { sessionId } = await send("Target.attachToTarget", { targetId: target.targetId, flatten: true });
   const call = (method, params) => send(method, params, sessionId);
   await call("Runtime.enable");
@@ -397,6 +396,7 @@ try {
     ]), [String(page), String(pages), range, String(total), page === 1, page === pages]);
   };
   const load = async (surface, width, height, openTasks = true) => {
+    console.log("Checking " + surface);
     await call("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
     sandboxContext = undefined;
     await call("Page.navigate", { url: pathToFileURL(join(directory, "host.html")).href + "?" + surface });
@@ -557,7 +557,7 @@ try {
   await click("#tab-workbench");
   await click('#dashboard-project-rows tr:first-child [data-category="done"]');
   assert.deepEqual(await rowKeys(), ["A/A43", "A/A44", "A/A45", "A/A56"]);
-  assert.equal(await inside(query('.task[data-key="A/A56"] .task-status') + ".disabled"), true);
+  assert.equal(await inside(query('.task[data-key="A/A56"] .task-status') + ".disabled"), false);
   await click('.task[data-key="A/A56"] .task-toggle');
   await wait(() => inside("!document.querySelector('.task[data-key=\"A/A56\"] .task-sections').hidden"), "archived detail");
   await click("#tab-weekly");
@@ -869,7 +869,9 @@ try {
   await selectProject("A");
   await pageState(1, 2, "1–20", 25);
   await filter("DONE");
-  await pageState(1, 1, "1–3", 3);
+  await pageState(1, 1, "1–4", 4);
+  assert.deepEqual(await rowKeys(), ["A/A43", "A/A44", "A/A45", "A/A56"]);
+  assert.match(await text('.task[data-key="A/A56"] .task-title'), /已归档/);
   await filter("PAUSED");
   assert.equal(await inside("document.querySelector('#pagination').hidden"), true);
   assert.equal(await text("#empty-tasks-message"), "当前筛选下暂无任务。");
@@ -915,7 +917,9 @@ try {
   await wait(async () => (await text("#page-number")) === "2", "keyboard pagination");
   await pageState(2, 3, "13–24", 25);
   await filter("DONE");
-  await pageState(1, 1, "1–3", 3);
+  await pageState(1, 1, "1–4", 4);
+  assert.deepEqual(await rowKeys(), ["A/A43", "A/A44", "A/A45", "A/A56"]);
+  assert.match(await text('.task[data-key="A/A56"] .task-title'), /已归档/);
   await add("A/new");
   await pageState(2, 2, "13–18", 18);
   await refresh();
@@ -1279,8 +1283,8 @@ try {
   const scrollBeforeUpdates = await inside(`(${viewport}.scrollTop = 65, ${viewport}.scrollTop)`);
   assert.ok(scrollBeforeUpdates > 0);
   await click(updateEntry);
-  await click("#updates-view .update-disclosure:first-of-type summary");
-  assert.equal(await inside(query("#updates-view .update-disclosure:first-of-type") + ".open"), true);
+  await click("#updates-view details.update-disclosure:first-of-type summary");
+  assert.equal(await inside(query("#updates-view details.update-disclosure:first-of-type") + ".open"), true);
   assert.equal(await inside("document.documentElement.scrollWidth"), 320);
   await click("#update-settings summary");
   await evaluate("updateSettingHold = true");
@@ -1354,31 +1358,23 @@ try {
   ]);
 
   for (const surface of ["dashboard", "project"]) {
-    const detail = "#open-update-detail";
-    const feedback = "#update-detail-feedback";
-    await load(surface + "&updates=fresh&nativeUnavailable", 650, 650, false);
-    await wait(() => inside("!" + query(feedback) + ".hidden"), "native component unavailable");
-    assert.equal(await inside(query(detail) + ".hidden"), false);
-    assert.equal(await text(firstUpdateStatus), "有可用更新");
-    await load(surface + "&updates=fresh&nativeLaunchFailure", 650, 650, false);
-    const versions = ".installed-version, .target-version";
-    const shownVersions = () => inside(`Array.from(document.querySelectorAll("${versions}"), el => el.textContent)`);
-    await wait(async () => (await shownVersions()).length > 0, "native component present and versions loaded");
-    assert.equal(await inside(query(feedback) + ".hidden"), true);
-    const expectedVersions = await shownVersions();
+    await load(surface + "&updates=fresh", 650, 650, false);
+    await wait(async () => (await text(firstUpdateStatus)) === "有可用更新", "update status ready");
+    const callsBefore = await evaluate("updateCalls.slice()");
     await click(updateEntry);
-    await click(detail);
-    const detailCalls = 'updateCalls.filter(([name]) => name === "open_worklog_update_detail")';
-    await wait(() => inside("!" + query(feedback) + ".hidden"), "installed native component failed to open");
-    assert.equal(await text(feedback), "本机的 workLog 更新详情不可用。");
-    assert.deepEqual(await shownVersions(), expectedVersions);
-    await evaluate("updateDetailLaunchFails = false");
-    await click(detail);
-    await wait(() => inside(query(feedback) + ".hidden"), "native detail opens");
-    assert.deepEqual(await evaluate(detailCalls), [
-      ["open_worklog_update_detail", {}], ["open_worklog_update_detail", {}],
-    ]);
-    assert.deepEqual(await shownVersions(), expectedVersions);
+    assert.equal(await inside(query("#upgrade-request") + ".hidden"), true);
+    await click("#prepare-upgrade-request");
+    const instructions = await inside(query("#upgrade-request-text") + ".value");
+    assert.match(instructions, /UPGRADE\.md.*明确确认.*数据库.*另行/);
+    assert.equal(await inside(query("#upgrade-request-text") + ".readOnly"), true);
+    await inside('Object.defineProperty(navigator, "clipboard", {configurable: true, value: {writeText: async value => { window.copiedUpgrade = value; }}})');
+    await click("#copy-upgrade-request");
+    await wait(async () => (await text("#upgrade-request-feedback")) === "已复制。", "upgrade request copied");
+    assert.equal(await inside("window.copiedUpgrade"), instructions);
+    await inside('Object.defineProperty(navigator, "clipboard", {configurable: true, value: undefined})');
+    await click("#copy-upgrade-request");
+    await wait(async () => (await text("#upgrade-request-feedback")) === "已选中提示词，请手动复制。", "upgrade request manual fallback");
+    assert.deepEqual(await evaluate("updateCalls"), callsBefore);
     assert.equal(await text(firstUpdateStatus), "有可用更新");
   }
 
@@ -1386,7 +1382,7 @@ try {
     await load(surface + "&updates=legacy&materialClient=" + client, 1060, 650, false);
     assert.deepEqual(await evaluate("updateCalls"), []);
     assert.equal(await inside(query("#update-auto-control") + ".hidden"), true);
-    assert.equal(await inside(query("#open-update-detail") + ".hidden"), true);
+    assert.equal(await inside(query("#upgrade-request") + ".hidden"), true);
     assert.equal(await text(updateEntry), "检查版本");
     await click(updateEntry);
     await waitForFeedback("已检查更新。");

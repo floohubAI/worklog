@@ -1,6 +1,6 @@
 {
   "name": "worklog-opencode-gui",
-  "version": "0.5.0",
+  "version": "0.5.2",
   "description": "workLog Dashboard and project tasks for OpenCode Desktop",
   "repository": {
     "type": "git",
@@ -8,7 +8,7 @@
     "directory": "gui/opencode"
   },
   "keywords": ["opencode-plugin", "opencode-desktop", "worklog"],
-  "exports": { "./gui-experimental": "./gui-experimental.cjs" },
-  "files": ["gui-experimental.cjs", "README.md"],
+  "exports": { ".": "./server.mjs", "./gui-experimental": "./gui-experimental.cjs" },
+  "files": ["gui-experimental.cjs", "server.mjs", "README.md"],
   "scripts": { "test": "node --test test_gui.cjs" }
 }

@@ -10,6 +10,8 @@ import unittest
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
+from test_context import write_historical_relay
+
 import worklog_daily as daily
 import worklog_schedule as schedule
 import worklog_weekly as weekly
@@ -101,7 +103,10 @@ class DailyTests(unittest.TestCase):
             with patch("worklog_store.timestamp", return_value=when.isoformat()), closing(
                     connect(project_db(self.root), "rw")) as db, db:
                 db.execute("BEGIN IMMEDIATE")
-                return write_request(db, self.project, command, {**identity, "operation_id": operation, **fields})
+                request = {**identity, "operation_id": operation, **fields}
+                if command in ("claim", "checkpoint", "handoff"):
+                    return write_historical_relay(db, self.project, command, request, when.isoformat())
+                return write_request(db, self.project, command, request)
 
         write(start - timedelta(seconds=1), "task-create", "previous", title="昨天")
         task = write(start, "task-create", "add", title="今天", priority="p1")["task"]
@@ -120,6 +125,38 @@ class DailyTests(unittest.TestCase):
         self.assertEqual(snapshot["totals"]["advanced"]["p1"], 1)
         self.assertEqual(snapshot["totals"]["records"], 2)
         self.assertEqual(snapshot["totals"], weekly.collect_projects(self.registry, start, end)[2])
+
+    def test_historical_read_limits_project_rows_and_totals_to_the_requested_scope(self):
+        self.configure("Etc/UTC")
+        other = self.home / "另一个日报项目"
+        other.mkdir()
+        other_database = project_db(other)
+        other_project = initialize(other_database, {"name": "另一个日报项目"})[0]
+        registry = weekly.read_json(self.registry, {})
+        registry["projects"].append({"path": str(other), "project_id": other_project["project_id"]})
+        weekly.save_json(self.registry, registry)
+        day = date(2026, 12, 2)
+        end = at("2026-12-03T01:00:00+00:00")
+        with patch("worklog_store.timestamp", return_value="2026-12-02T01:00:00.000000+00:00"), closing(
+                connect(other_database, "rw")) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            write_request(db, other_project, "task-create", {
+                **{key: other_project[key] for key in ("project_id", "data_generation")},
+                "operation_id": "another", "title": "其他项目的任务",
+            })
+        self.run_daily(end)
+        path = daily.snapshot_path(self.directory, day)
+        original = path.read_bytes()
+        all_projects = weekly.get_report("daily", day.isoformat(), directory=self.directory)
+        self.assertEqual(all_projects["snapshot"]["totals"]["created"]["unset"], 1)
+        one_project = weekly.get_report("daily", day.isoformat(), directory=self.directory,
+                                       project_ids=[self.project["project_id"]])
+        self.assertEqual(one_project["state"], "saved")
+        self.assertEqual([item["id"] for item in one_project["snapshot"]["projects"]], [self.project["project_id"]])
+        self.assertEqual(one_project["snapshot"]["totals"], weekly.empty_totals())
+        self.assertEqual(one_project["snapshot"]["missingProjects"], [])
+        self.assertEqual(weekly.get_report("daily", "2026-10-01", directory=self.directory)["state"], "no_snapshot")
+        self.assertEqual(path.read_bytes(), original)
 
     def test_regular_recovery_before_and_after_deadline_prunes_only_past_daily_files(self):
         self.configure("Etc/UTC", 8, 30)

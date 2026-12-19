@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 from test_context import CLI, ContextCase, invoke, progress
 import worklog_followup as followup
-from worklog_followup import END, INSTRUCTIONS, START, config_transaction, status_in_config
+from worklog_followup import END, INSTRUCTIONS, LEGACY_INSTRUCTIONS, START, config_transaction, status_in_config
 from worklog_store import WorklogError, connect, initialize, project_db
 
 
@@ -266,6 +266,9 @@ class FollowupTest(ContextCase):
         path = self.project / "AGENTS.md"
         for malformed in (
                 START + b"\nold stuff\n", END + b"\n" + INSTRUCTIONS, START + b"\narbitrary\n" + END,
+                INSTRUCTIONS + b"\n" + LEGACY_INSTRUCTIONS,
+                LEGACY_INSTRUCTIONS.replace(b"binding and local permission.", b"binding and permission."),
+                b"```markdown\n" + LEGACY_INSTRUCTIONS + b"```\n",
                 b"```markdown\n" + INSTRUCTIONS + b"```\n", b"~~~\n" + INSTRUCTIONS + b"~~~\n",
                 b"<!--\n" + INSTRUCTIONS, b"<pre>\n" + INSTRUCTIONS + b"</pre>\n",
                 b"```\nexample\n", b"text \xff", b"\xff\n" + INSTRUCTIONS):

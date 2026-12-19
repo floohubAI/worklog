@@ -1,21 +1,26 @@
 """Per-user follow-up permission and exact work directory bindings."""
 
-from contextlib import closing, contextmanager, nullcontext
+from contextlib import ExitStack, closing, contextmanager, nullcontext
+import hashlib
+import json
 import os
 from pathlib import Path
 import re
 import sqlite3
 import stat
 import sys
-from tempfile import TemporaryDirectory
+from tempfile import NamedTemporaryFile, TemporaryDirectory
+from uuid import UUID, uuid4
 
-from worklog_context import record
-from worklog_projects import canonical_root, read_identity, read_registry, registry_path
-from worklog_store import WorklogError, connect, metadata, project_db, require_project, require_project_id
+from worklog_projects import canonical_root, read_identity, read_registry, registered_projects, registry_path
+from worklog_update_guard import business_write, require_business_writes_enabled
+from worklog_store import (
+    json_text, WorklogError, connect, project_db, require_project, require_project_id, schema_version, unique_keys,
+)
 
 START = b"<!-- workLog:followup:start -->"
 END = b"<!-- workLog:followup:end -->"
-INSTRUCTIONS = b"\n".join((
+LEGACY_INSTRUCTIONS = b"\n".join((
     START,
     b"## workLog follow-up",
     b"",
@@ -27,6 +32,47 @@ INSTRUCTIONS = b"\n".join((
     END,
     b"",
 ))
+PREVIOUS_INSTRUCTIONS = b"\n".join((
+    START,
+    b"## workLog follow-up",
+    b"",
+    b"Load the installed workLog Skill and follow its ordinary chat instructions.",
+    b"Use the native worklog tool in OpenCode. In Codex and DeepSeek Harness, use",
+    b'`python3 -B "<skill directory>/scripts/worklog.py"` with the loaded SKILL.md directory.',
+    b"Run the Skill's separate release check, then check this directory's binding, permission",
+    b"and native chat session. Follow up on new decisions before implementation and",
+    b"use the Skill's confirmation workflow to save them. Task completion requires",
+    b"explicit confirmation.",
+    END,
+    b"",
+))
+PROPOSAL_INSTRUCTIONS = b"\n".join((
+    START,
+    b"## workLog follow-up",
+    b"",
+    b"Load the installed workLog Skill and follow its ordinary chat instructions.",
+    b"Use the native worklog tool in OpenCode. In Codex and DeepSeek Harness, use",
+    b'`python3 -B "<skill directory>/scripts/worklog.py"` with the loaded SKILL.md directory.',
+    b"Run the Skill's release check on first use. Check the binding, permission and",
+    b"native session for new outcomes, save requests, scope clarifications and replies",
+    b"to displayed proposals. Check before preparing or saving.",
+    b"For advice, discussion and repetition without a new outcome, answer in chat.",
+    b"Read only the relevant records if asked about saved work. Follow the Skill's",
+    b"confirmation workflow for new decisions. Task completion requires explicit confirmation.",
+    END,
+    b"",
+))
+INSTRUCTIONS = b"\n".join((
+    START,
+    b"## workLog follow-up",
+    b"",
+    b"Load the installed workLog Skill. Keep the actual chat directory as the working directory.",
+    b'Run `python3 -B "<skill directory>/scripts/worklog.py" --chat followup_get` to check the binding.',
+    b"Use the loaded Skill and its public CLI for every workLog chat action.",
+    b"Follow the Skill's instruction and confirmation rules before saving.",
+    END,
+    b"",
+))
 STALE_BINDING = {
     "invalid_project_path", "not_initialized", "project_not_registered",
     "project_mismatch", "generation_mismatch", "work_directory_changed",
@@ -35,7 +81,16 @@ SESSION_VARIABLES = {
     "codex": "CODEX_THREAD_ID",
     "opencode": "OPENCODE_SESSION_ID",
     "dsh": "DSH_SESSION_ID",
+    "agy": "ANTIGRAVITY_CONVERSATION_ID",
 }
+ROOT_SESSION_VARIABLES = {
+    "codex": "CODEX_SESSION_ID",
+    "agy": "ANTIGRAVITY_ROOT_CONVERSATION_ID",
+}
+CONFIG_ID_UNSET = object()
+CONFIG_VERSION_TOKEN = re.compile(r"[0-9a-f]{32}\Z")
+AUTHORIZATION_FIELDS = ("project_id", "data_generation")
+BINDING_TARGET_FIELDS = ("project_path", "project_id", "data_generation", "work_device", "work_inode")
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 RAW_HTML = re.compile(r"^ {0,3}<(pre|script|style|textarea)(?:[\s>]|$)", re.IGNORECASE)
 HTML_DELIMITERS = (("<!--", "-->"), ("<?", "?>"), ("<![cdata[", "]]>"), ("<!", ">"))
@@ -45,12 +100,96 @@ def config_path():
     return registry_path().with_name("followup.sqlite3")
 
 
+def config_file_id(path):
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return None
+    if not stat.S_ISREG(info.st_mode):
+        raise WorklogError("invalid_followup_config", "Follow-up configuration must be a regular file.",
+                           path=str(path))
+    return directory_id(info)
+
+
+def require_config_file(path, expected):
+    if config_file_id(path) != expected:
+        raise WorklogError("invalid_followup_config", "Follow-up configuration changed during the operation.",
+                           path=str(path))
+
+
+def config_format_path(path):
+    return path.with_name("followup-format")
+
+
+def read_config_format(path):
+    marker = config_format_path(path)
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    try:
+        with os.fdopen(os.open(marker, flags), "rb") as source:
+            if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
+                raise ValueError("Format marker must be a regular file.")
+            return source.read(128)
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as exc:
+        raise WorklogError("invalid_followup_config", "Cannot read the follow-up configuration format marker.",
+                           path=str(marker)) from exc
+
+
+def config_format_value(file_id, phase):
+    return f"2 {phase} {file_id[0]} {file_id[1]}\n".encode("ascii")
+
+
+def write_config_format(path, marker):
+    output = NamedTemporaryFile(dir=path.parent, prefix=".followup-format-", delete=False)
+    temporary = Path(output.name)
+    try:
+        with output:
+            output.write(marker)
+            output.flush()
+            os.fsync(output.fileno())
+        os.replace(temporary, config_format_path(path))
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def require_config_format(db, path, file_id, *, migrating=False):
+    version = schema_version(db)
+    marker = read_config_format(path)
+    # The marker remains separate from the SQLite file so restoring an old
+    # version 1 copy cannot silently reinstate a revoked grant.
+    expected = {1: None, 2: config_format_value(file_id, "ready")}
+    pending = migrating and marker == config_format_value(file_id, "migrating")
+    if version not in expected or (marker != expected[version] and not pending):
+        raise WorklogError("invalid_followup_config", "Follow-up configuration format is inconsistent or incomplete.",
+                           path=str(path))
+    authorizations = AUTHORIZATION_FIELDS
+    bindings = ("work_dir", *BINDING_TARGET_FIELDS)
+    if version == 2:
+        authorizations += ("enabled", "authorization_version")
+        bindings += ("binding_version",)
+    auth_columns = {row["name"] for row in db.execute("PRAGMA table_info(authorizations)")}
+    binding_columns = {row["name"] for row in db.execute("PRAGMA table_info(directory_bindings)")}
+    if auth_columns != set(authorizations) or binding_columns != set(bindings):
+        raise WorklogError("invalid_followup_config", "Follow-up configuration columns do not match its version.",
+                           path=str(path))
+
+
 @contextmanager
-def config_transaction(*, writing=False, create=True):
+def config_transaction(*, writing=False, create=True, expected_id=CONFIG_ID_UNSET, migrating=False):
     """Hold the write lock through any dependent project record commit."""
     path = config_path()
+    changing = writing and (create or migrating)
+    if changing:
+        require_business_writes_enabled()
     try:
-        if writing and create:
+        found = config_file_id(path)
+        if expected_id is not CONFIG_ID_UNSET and found != expected_id:
+            require_config_file(path, expected_id)
+        if found is None and read_config_format(path) is not None:
+            raise WorklogError("invalid_followup_config", "The versioned follow-up configuration is missing.",
+                               path=str(path))
+        if found is None and writing and create:
             path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             try:
                 fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
@@ -58,27 +197,28 @@ def config_transaction(*, writing=False, create=True):
                 pass
             else:
                 os.close(fd)
-        try:
-            mode = path.lstat().st_mode
-        except FileNotFoundError:
-            if writing and create:
-                raise
-            db = None
-        else:
-            if not stat.S_ISREG(mode):
-                raise WorklogError("invalid_followup_config", "Follow-up configuration must be a regular file.",
+            found = config_file_id(path)
+            if found is None:
+                raise WorklogError("invalid_followup_config", "Follow-up configuration disappeared during setup.",
                                    path=str(path))
-            db = connect(path, "rw" if writing else "ro")
+        db = connect(path, "rw" if writing else "ro") if found is not None else None
     except OSError as exc:
         raise WorklogError("followup_config_failed", "Cannot open the local follow-up configuration.",
                            path=str(path), reason=str(exc)) from exc
     if db is None:
         yield None
         return
-    with closing(db), db:
+    with ExitStack() as update_guard, closing(db), db:
+        require_config_file(path, found)
         db.execute("BEGIN IMMEDIATE" if writing else "BEGIN")
-        version = db.execute("PRAGMA user_version").fetchone()[0]
+        if changing:
+            update_guard.enter_context(business_write())
+        require_config_file(path, found)
+        version = schema_version(db)
         if version == 0 and not db.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone():
+            if read_config_format(path) is not None:
+                raise WorklogError("invalid_followup_config", "The versioned follow-up configuration is empty.",
+                                   path=str(path))
             # A concurrent first writer may have reserved the file but not committed its schema.
             if not (writing and create):
                 yield None
@@ -89,10 +229,119 @@ def config_transaction(*, writing=False, create=True):
                        " project_path TEXT NOT NULL, project_id TEXT NOT NULL, data_generation TEXT NOT NULL,"
                        " work_device INTEGER NOT NULL, work_inode INTEGER NOT NULL)")
             db.execute("PRAGMA user_version = 1")
-        elif version != 1:
-            raise WorklogError("invalid_followup_config", "Unsupported follow-up configuration format.",
-                               path=str(path))
+        require_config_format(db, path, found, migrating=migrating)
         yield db
+        # Dependent project saves and migration check identity at their own
+        # commit boundary. A post-commit check could obscure their result.
+        if expected_id is CONFIG_ID_UNSET:
+            require_config_file(path, found)
+
+
+def migrate_config(*, before_upgrade=None, after_upgrade=None):
+    """Upgrade the installed configuration and capture its new version under the migration lock."""
+    path = config_path()
+    file_id = config_file_id(path)
+    with config_transaction(writing=True, create=False, expected_id=file_id, migrating=True) as db:
+        if db is None:
+            return
+        marker = read_config_format(path)
+        ready = config_format_value(file_id, "ready")
+        if marker == ready:
+            return
+        pending = config_format_value(file_id, "migrating")
+        upgraded = None
+        if schema_version(db) == 1:
+            if before_upgrade:
+                before_upgrade(db)
+            if marker is None:
+                write_config_format(path, pending)
+            try:
+                db.execute("ALTER TABLE authorizations ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1"
+                           " CHECK (enabled IN (0,1))")
+                db.execute("ALTER TABLE authorizations ADD COLUMN authorization_version TEXT NOT NULL DEFAULT ''")
+                db.execute("ALTER TABLE directory_bindings ADD COLUMN binding_version TEXT NOT NULL DEFAULT ''")
+                db.execute("UPDATE authorizations SET authorization_version = lower(hex(randomblob(16)))")
+                db.execute("UPDATE directory_bindings SET binding_version = lower(hex(randomblob(16)))")
+                db.execute(
+                    "INSERT OR IGNORE INTO authorizations (project_id, data_generation, enabled, authorization_version)"
+                    " SELECT project_id, data_generation, 0, lower(hex(randomblob(16)))"
+                    " FROM directory_bindings GROUP BY project_id, data_generation"
+                )
+                db.execute("PRAGMA user_version = 2")
+                require_config_file(path, file_id)
+                require_config_format(db, path, file_id, migrating=True)
+                if after_upgrade:
+                    upgraded = after_upgrade(db)
+                db.commit()
+            except (OSError, sqlite3.Error, WorklogError):
+                # Clear the pending mark only when this transaction is still
+                # able to roll back. A possibly committed migration is retried
+                # explicitly on the same database and never reopened as v1.
+                if db.in_transaction and config_file_id(path) == file_id and read_config_format(path) == pending:
+                    config_format_path(path).unlink()
+                raise
+        require_config_file(path, file_id)
+        write_config_format(path, ready)
+        return upgraded
+
+
+def read_restore_state(db_path, project):
+    """Read and validate the project-wide marker without creating it."""
+    path = db_path.resolve().with_name("restore-state.json")
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    try:
+        with os.fdopen(os.open(path, flags), "rb") as source:
+            if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
+                raise ValueError("Marker must be a regular file.")
+            state = json.load(source, object_pairs_hook=unique_keys)
+        version = state["restore_version"]
+        if (set(state) != {"project_id", "data_generation", "restore_version", "state"}
+                or any(state[key] != project[key] for key in ("project_id", "data_generation"))
+                or not isinstance(version, str) or str(UUID(version)) != version
+                or state["state"] not in ("restoring", "ready")):
+            raise ValueError("Restore marker fields or project identity are invalid.")
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError, TypeError, KeyError, RecursionError) as exc:
+        raise WorklogError("invalid_restore_state", "Check the project's restore state before writing.",
+                           path=str(path)) from exc
+    return state
+
+
+def read_restore_version(db_path, project):
+    state = read_restore_state(db_path, project)
+    if state is None:
+        return None
+    if state["state"] == "restoring":
+        raise WorklogError("project_restoring", "The project is being restored. Wait for recovery before writing.")
+    return state["restore_version"]
+
+
+def require_restore_authority(restore_version, requested_version):
+    if restore_version != requested_version:
+        raise WorklogError("restore_version_changed", "Read the current restore version before starting a new operation.")
+
+
+def database_file_id(path):
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or path.resolve(strict=True) != path:
+        raise WorklogError("project_file_changed", "Use the original project database path without file aliases.")
+    return directory_id(info)
+
+
+def require_database_file(path, expected):
+    try:
+        actual = database_file_id(path)
+    except OSError as exc:
+        raise WorklogError("project_file_changed", "The project database path changed before commit.") from exc
+    if actual != expected:
+        raise WorklogError("project_file_changed", "The project database path changed before commit.")
+
+
+def require_database_target(path, project, file_id, restored_version):
+    require_database_file(path, file_id)
+    if read_restore_version(path, project) != restored_version:
+        raise WorklogError("restore_version_changed", "The project was restored. Read the project again before writing.")
 
 
 def work_root(path):
@@ -219,19 +468,25 @@ def instruction_state(path):
             raise WorklogError("invalid_followup_instructions", "Close the Markdown code or HTML block in AGENTS.md.",
                                path=str(path))
         return content, info, False
-    managed = INSTRUCTIONS.decode().splitlines()
-    if content.count(START) == 1 and content.count(END) == 1 and managed[0] in lines:
-        start = lines.index(managed[0])
-        if ((start == 0 or not lines[start - 1].strip()) and lines[start:start + len(managed)] == managed
-                and not unfinished_markdown_block(lines[:start])):
-            return content, info, True
+    marker = START.decode()
+    if content.count(START) == 1 and content.count(END) == 1 and marker in lines:
+        start = lines.index(marker)
+        if (start == 0 or not lines[start - 1].strip()) and not unfinished_markdown_block(lines[:start]):
+            for instructions in (INSTRUCTIONS, PROPOSAL_INSTRUCTIONS, PREVIOUS_INSTRUCTIONS, LEGACY_INSTRUCTIONS):
+                managed = instructions.decode().splitlines()
+                if lines[start:start + len(managed)] == managed:
+                    return content, info, True
     raise WorklogError("invalid_followup_instructions", "AGENTS.md needs one intact workLog section outside Markdown code or HTML blocks.",
                        path=str(path))
 
 
 def describe_instructions(path):
     try:
-        return {"instructions_ready": instruction_state(path)[2]}
+        content, _, ready = instruction_state(path)
+        template = "missing"
+        if ready:
+            template = "current" if INSTRUCTIONS.rstrip(b"\n") in content.replace(b"\r\n", b"\n") else "legacy"
+        return {"instructions_ready": ready, "instructions_template": template}
     except (OSError, WorklogError) as exc:
         return {"instructions_ready": False, "instructions_error": str(exc)}
 
@@ -287,7 +542,7 @@ def copy_instruction_permissions(path, output, info):
         os.close(source)
 
 
-def write_instruction_file(path, content, info, work_fd, expected):
+def write_instruction_file(path, content, info, work_fd, expected, *, replace=False):
     newline = b"\r\n" if b"\r\n" in content else b"\n"
     separator = b""
     if content and not content.endswith(newline * 2):
@@ -296,7 +551,7 @@ def write_instruction_file(path, content, info, work_fd, expected):
     with TemporaryDirectory(prefix=".worklog-agents-", dir=path.parent) as staging:
         temporary = Path(staging) / path.name
         with temporary.open("xb") as output:
-            output.write(content + separator + INSTRUCTIONS.replace(b"\n", newline))
+            output.write(content if replace else content + separator + INSTRUCTIONS.replace(b"\n", newline))
             output.flush()
             if info is not None:
                 copy_instruction_permissions(path, output, info)
@@ -331,12 +586,12 @@ def binding_for(db, work_dir, expected):
         return None
     exact = None
     for binding in db.execute(
-            "SELECT work_dir, project_path, project_id, data_generation, work_device, work_inode"
+            "SELECT *"
             " FROM directory_bindings WHERE work_dir = ? OR (work_device = ? AND work_inode = ?)"
             " ORDER BY (work_dir = ?) DESC", (work_dir, *expected, work_dir)):
         if binding["work_dir"] == work_dir:
             exact = binding
-            if tuple(binding)[-2:] == expected:
+            if (binding["work_device"], binding["work_inode"]) == expected:
                 return binding
         else:
             try:
@@ -354,10 +609,21 @@ def bound_project(work_dir, binding):
     return project
 
 
-def check_binding(db, work_dir, target):
+def binding_target(binding):
+    return tuple(binding[field] for field in BINDING_TARGET_FIELDS)
+
+
+def check_binding(db, work_dir, target, replace_binding=None):
     binding = binding_for(db, work_dir, target[-2:])
-    if binding is None or tuple(binding)[1:] == target:
+    if binding is None:
+        if replace_binding is not None:
+            raise WorklogError("followup_binding_conflict", "The binding displayed for replacement no longer exists.")
         return binding
+    current = binding_target(binding)
+    if current == target or replace_binding is not None and current[:3] == replace_binding:
+        return binding
+    if replace_binding is not None:
+        raise WorklogError("followup_binding_conflict", "The binding changed. Review the current binding again.")
     try:
         bound_project(work_dir, binding)
     except WorklogError as exc:
@@ -382,9 +648,17 @@ def status_in_config(db, work_dir):
         project = bound_project(work_dir, binding)
     except (OSError, sqlite3.Error, WorklogError) as exc:
         return None, {**state, "reason": "binding_invalid", "binding": dict(binding), "detail": str(exc)}
-    enabled = db.execute("SELECT 1 FROM authorizations WHERE project_id = ? AND data_generation = ?",
-                         (project["project_id"], project["data_generation"])).fetchone() is not None
+    grant = db.execute("SELECT * FROM authorizations WHERE project_id = ? AND data_generation = ?",
+                       (project["project_id"], project["data_generation"])).fetchone()
+    versioned = schema_version(db) == 2
+    enabled = grant is not None and (not versioned or bool(grant["enabled"]))
     state.update(project={"path": binding["project_path"], **project}, enabled=enabled)
+    if versioned:
+        state.update(binding_version=binding["binding_version"],
+                     authorization_version=grant["authorization_version"] if grant is not None else None)
+        if not all(isinstance(state[key], str) and CONFIG_VERSION_TOKEN.fullmatch(state[key])
+                   for key in ("binding_version", "authorization_version")):
+            return project, {**state, "reason": "configuration_version_missing"}
     state.update(describe_instructions(path))
     try:
         require_work_dir(work_dir, expected)
@@ -396,6 +670,8 @@ def status_in_config(db, work_dir):
         return project, {**state, "reason": "instructions_invalid", "detail": state["instructions_error"]}
     if not state["instructions_ready"]:
         return project, {**state, "reason": "instructions_missing"}
+    if not os.access(work_dir, os.W_OK):
+        return project, {**state, "reason": "work_directory_not_writable"}
     return project, {**state, "can_write": enabled, "reason": "ready" if enabled else "disabled"}
 
 
@@ -411,39 +687,88 @@ def status(work_dir, *, project_path=None):
     return project, result
 
 
-def require_automatic_target(config, work_dir, target):
-    bound, state = status_in_config(config, work_dir)
-    if bound is not None and state["project"]["path"] != target:
-        raise WorklogError("project_mismatch", "The work directory does not resolve to the selected management project.",
-                           expected_path=target, actual_path=state["project"]["path"])
-    if not state["can_write"]:
-        raise WorklogError("followup_not_authorized", "Automatic follow-up is unavailable for this work directory.",
+def chat_source(*, required=False):
+    """Classify the entry before looking at any business JSON."""
+    native = {client: os.environ[variable] for client, variable in SESSION_VARIABLES.items()
+              if variable in os.environ}
+    hosts = set(native)
+    if any(os.environ.get(key) for key in ("WORKLOG_CODEX_SKILL", "CODEX_SESSION_ID", "CODEX_SHELL")):
+        hosts.add("codex")
+    if os.environ.get("OPENCODE") == "1" or os.environ.get("AI_AGENT") == "opencode":
+        hosts.add("opencode")
+    if os.environ.get("DSH_SHELL") == "1" or os.environ.get("DSH_PTY_SESSION_ID"):
+        hosts.add("dsh")
+    if os.environ.get("ANTIGRAVITY_ROOT_CONVERSATION_ID"):
+        hosts.add("agy")
+    if "WORKLOG_CHAT_HOST" in os.environ:
+        hosts.add(os.environ["WORKLOG_CHAT_HOST"])
+    if not hosts and not required:
+        return None
+    if len(hosts) == len(native) == 1:
+        client, session = next(iter(native.items()))
+        if session.strip():
+            return client, session
+    raise WorklogError("invalid_followup_source", "Use the single native host session that matches the request.")
+
+
+def chat_provenance():
+    client, session_id = chat_source(required=True)
+    root_name = ROOT_SESSION_VARIABLES.get(client)
+    root = os.environ.get(root_name, "").strip() if root_name else ""
+    return {"client": client, "session_id": session_id, "root_session_id": root or None}
+
+
+def chat_project(config, work_dir, project_path=None):
+    """Read only the project authorized by the actual directory binding."""
+    project, state = status_in_config(config, work_dir)
+    if project is None:
+        raise WorklogError("followup_not_authorized", "No valid project binding in the current directory.",
                            reason=state["reason"])
-    return bound
+    root = state["project"]["path"]
+    if project_path is not None and work_root(project_path)[0] != root:
+        raise WorklogError("project_mismatch", "The selected project does not match the current directory binding.")
+    path = project_db(root)
+    return project, state, path
 
 
-def automatic_record(project_path, work_dir, request):
-    sources = [(client, session) for client, variable in SESSION_VARIABLES.items()
-               if (session := os.environ.get(variable))]
-    if len(sources) != 1:
-        raise WorklogError("invalid_followup_source", "Use the single native host session that matches the request.")
-    return automatic_record_from_host(project_path, work_dir, request, sources[0])
+def affected_bindings(project_path, project_id):
+    root = canonical_root(project_path)
+    with config_transaction() as config:
+        if config is None:
+            return []
+        return [row["work_dir"] for row in config.execute(
+            "SELECT work_dir FROM directory_bindings WHERE project_path = ? AND project_id = ? ORDER BY work_dir",
+            (root, project_id),
+        )]
 
 
-def automatic_record_from_host(project_path, work_dir, request, host_source):
-    if host_source != (request.get("client"), request.get("session_id")):
-        raise WorklogError("invalid_followup_source", "Use the single native host session that matches the request.")
-    target, _ = work_root(project_path)
-    with config_transaction(writing=True, create=False) as config:
-        require_automatic_target(config, work_dir, target)
-        with closing(connect(project_db(target), "rw")) as db, db:
-            db.execute("BEGIN IMMEDIATE")
-            # The project lock may have blocked while the workspace or its instructions changed.
-            bound = require_automatic_target(config, work_dir, target)
-            project = metadata(db)
-            require_project(project, bound["project_id"], bound["data_generation"])
-            return project, record(db, project, request, automatic=True)
+def chat_versions(config, state, path, project, source):
+    """Bind a read to actual local identities and the session; the token grants no permission."""
+    def digest(value):
+        return hashlib.sha256(json_text(value).encode()).hexdigest()
 
+    work_dir, work_id = work_root(state["work_dir"])
+    binding = digest([source["client"], source["session_id"], work_dir, work_id,
+                      state.get("binding_version"), config_file_id(config_path()), str(path),
+                      project["project_id"], project["data_generation"], database_file_id(path),
+                      read_restore_version(path, project)])
+    grant = digest([schema_version(config), state["enabled"], state.get("authorization_version")])
+    return binding + "." + grant
+
+
+def require_chat_versions(config, state, path, project, source, token, *, automatic):
+    current = chat_versions(config, state, path, project, source)
+    if current.partition(".")[0] != token.partition(".")[0]:
+        raise WorklogError("work_directory_changed", "Project or binding changed. Read it again before saving.")
+    if automatic and current != token:
+        raise WorklogError("followup_not_authorized", "Automatic authorization changed. Read it again before saving.")
+    if state["reason"] != "ready" and (automatic or state["reason"] != "disabled"):
+        raise WorklogError("followup_not_authorized", "This directory cannot save these records.", reason=state["reason"])
+    if any(entry["status"] == "duplicate_project" for entry in
+           registered_projects(registry_path(), project_id=project["project_id"])):
+        raise WorklogError("project_mismatch", "Multiple registered directories have this project identity.",
+                           reason="duplicate_project")
+    return current
 
 def preview(project_path, work_dir):
     work_dir, _ = work_root(work_dir)
@@ -454,7 +779,29 @@ def preview(project_path, work_dir):
                      "instructions_path": str(path), **describe_instructions(path)}
 
 
-def apply(project_path, work_dir, project_id, data_generation, *, write_instructions, enable):
+def save_authorization(db, project_id, data_generation, enabled):
+    if schema_version(db) == 1:
+        if enabled:
+            return db.execute("INSERT OR IGNORE INTO authorizations VALUES (?, ?)",
+                              (project_id, data_generation)).rowcount != 0
+        return db.execute("DELETE FROM authorizations WHERE project_id = ? AND data_generation = ?",
+                          (project_id, data_generation)).rowcount != 0
+    if not enabled:
+        return db.execute(
+            "UPDATE authorizations SET enabled = 0, authorization_version = ?"
+            " WHERE project_id = ? AND data_generation = ? AND enabled = 1",
+            (uuid4().hex, project_id, data_generation),
+        ).rowcount != 0
+    return db.execute(
+        "INSERT INTO authorizations (project_id, data_generation, enabled, authorization_version)"
+        " VALUES (?, ?, 1, ?) ON CONFLICT (project_id, data_generation) DO UPDATE"
+        " SET enabled = 1, authorization_version = excluded.authorization_version"
+        " WHERE authorizations.enabled = 0",
+        (project_id, data_generation, uuid4().hex),
+    ).rowcount != 0
+
+
+def apply(project_path, work_dir, project_id, data_generation, *, write_instructions, enable, replace_binding=None):
     if not (write_instructions or enable):
         raise WorklogError("invalid_input", "Select --write-instructions, --enable, or both.")
     work_dir, expected = work_root(work_dir)
@@ -469,22 +816,33 @@ def apply(project_path, work_dir, project_id, data_generation, *, write_instruct
     result = {"work_dir": work_dir, "project": {"path": project_path, **project},
               "instructions_path": str(path), "steps": steps}
     failed_step = "instructions" if write_instructions else "authorization"
+    require_business_writes_enabled()
     try:
         lock = locked_work_dir(work_dir, expected) if write_instructions else nullcontext()
-        with lock as work_fd:
+        with business_write(), lock as work_fd:
             if write_instructions:
                 # Detect a valid conflicting binding before restoring or appending shared instructions.
                 failed_step = "binding"
                 try:
                     with config_transaction() as db:
-                        check_binding(db, work_dir, target)
+                        check_binding(db, work_dir, target, replace_binding)
                 except (OSError, sqlite3.Error, WorklogError) as exc:
                     if isinstance(exc, WorklogError) and exc.code == "followup_binding_conflict":
                         raise
                     # Shared instructions can be completed even when the local config needs repair.
                 failed_step = "instructions"
                 content, info, ready = instruction_state(path)
-                if not ready:
+                if ready:
+                    previous = next((old for old in (PROPOSAL_INSTRUCTIONS, PREVIOUS_INSTRUCTIONS, LEGACY_INSTRUCTIONS)
+                                     if old.rstrip(b"\n") in content.replace(b"\r\n", b"\n")), None)
+                    if previous:
+                        newline = b"\r\n" if b"\r\n" in content else b"\n"
+                        old = previous.rstrip(b"\n").replace(b"\n", newline)
+                        current = INSTRUCTIONS.rstrip(b"\n").replace(b"\n", newline)
+                        replacement = content.replace(old, current, 1)
+                        write_instruction_file(path, replacement, info, work_fd, expected, replace=True)
+                        ready = False
+                else:
                     write_instruction_file(path, content, info, work_fd, expected)
                 steps["instructions"] = "already_present" if ready else "written"
 
@@ -501,15 +859,24 @@ def apply(project_path, work_dir, project_id, data_generation, *, write_instruct
                 binding_step = "not_requested"
                 if bind:
                     require_work_dir(work_dir, expected)
-                    binding = check_binding(db, work_dir, target)
-                    if binding is None or tuple(binding)[1:] != target:
-                        db.execute("REPLACE INTO directory_bindings VALUES (?, ?, ?, ?, ?, ?)", (work_dir, *target))
+                    binding = check_binding(db, work_dir, target, replace_binding)
+                    if binding is None or binding_target(binding) != target:
+                        if schema_version(db) == 1:
+                            db.execute("REPLACE INTO directory_bindings VALUES (?, ?, ?, ?, ?, ?)", (work_dir, *target))
+                        else:
+                            db.execute("REPLACE INTO directory_bindings VALUES (?, ?, ?, ?, ?, ?, ?)",
+                                       (work_dir, *target, uuid4().hex))
+                            db.execute(
+                                "INSERT OR IGNORE INTO authorizations"
+                                " (project_id, data_generation, enabled, authorization_version)"
+                                " VALUES (?, ?, 0, ?)", (project_id, data_generation, uuid4().hex),
+                            )
                         binding_step = "saved"
                     else:
                         binding_step = "already_present"
                 if enable:
                     failed_step = "authorization"
-                    db.execute("INSERT OR IGNORE INTO authorizations VALUES (?, ?)", (project_id, data_generation))
+                    save_authorization(db, project_id, data_generation, True)
                 if bind:
                     require_work_dir(work_dir, expected)
         steps.update(binding=binding_step, authorization="enabled" if enable else "not_requested")
@@ -527,6 +894,5 @@ def disable(project_path, project_id, data_generation):
     require_project(project, project_id, data_generation)
     with config_transaction(writing=True) as db:
         require_project(read_identity(project_path), project_id, data_generation)
-        removed = db.execute("DELETE FROM authorizations WHERE project_id = ? AND data_generation = ?",
-                             (project_id, data_generation)).rowcount != 0
+        removed = save_authorization(db, project_id, data_generation, False)
     return project, {"project": {"path": project_path, **project}, "enabled": False, "revoked": removed}

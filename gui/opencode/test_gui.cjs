@@ -14,7 +14,7 @@ function element(tag) {
   return node;
 }
 
-function setup(assetReply, onBridgeProcess, useBackend = false) {
+function setup(assetReply, onBridgeProcess, useBackend = false, directoryState = {}, parentEnvironment = process.env) {
   let session;
   let updateSession;
   let cleanup;
@@ -26,18 +26,25 @@ function setup(assetReply, onBridgeProcess, useBackend = false) {
     Ipc: { define: (value) => value }, Plugin: { define: (value) => value },
   };
   const module = { exports: {} };
-  vm.runInNewContext(fs.readFileSync(`${__dirname}/gui-experimental.cjs`, "utf8"), {
+  const guiSource = fs.readFileSync(`${__dirname}/gui-experimental.cjs`, "utf8");
+  vm.runInNewContext(`${guiSource}\nmodule.runtime = { adapterEnvironment, runtimeBatch, skillRoot };`, {
     require: (id) => {
       if (id === "@opencode/plugin/gui") return sdk;
+      if (id === "node:process") return { env: parentEnvironment };
+      if (id === "node:path" && !assetReply) return {};
       if (assetReply && id === "node:fs/promises") return {
-        ...require(id), readFile: async () => JSON.stringify({ runtimeBatch: "worklog-schema5-v10" }),
+        ...require(id), readFile: async () => JSON.stringify({ runtimeBatch: "worklog-schema5-v11" }),
+        realpath: async path => directoryState[path]?.canonical ?? path,
+        stat: async path => ({ dev: 1n, ino: directoryState[path]?.deviceFile ?? 2n, isDirectory: () => true }),
       };
       if (id === "effect") return { Schema: {} };
       if (assetReply && id === "node:child_process") {
         return { execFile: (_command, args, options, callback) => {
-          if (onBridgeProcess && args[1].endsWith("/panel_bridge.py")) {
+          if (args[1].endsWith("/panel_bridge.py")) {
             return { stdin: { on() {}, end(input) {
-              const result = onBridgeProcess(JSON.parse(input), options);
+              const request = JSON.parse(input);
+              const lifecycle = request.name.startsWith("worklog_panel_");
+              const result = lifecycle ? { structuredContent: { state: "ready" } } : onBridgeProcess?.(request, options);
               queueMicrotask(() => callback(null, JSON.stringify(result ?? {})));
             } } };
           }
@@ -69,11 +76,22 @@ function setup(assetReply, onBridgeProcess, useBackend = false) {
   });
   let dashboard;
   const calls = [];
+  const snapshots = new Map();
+  const closed = [];
+  let viewSequence = 0;
   const bridge = {
-    load: async () => JSON.stringify({ html: "<head></head>", config: { version: 2 } }),
-    call: (payload) => new Promise((resolve) => calls.push({
-      ...JSON.parse(payload), settle: (data = {}) => resolve(JSON.stringify({ content: [], structuredContent: data })),
-    })),
+    load: async (payload) => {
+      const { surface, sessionId, directory } = JSON.parse(payload);
+      const hostViewId = surface === "project" ? `view-${viewSequence++}` : undefined;
+      if (hostViewId) snapshots.set(hostViewId, { sessionId, directory });
+      return JSON.stringify({ html: "<head></head>", config: { version: 2 }, hostViewId });
+    },
+    close: async (id) => { closed.push(id); snapshots.delete(id); return "{}"; },
+    call: (payload) => new Promise((resolve) => {
+      const { hostViewId, ...request } = JSON.parse(payload);
+      calls.push({ ...request, ...(snapshots.get(hostViewId) ?? { sessionId: null, directory: null }),
+        settle: (data = {}) => resolve(JSON.stringify({ content: [], structuredContent: data })) });
+    }),
   };
   let backend;
   if (assetReply) {
@@ -89,7 +107,7 @@ function setup(assetReply, onBridgeProcess, useBackend = false) {
     sessions: { current: () => session },
   });
   return {
-    backend, calls, registered, get session() { return session; },
+    backend, calls, closed, registered, runtime: module.runtime, get session() { return session; },
     get dashboard() { return dashboard; },
     change: (next) => { session = next; updateSession?.(); },
     setSession: (next) => { session = next; },
@@ -109,6 +127,8 @@ const taskWrite = (id, operation) => ({
   },
 });
 const fixture = (suffix) => ({ id: `session-${suffix}`, directory: `/projects/${suffix}`, server: { builtin: true } });
+const opening = (surface, active = null) => JSON.stringify({ surface,
+  sessionId: active?.id ?? null, directory: active?.directory ?? null });
 const materialAction = (id, args = {}) => ({
   id, method: "tools/call", params: {
     name: "access_worklog_material", arguments: { action: "open", dataGeneration: "generation-A", taskId: "uuid-A",
@@ -150,10 +170,11 @@ test("Dashboard 启动无需聊天，向 iframe 传递会话无关的全局工�
 test("旧版公共 Skill 的 GUI 资源不能被新版插件当作本期 Dashboard 加载", async () => {
   const oldAssets = { html: "<head></head>", config: { version: 1 } };
   const current = { html: "<head></head>", config: { version: 2 } };
-  assert.deepEqual(JSON.parse(await setup(oldAssets).backend.load("dashboard")),
+  assert.deepEqual(JSON.parse(await setup(oldAssets).backend.load(opening("dashboard"))),
     { code: "shared_resources_incompatible" });
-  const { reportSettingsViewId, ...dashboard } = JSON.parse(await setup(current).backend.load("dashboard"));
+  const { reportSettingsViewId, hostViewId, ...dashboard } = JSON.parse(await setup(current).backend.load(opening("dashboard")));
   assert.ok(reportSettingsViewId);
+  assert.ok(hostViewId);
   assert.deepEqual(dashboard, current);
 });
 
@@ -162,18 +183,19 @@ test("报表设置在 OpenCode 宿主校验 Dashboard 绑定", async () => {
   const calls = [];
   const assets = { html: "<head></head>", config: { version: 2 } };
   const { backend } = setup(assets, request => calls.push(request));
-  const dashboard = JSON.parse(await backend.load("dashboard"));
-  const project = JSON.parse(await backend.load("project"));
+  const dashboard = JSON.parse(await backend.load(opening("dashboard")));
+  const project = JSON.parse(await backend.load(opening("project", fixture("a"))));
   assert.equal(project.reportSettingsViewId, undefined);
   const request = { surface: "dashboard", sessionId: null, directory: null, name, arguments: { group: "dailySnapshot" } };
   const call = async payload => JSON.parse(await backend.call(JSON.stringify(payload)));
   assert.equal((await call(request)).structuredContent.code, "stale_view");
-  const authorized = { ...request, reportSettingsViewId: dashboard.reportSettingsViewId };
+  const authorized = { ...request, hostViewId: dashboard.hostViewId, reportSettingsViewId: dashboard.reportSettingsViewId };
   assert.equal((await call({ ...authorized, surface: "project", sessionId: "project-thread" }))
     .structuredContent.code, "dashboard_required");
   assert.equal(calls.length, 0);
   await call(authorized);
-  assert.deepEqual(calls, [{ runtimeBatch: "worklog-schema5-v10", client: "opencode", ...request }]);
+  assert.deepEqual(calls, [{ runtimeBatch: "worklog-schema5-v11", client: "opencode",
+    surface: "dashboard", directory: null, panelViewId: dashboard.hostViewId, name, arguments: request.arguments }]);
 });
 
 test("Dashboard iframe 的设置请求携带主进程签发的绑定", async () => {
@@ -206,11 +228,10 @@ test("Dashboard iframe 的设置请求携带主进程签发的绑定", async () 
   assert.equal(calls.length, 1);
 });
 
-test("两个面板公开相同的更新工具，旧侧栏拒绝新请求", async () => {
+test("两个面板公开相同的更新工具，聊天切换仍使用原面板", async () => {
   const operations = [
     ["read_worklog_update_status", {}], ["run_worklog_update_check", { trigger: "auto" }],
     ["run_worklog_update_check", { trigger: "manual" }], ["set_worklog_update_auto", { enabled: false }],
-    ["open_worklog_update_detail", {}],
   ];
   for (const surface of ["dashboard", "project"]) {
     const host = setup();
@@ -250,22 +271,25 @@ test("两个面板公开相同的更新工具，旧侧栏拒绝新请求", async
       host.setSession(fixture("b"));
       for (const [index, [name, args]] of operations.entries()) {
         host.send(frame, { id: index + 6, method: "tools/call", params: { name, arguments: args } });
-        assert.equal(frame.contentWindow.messages.at(-1).result.structuredContent.code, "stale_view");
+        assert.equal(host.calls.at(-1).directory, "/projects/a");
+        host.calls.at(-1).settle({ state: "ready" });
       }
-      assert.equal(host.calls.length, operations.length + 1);
+      assert.equal(host.calls.length, operations.length * 2 + 1);
     }
   }
 });
 
 test("只有共用检查领取较长的 Python 调用时限", async () => {
   const observed = [];
-  const { backend } = setup({}, (request, { timeout }) => observed.push([request.name, timeout]));
+  const { backend } = setup({ html: "<head></head>", config: { version: 2 } },
+    (request, { timeout }) => observed.push([request.name, timeout]));
+  const { hostViewId } = JSON.parse(await backend.load(opening("dashboard")));
   for (const [name, args] of [
     ["run_worklog_update_check", { trigger: "auto" }],
     ["run_worklog_update_check", { trigger: "manual" }],
     ["read_worklog_update_status", {}], ["open_worklog_dashboard", {}], ["check_worklog_update", { component: "cli" }],
   ]) {
-    await backend.call(JSON.stringify({ surface: "dashboard", name, arguments: args }));
+    await backend.call(JSON.stringify({ surface: "dashboard", hostViewId, name, arguments: args }));
   }
   assert.deepEqual(observed, [
     ["run_worklog_update_check", 120_000], ["run_worklog_update_check", 120_000],
@@ -273,38 +297,78 @@ test("只有共用检查领取较长的 Python 调用时限", async () => {
   ]);
 });
 
-test("项目操作在提交时绑定，旧面板拒绝新请求且结果不会传给新面板", async () => {
+test("聊天目录变化后，已打开侧栏的保存与读取仍使用原目录", async () => {
+  const host = setup();
+  const session = fixture("a");
+  host.setSession(session);
+  const view = host.registered.get("panel").render({ get session() { return session; } });
+  await tick();
+  const frame = view.children[1];
+  host.send(frame, initialize, "https://unexpected.test");
+  assert.equal(frame.contentWindow.messages.length, 0);
+  host.send(frame, initialize);
+  session.directory = "/projects/b";
+  host.setSession(fixture("b"));
+  host.send(frame, taskWrite(2, "saved-in-a"));
+  host.send(frame, materialAction(4));
+  assert.deepEqual(host.calls.map(call => call.directory), ["/projects/a", "/projects/a"]);
+  host.calls[0].settle({ project: "a" });
+  host.calls[1].settle({ state: "opened" });
+  await tick();
+  assert.equal(frame.contentWindow.messages[1].result.structuredContent.project, "a");
+});
+
+test("主进程把固定目录和视图交给共享桥，并清除继承的聊天标识", async () => {
+  const calls = [];
+  const parent = { PATH: "/isolated/bin", DSH_PTY_SESSION_ID: "terminal-session", DSH_SESSION_ID: "dsh-session",
+    DSH_SHELL: "1", CODEX_THREAD_ID: "codex-session", OPENCODE_SESSION_ID: "other-opencode",
+    ANTIGRAVITY_CONVERSATION_ID: "agy" };
+  const { backend } = setup({ html: "<head></head>", config: { version: 2 } },
+    (request, options) => calls.push({ request, env: options.env }), false,
+    { "/projects/a": { canonical: "/physical/a" } }, parent);
+  const project = JSON.parse(await backend.load(opening("project", fixture("a"))));
+  const fakeInput = { surface: "project", name: "mutate_worklog_task", hostViewId: project.hostViewId,
+    sessionId: "fake-session", directory: "/projects/b", panelViewId: "forged", arguments: {} };
+  await backend.call(JSON.stringify(fakeInput));
+  assert.equal(calls[0].request.directory, "/physical/a");
+  assert.equal(calls[0].request.panelViewId, project.hostViewId);
+  assert.equal(calls[0].request.sessionId, undefined);
+  assert.deepEqual({ ...calls[0].env }, { PATH: "/isolated/bin" });
+});
+test("项目侧栏 renderer 无需 Node.js 路径模块即可开启原生会话", async () => {
   const host = setup();
   host.change(fixture("a"));
   const view = host.registered.get("panel").render({ get session() { return host.session; } });
   await tick();
-  const frameA = view.children[1];
-  host.send(frameA, initialize, "https://unexpected.test");
-  assert.equal(frameA.contentWindow.messages.length, 0);
-  host.send(frameA, initialize);
-  host.send(frameA, taskWrite(2, "a"));
+  const frame = view.children[1];
+  host.send(frame, initialize);
+  host.send(frame, { method: "ui/notifications/initialized" });
+  assert.equal(host.calls[0].name, "open_worklog_codex_panel");
   assert.equal(host.calls[0].directory, "/projects/a");
-  assert.equal(host.calls[0].sessionId, "session-a");
-  host.send(frameA, materialAction(4));
-  assert.equal(host.calls[1].directory, "/projects/a");
-  assert.equal(host.calls[1].sessionId, "session-a");
-  host.setSession(fixture("b"));
-  host.send(frameA, taskWrite(3, "too-late"));
-  assert.equal(frameA.contentWindow.messages[1].result.structuredContent.code, "stale_view");
-  host.send(frameA, materialAction(5, { action: "copy-path" }));
-  assert.equal(frameA.contentWindow.messages[2].result.structuredContent.code, "stale_view");
-  host.change(host.session);
+});
+
+
+test("关闭侧栏后立即撤销视图，不等已经发出的请求完成", async () => {
+  const host = setup();
+  host.change(fixture("a"));
+  const view = host.registered.get("panel").render({ get session() { return host.session; } });
   await tick();
-  const frameB = view.children[1];
-  host.send(frameB, initialize);
-  host.send(frameB, taskWrite(2, "b"));
-  assert.equal(host.calls[2].directory, "/projects/b");
-  assert.equal(host.calls[2].sessionId, "session-b");
+  const a = view.children[1];
+  host.send(a, initialize);
+  host.send(a, taskWrite(2, "issued-in-a"));
+  host.send(a, materialAction(3));
+  assert.equal(host.calls.length, 2);
+  host.change(fixture("b"));
+  await tick();
+  const b = view.children[1];
+  host.send(a, taskWrite(4, "after-leaving-a"));
+  assert.equal(host.calls.length, 2);
+  assert.deepEqual(host.closed, ["view-0"]);
   host.calls[0].settle({ project: "a" });
-  host.calls[1].settle({ state: "opened" });
   await tick();
-  assert.equal(frameB.contentWindow.messages.length, 1);
-  host.calls[2].settle({ project: "b" });
+  assert.deepEqual(host.closed, ["view-0"]);
+  host.calls[1].settle({ project: "a" });
   await tick();
-  assert.equal(frameB.contentWindow.messages[1].result.structuredContent.project, "b");
+  assert.deepEqual(host.closed, ["view-0"]);
+  assert.deepEqual(b.contentWindow.messages, []);
 });

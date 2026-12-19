@@ -1,11 +1,12 @@
-import argparse
 from contextlib import closing
+from functools import lru_cache
 import json
 import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from types import ModuleType
 import unittest
 from unittest.mock import patch
 
@@ -16,18 +17,25 @@ from worklog_upgrade import install_context_schema
 ROOT = Path(__file__).resolve().parents[1]
 CLI = ROOT / "worklog.py"
 LEGACY = "v0.1.0"
+REFACTOR_BASELINE = "v0.10.3"
 MARKDOWN = "# 验证\n\n```python\nassert sum([2, 3]) == 5\n```\n"
 
 
 def isolated_home(path):
-    return {**os.environ, "HOME": str(path), "USERPROFILE": str(path)}
+    environment = {**os.environ, "HOME": str(path), "USERPROFILE": str(path)}
+    # Each test opts into native chat signals only if it exercises a chat command.
+    for key in ("CODEX_THREAD_ID", "CODEX_SESSION_ID", "CODEX_SHELL", "WORKLOG_CODEX_SKILL",
+                "OPENCODE_SESSION_ID", "OPENCODE", "AI_AGENT", "DSH_SESSION_ID", "DSH_SHELL", "DSH_PTY_SESSION_ID",
+                "ANTIGRAVITY_CONVERSATION_ID", "ANTIGRAVITY_ROOT_CONVERSATION_ID", "WORKLOG_CHAT_HOST"):
+        environment.pop(key, None)
+    return environment
 
 
-def invoke(cli, directory, *args, data=None, home=None):
+def invoke(cli, directory, *args, data=None, home=None, markers=None):
     result = subprocess.run(
         [sys.executable, "-B", str(cli), *args], cwd=directory,
         input=json.dumps(data, ensure_ascii=False).encode(), capture_output=True, timeout=15,
-        env=isolated_home(home or Path(directory) / ".test-home"),
+        env={**isolated_home(home or Path(directory) / ".test-home"), **(markers or {})},
     )
     if result.stderr:
         raise AssertionError(result.stderr.decode())
@@ -44,6 +52,20 @@ def source_at(revision, destination, extra_files=()):
     return destination / "worklog.py"
 
 
+@lru_cache(maxsize=1)
+def baseline_store():
+    old = ModuleType("worklog_legacy_relay_store")
+    source = subprocess.check_output(["git", "show", f"{REFACTOR_BASELINE}:worklog_store.py"], cwd=ROOT)
+    exec(compile(source, f"{REFACTOR_BASELINE}:worklog_store.py", "exec"), old.__dict__)
+    return old
+
+
+def write_historical_relay(db, project, command, request, timestamp):
+    store = baseline_store()
+    with patch.object(store, "timestamp", return_value=timestamp):
+        return store.write_request(db, project, command, request)
+
+
 class ContextCase(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory(prefix="worklog-context-")
@@ -54,14 +76,24 @@ class ContextCase(unittest.TestCase):
         self.project.mkdir()
         self.db = project_db(self.project)
 
-    def call(self, *args, data=None, project=None, cli=CLI, error=None):
-        code, reply = invoke(cli, project or self.project, *args, data=data, home=self.home)
+    def call(self, *args, data=None, project=None, cli=CLI, error=None, markers=None):
+        code, reply = invoke(cli, project or self.project, *args, data=data, home=self.home, markers=markers)
         if error is None:
             self.assertEqual(code, 0, reply)
         else:
             self.assertNotEqual(code, 0, reply)
             self.assertEqual(reply["error"]["code"], error, reply)
         return reply
+
+    def baseline_write(self, command, operation, identity, **fields):
+        if not hasattr(self, "baseline_cli"):
+            files = subprocess.check_output(
+                ["git", "ls-tree", "--name-only", REFACTOR_BASELINE], cwd=ROOT, text=True,
+            ).splitlines()
+            extra = tuple(name for name in files if name.endswith((".py", ".sql"))
+                          and name not in ("worklog.py", "worklog_store.py", "schema.sql"))
+            self.baseline_cli = source_at(REFACTOR_BASELINE, self.root / "baseline-cli", extra)
+        return self.write(command, operation, identity, cli=self.baseline_cli, **fields)
 
     def identity_fields(self, identity):
         return {key: identity[key] for key in ("project_id", "data_generation")}
@@ -112,7 +144,7 @@ class UpgradeTest(ContextCase):
             install_context_schema(db)
             raise RuntimeError("injected failure after DDL and user_version")
 
-        parsed = argparse.Namespace(project=str(self.project), command="upgrade", backup=str(backup))
+        parsed = worklog.arguments(["--project", str(self.project), "upgrade", "--backup", str(backup)])
         with patch("worklog_upgrade.install_context_schema", side_effect=fail_after_ddl):
             with self.assertRaisesRegex(RuntimeError, "injected"):
                 worklog.execute(parsed)
@@ -142,9 +174,12 @@ class UpgradeTest(ContextCase):
         self.assertEqual(self.call(*page[:-1], str(baseline["watermark"]))["result"]["changes"], [])
         self.assertEqual(self.call("entry-get", handoff["entry"]["entry_id"])["result"]["body_md"],
                          MARKDOWN)
-        self.assertEqual(self.write("handoff", "legacy-handoff", identity,
-                                    expected_revision=progress["task"]["revision"], **payload)["result"],
-                         handoff)
+        self.call(*at, "followup", "apply", "--work-dir", str(self.project), "--write-instructions",
+                  "--project-id", identity["project_id"], "--data-generation", identity["data_generation"])
+        original_request = {**self.identity_fields(identity), **payload, "operation_id": "legacy-handoff",
+                            "expected_revision": progress["task"]["revision"]}
+        self.assertEqual(self.call("lookup", "--legacy-command", "handoff", data=original_request,
+                                   markers={"CODEX_THREAD_ID": "legacy-session"})["result"], handoff)
         self.call("upgrade", "--backup", str(backup), error="already_upgraded")
 
     def test_stale_backup_is_rejected(self):
@@ -182,13 +217,11 @@ class SeededContextCase(ContextCase):
         self.identity = self.call("init", data={"name": "北辰合成项目"})
         self.task = self.write("task-create", "make", self.identity, title="复测")["result"]["task"]
 
-    def store(self, operation, items, *, task=None, run_id=None, error=None, project=None):
+    def store(self, operation, items, *, task=None, error=None, project=None):
         args = {"scope": "PROJECT", "records": items}
         if task:
             args.update(scope="TASK", task_id=task["task_id"], expected_revision=task["revision"],
                         expected_context_position=task.get("context_position", 0))
-        if run_id:
-            args["run_id"] = run_id
         return self.write("record", operation, self.identity, error=error, project=project, **args)
 
     def task_context(self):
@@ -282,22 +315,32 @@ class RecordsTest(SeededContextCase):
         self.store("bad-goal", [item("GOAL", "重复目标")], task=corrected["task"],
                    error="record_conflict")
 
-    def test_active_run_guard_and_retry_after_takeover(self):
-        owner = self.write("claim", "claim", self.identity, task_id=self.task["task_id"],
-                           expected_revision=self.task["revision"], client="codex",
-                           session_id="writer")["result"]["task"]
+    def test_old_run_keeps_history_without_blocking_context_writes(self):
+        owner = self.baseline_write("claim", "claim", self.identity, task_id=self.task["task_id"],
+                                    expected_revision=self.task["revision"], client="codex",
+                                    session_id="writer")["result"]["task"]
         run = owner["active_run"]["run_id"]
-        items = [progress("接手期间写回")]
-        self.store("save", items, task=owner, error="stale_run")
-        first = self.store("save", items, task=owner, run_id=run)
-        self.write("claim", "replace", self.identity, task_id=self.task["task_id"],
-                   expected_revision=owner["revision"], replaces_run_id=run,
-                   client="opencode", session_id="next-writer")
-        self.assertEqual(self.store("save", items, task=owner, run_id=run), first)
-        self.store("old", items, task=owner, run_id=run, error="stale_run")
-        saved = self.call("record-get", first["result"]["records"][0]["record_id"])["result"]
-        self.assertEqual((saved["client"], saved["session_id"], saved["run_id"]),
-                         ("codex", "writer", run))
+        items = [progress("旧接手期间写回")]
+        record_fields = {"scope": "TASK", "task_id": owner["task_id"], "expected_revision": owner["revision"],
+                         "expected_context_position": 0, "run_id": run, "records": items}
+        first = self.baseline_write("record", "save", self.identity, **record_fields)
+        old_record = first["result"]["records"][0]
+        current = self.baseline_write("claim", "replace", self.identity, task_id=owner["task_id"],
+                                      expected_revision=owner["revision"], replaces_run_id=run,
+                                      client="opencode", session_id="next-writer")["result"]["task"]
+        before = self.call("snapshot")["result"]
+        request = {**self.identity_fields(self.identity), "operation_id": "save", **record_fields}
+        self.assertEqual(self.call("lookup", "--legacy-command", "record", data=request,
+                                   markers={"CODEX_THREAD_ID": "writer"}), first)
+
+        self.store("old", [progress("并发更新前的旧版本")], task=owner, error="revision_conflict")
+        latest = self.store("new", [progress("换会话后继续写回")],
+                            task={**current, "context_position": old_record["position"]})
+        new_record = latest["result"]["records"][0]
+        self.assertIsNone(self.call("record-get", new_record["record_id"])["result"]["run_id"])
+        self.assertEqual(self.call("snapshot")["result"], before)
+        saved = self.call("record-get", old_record["record_id"])["result"]
+        self.assertEqual((saved["client"], saved["session_id"], saved["run_id"]), ("codex", "writer", run))
 
     def test_record_scope_identity_and_absent_context(self):
         second = self.root / "南星"
@@ -324,11 +367,11 @@ class RecordsTest(SeededContextCase):
 
 class SummariesTest(SeededContextCase):
     def test_filters_sorting_ties_and_read_only_paging(self):
-        owner = self.write("claim", "claim-summary", self.identity, task_id=self.task["task_id"],
+        owner = self.baseline_write("claim", "claim-summary", self.identity, task_id=self.task["task_id"],
                            expected_revision=self.task["revision"], client="codex",
                            session_id="origin")["result"]["task"]
         run = owner["active_run"]["run_id"]
-        legacy = self.write("handoff", "handoff-summary", self.identity, task_id=self.task["task_id"],
+        legacy = self.baseline_write("handoff", "handoff-summary", self.identity, task_id=self.task["task_id"],
                             expected_revision=owner["revision"], run_id=run, summary="旧交接摘要",
                             body_md=MARKDOWN, next_step="等待验证")["result"]
         self.write("task-create", "empty", self.identity, title="没有摘要")

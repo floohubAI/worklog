@@ -55,7 +55,19 @@
     border-bottom: 1px solid var(--line);
   }
   .wordmark { font-weight: 650; }
-  #project-name { padding-inline-start: 12px; border-inline-start: 1px solid var(--line); }
+  #project-name {
+    padding-inline-start: 12px;
+    border-inline-start: 1px solid var(--line);
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  #sidebar-project-picker {
+    min-width: 0;
+    max-width: min(32ch, 45%);
+  }
+  #sidebar-project { max-width: 100%; }
   .header-actions { margin-inline-start: auto; display: flex; gap: 7px; flex-wrap: wrap; }
   [data-surface="project"] #project-picker { display: none; }
   main { padding: 12px var(--gutter); }
@@ -331,6 +343,18 @@
   summary .icon-chevron { width: 11px; color: var(--accent); }
   details[open] > summary .icon-chevron { rotate: 90deg; }
   .section-content { padding: 0 9px 8px 26px; }
+  .definition-fields, .definition-values, .definition-evidence, .definition-decisions { margin: 0; }
+  .definition-fields dt { font-size: 12px; font-weight: 650; }
+  .definition-fields dd { margin: 0 0 5px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .definition-values, .definition-evidence, .definition-decisions { padding-inline-start: 16px; }
+  .definition-original { white-space: pre-wrap; overflow-wrap: anywhere; margin-block: 4px; }
+  .definition-evidence { overflow-wrap: anywhere; }
+  .definition-evidence button, .definition-decision { text-align: start; overflow-wrap: anywhere; }
+  .definition-source, .definition-content h4, .definition-history h4 { margin-top: 5px; }
+  .definition-changes { padding-inline-start: 16px; }
+  .definition-changes dt { font-weight: 600; }
+  .definition-changes dd { margin: 0 0 5px; white-space: pre-wrap; overflow-wrap: anywhere; }
+
   .todo-items, .history-entries { list-style: none; margin: 0; padding: 0; }
   .todo-items li { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 7px; padding: 4px 0; }
   .todo-items li > .icon, .history-icon { margin-top: 2px; }
@@ -376,7 +400,8 @@
   .update-disclosure .update-controls, .update-disclosure #update-empty { padding: 5px 9px; }
   #update-results { padding-inline: 9px; }
   .update-component { padding-block: 5px; border-top: 1px solid var(--line); }
-  #update-detail-feedback { margin-block: 0 8px; }
+  #upgrade-request-text { display: block; width: 100%; box-sizing: border-box; margin-block: 8px; }
+  #upgrade-request-feedback { margin-block: 8px 0; }
   .update-component h2 { font-size: 12px; }
   .update-component dl { margin: 2px 0; display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: 11.5px; }
   .update-component dl > div { display: flex; flex-wrap: wrap; gap: 0 4px; }

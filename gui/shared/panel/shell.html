@@ -39,6 +39,7 @@
 <header class="project-header">
   <span class="wordmark">workLog</span>
   <span id="project-name" tabindex="-1" hidden></span>
+  <label id="sidebar-project-picker" hidden><span>项目</span> <select id="sidebar-project" aria-label="选择项目"></select></label>
   <div class="header-actions" id="workspace-actions">
     <button type="button" id="refresh" class="text-button" aria-label="刷新任务列表" disabled>
       <svg class="icon" aria-hidden="true"><use href="#icon-refresh"/></svg>刷新
@@ -57,10 +58,16 @@
     </div>
     <div class="update-actions">
       <button type="button" id="run-update-check" class="action-button">检查版本</button>
-      <button type="button" id="open-update-detail" class="action-button" hidden>打开更新详情</button>
+      <button type="button" id="prepare-upgrade-request" class="action-button" aria-controls="upgrade-request" aria-expanded="false" hidden>发起升级请求</button>
     </div>
   </div>
-  <p id="update-detail-feedback" class="meta" role="status" hidden></p>
+  <section id="upgrade-request" class="update-disclosure" hidden>
+    <p class="meta">将请求复制到加载了 workLog Skill 的聊天中。Agent 会先核对版本和范围，再请你确认。</p>
+    <label for="upgrade-request-text">升级请求</label>
+    <textarea id="upgrade-request-text" readonly rows="5"></textarea>
+    <button type="button" id="copy-upgrade-request" class="action-button">复制完整指令</button>
+    <p id="upgrade-request-feedback" class="meta" role="status"></p>
+  </section>
   <details class="update-disclosure">
     <summary>已安装版本</summary>
     <p id="update-empty" class="meta" hidden>暂未识别到已安装的 workLog 组件。</p>

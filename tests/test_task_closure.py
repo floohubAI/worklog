@@ -18,8 +18,7 @@ def ids(rows):
 
 class TaskClosureTest(SeededContextCase):
     def transition(self, command, operation, task, **fields):
-        key = task["task_id"] if command == "claim" else task["number"]
-        return self.write(command, operation, self.identity, task_id=key,
+        return self.write(command, operation, self.identity, task_id=task["number"],
                           expected_revision=task["revision"], **fields)
 
     def detail(self, task):
@@ -35,8 +34,9 @@ class TaskClosureTest(SeededContextCase):
                                   title=display_status)["result"]["task"]
                 run_id = None
                 if display_status != "TODO":
-                    task = self.transition("claim", f"claim-{display_status}", task,
-                                           client="codex", session_id="old")
+                    task = self.baseline_write("claim", f"claim-{display_status}", self.identity,
+                                               task_id=task["task_id"], expected_revision=task["revision"],
+                                               client="codex", session_id="old")
                     task = task["result"]["task"]
                     run_id = task["active_run"]["run_id"]
                 if display_status == "PAUSED":
@@ -44,7 +44,7 @@ class TaskClosureTest(SeededContextCase):
                 prior_entries = []
                 if run_id is not None:
                     for index in range(2):
-                        logged = self.write(
+                        logged = self.baseline_write(
                             "checkpoint", f"prior-{display_status}-{index}", self.identity,
                             task_id=task["task_id"], expected_revision=task["revision"], run_id=run_id,
                             summary=f"取消前旧日志 {index}", body_md=MARKDOWN, next_step="复核",
@@ -54,7 +54,7 @@ class TaskClosureTest(SeededContextCase):
                 records = [progress("取消前进展"), item("TODO", "待处理", details={"status": "OPEN"})]
                 if display_status == "BLOCKED":
                     records.append(item("BLOCKER", "缺材料", details=BLOCKER_DETAILS))
-                saved = self.store(f"record-{display_status}", records, task=task, run_id=run_id)["result"]
+                saved = self.store(f"record-{display_status}", records, task=task)["result"]
                 self.assertEqual(self.detail(task)["task"]["display_status"], display_status)
                 operation = f"cancel-{display_status}"
                 self.transition("task-cancel", operation, task, error="invalid_input")
@@ -91,9 +91,7 @@ class TaskClosureTest(SeededContextCase):
                         self.write(command, f"old-{command}-{display_status}", self.identity,
                                    task_id=task["task_id"], expected_revision=detail["task"]["revision"],
                                    run_id=run_id, summary="旧接手", body_md=MARKDOWN, next_step="核对",
-                                   error="stale_run")
-                    self.store(f"old-run-{display_status}", [progress("旧接手不能补记")],
-                               task=detail["task"], run_id=run_id, error="stale_run")
+                                   error="operation_result_unknown")
 
     def test_terminal_archive_filters_and_unarchive_keep_base_state(self):
         log = self.store("progress", [progress("已完成")], task=self.task)["result"]["records"][0]
@@ -168,17 +166,14 @@ class TaskClosureTest(SeededContextCase):
                 original_get = self.call("record-get", original["record_id"])["result"]
                 bring = item(selected, "只带回已选项", details=original_get["details"],
                              carry_forward_id=original["record_id"])
-                run_id = None
                 if selected == "BLOCKER":
-                    started = self.transition("claim", "new-owner", detail["task"], client="codex", session_id="new")
-                    run_id = started["result"]["task"]["active_run"]["run_id"]
+                    self.transition("task-start", "start-reopened", detail["task"])
                     detail = self.detail(task)
-                    self.store("unowned-carry", [bring], task=detail["task"], error="stale_run")
                 operation = f"carry-{selected}"
                 current = detail["task"]
-                self.store(operation, [bring, bring], task=current, run_id=run_id, error="record_conflict")
-                receipt = self.store(operation, [bring], task=current, run_id=run_id)
-                self.assertEqual(self.store(operation, [bring], task=current, run_id=run_id), receipt)
+                self.store(operation, [bring, bring], task=current, error="record_conflict")
+                receipt = self.store(operation, [bring], task=current)
+                self.assertEqual(self.store(operation, [bring], task=current), receipt)
                 carried = receipt["result"]["records"][0]
                 with closing(connect(self.db, "ro")) as db:
                     change = db.execute("SELECT visible_in_v1 FROM changes WHERE operation_id = ?", (operation,)).fetchone()
@@ -190,7 +185,7 @@ class TaskClosureTest(SeededContextCase):
                 self.assertNotIn(original["record_id"], ids(detail["reopen_candidates"]))
                 self.assertEqual(detail["task"]["display_status"], "BLOCKED" if selected == "BLOCKER" else "TODO")
                 self.assertEqual(bool(self.tasks("--blocked", "--task", task["number"])), selected == "BLOCKER")
-                self.store(f"duplicate-{selected}", [bring], task=detail["task"], run_id=run_id,
+                self.store(f"duplicate-{selected}", [bring], task=detail["task"],
                            error="record_conflict")
 
                 fields = {"completed_scope": "合成样本已核对", "evidence": [record_ref(log["record_id"])]}
@@ -201,7 +196,7 @@ class TaskClosureTest(SeededContextCase):
                 self.assertEqual(ids(problem["error"]["details"][list_name]), [carried["record_id"]])
                 if selected == "BLOCKER":
                     self.store("resolve", [resolved_blocker(carried["record_id"], fields["evidence"])],
-                               task=detail["task"], run_id=run_id)
+                               task=detail["task"])
                     self.assertEqual(self.detail(task)["task"]["display_status"], "IN_PROGRESS")
                 else:
                     fields["todo_dispositions"] = {carried["record_id"]: "后续跟进"}

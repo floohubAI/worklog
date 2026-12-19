@@ -189,7 +189,8 @@ def verify_artifacts(previous, final, skill_archive, binary, evidence):
         report['skillSha256'] = install.digest((current / 'skill.zip').read_bytes())
         skill, plugin, _ = install.paths_for(home)
         entry = install.inventory(binary, home, plugin)
-        assert entry['skills'] == ['worklog'] and entry['mcpServers'] == ['worklog'] and entry['enabled']
+        assert entry['mcpServers'] == ['worklog'] and entry['enabled']
+        assert entry['version'] == report['upgrade']['version'] and (skill / 'SKILL.md').is_file()
         report['registered'] = dict(entry, path='~/' + str(plugin.relative_to(home)))
         report['installedCli'] = json.loads(subprocess.check_output([
             sys.executable, '-B', str(skill / 'scripts/worklog.py'), 'release-version'], cwd=home, env=env, text=True))['result']

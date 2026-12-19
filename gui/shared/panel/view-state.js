@@ -3,6 +3,8 @@
   const openTool = dashboard ? "open_worklog_dashboard" : "open_worklog_codex_panel";
   const panelStatus = byId("panel-status");
   const projectName = byId("project-name");
+  const sidebarProjectPicker = byId("sidebar-project-picker");
+  const sidebarProject = byId("sidebar-project");
   const tasksView = byId("tasks-view");
   const refresh = byId("refresh");
   const retryProject = byId("retry-project");
@@ -36,20 +38,28 @@
   // Each iframe owns its filters, page and expansion independently of other visits.
   const listState = {
     project: "", status: dashboard ? "active" : "all", priority: "all",
-    page: 1, expanded: null, archived: false, tags: new Set(),
+    page: 1, expanded: null, tags: new Set(),
   };
   const closedProjects = new Set();
   let allProjects = [];
   let refreshInProgress = false;
   let initializedData = false;
+  let viewEpoch = 0;
 
   const projectTarget = (project) => dashboard ? { projectId: project.id } : {};
-  const taskTarget = (project, task) => ({ ...projectTarget(project), taskId: task.id });
+  const currentTaskViewId = () => (dashboard ? dashboardData : allProjects[0])?.taskViewId;
+  const taskTarget = (project, task) => {
+    const taskViewId = currentTaskViewId();
+    return {...projectTarget(project), taskId: task.id, ...(taskViewId ? {taskViewId} : {})};
+  };
   const taskKey = (project, task) => project.id + "/" + task.id;
-  const matchesStatus = (task) => listState.status === "all"
-    || (dashboard ? dashboardStatus(task) : task.status) === listState.status
-    || (listState.status === "pending" && dashboardCategory(task) === "pending")
-    || (listState.status === "active" && !terminal.has(task.status));
+  function matchesStatus(task, status = listState.status) {
+    if (status === "all") return true;
+    if (status === "pending") return dashboardCategory(task) === "pending";
+    if (status === "active") return !terminal.has(task.lifecycle || task.status);
+    if (status === "BLOCKED") return dashboardCategory(task) === "blocked";
+    return task.status === status;
+  }
   const matchesPriority = (task) => listState.priority === "all" || taskPriority(task) === listState.priority;
   const visible = (task) => matchesStatus(task) && matchesPriority(task) && matchesTags(task);
   const projectViewKey = (project) => project.state === "ready" ? project.id : "path:" + project.path;

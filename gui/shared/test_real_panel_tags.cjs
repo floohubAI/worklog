@@ -1,6 +1,7 @@
 const assert = require("node:assert/strict");
 const { readFileSync, writeFileSync } = require("node:fs");
 const { join } = require("node:path");
+const { randomUUID } = require("node:crypto");
 const { withRealPanel } = require("./real_panel_harness.cjs");
 
 const chromium = process.argv[2];
@@ -100,13 +101,65 @@ withRealPanel(chromium, async h => {
   await statusName(board,old,"待开始").waitFor();
   await refresh(side);
   await statusName(side,old,"待开始").waitFor();
-  const claimed = act(beta, active, "claim", {client:"test", session_id:"fixture-beta"});
+  act(beta, active, "task-start");
+  const legacyRun = randomUUID(), closedRun = randomUUID(), legacyEntry = randomUUID();
+  h.python(["-c", `
+import sqlite3, sys
+database, active_run, closed_run, entry, task_id, directory = sys.argv[1:]
+with sqlite3.connect(database) as db:
+    db.execute("INSERT INTO client_sessions(client, session_id) VALUES ('test', 'fixture-beta')")
+    db.executemany(
+        "INSERT INTO task_runs(run_id, task_id, client, session_id, working_directory, state, opened_at, closed_at)"
+        " VALUES (?, ?, 'test', 'fixture-beta', ?, ?, ?, ?)",
+        (
+            (closed_run, task_id, directory, 'CLOSED', '2026-12-17T09:00:00Z', '2026-12-17T10:00:00Z'),
+            (active_run, task_id, directory, 'OPEN', '2026-12-17T11:00:00Z', None),
+        ),
+    )
+    db.execute(
+        "INSERT INTO entries(entry_id, task_id, run_id, kind, summary, body_md, next_step, recorded_at)"
+        " VALUES (?, ?, ?, 'HANDOFF', '旧交接摘要', '保留的旧交接原文', '复查原测试记录', '2026-12-17T10:00:00Z')",
+        (entry, task_id, closed_run),
+    )
+`, join(beta.path, ".worklog", "worklog.sqlite3"), legacyRun, closedRun, legacyEntry, active.task_id, beta.path]);
+  const beforeLegacyCall = read(beta, active);
+  assert.throws(() => h.cli(beta, ["claim"], {
+    ...beta.identity, operation_id: randomUUID(), task_id: active.task_id,
+    expected_revision: beforeLegacyCall.revision, client: "test", session_id: "new-attempt",
+  }), error => JSON.parse(error.stdout).error.code === "operation_result_unknown");
+  assert.deepEqual(read(beta, active), beforeLegacyCall);
+
   act(beta, active, "task-pause");
   await refresh(board);
+  const pausedCard = row(board, beta, active);
+  const pausedToggle = pausedCard.locator(".task-toggle");
+  if (await pausedToggle.getAttribute("aria-expanded") !== "true") await pausedToggle.click();
+  await pausedCard.locator(".original-toggle").click();
+  await pausedCard.locator(".original-text").getByText("保留的旧交接原文", {exact:true}).waitFor();
+  await pausedCard.locator(".original-next").getByText("复查原测试记录", {exact:true}).waitFor();
+  await pausedCard.locator(".task-status").click();
+  assert.equal(await board.locator('#status-menu [data-action="claim"], #status-menu [data-action="handoff"]').count(), 0);
+  await board.locator('#status-menu [data-action="setBlocker"]').click();
+  await board.locator("#dialog-fields textarea").nth(0).fill("旧接手仍在时记录阻塞");
+  await board.locator("#dialog-fields textarea").nth(1).fill("复查完成");
+  await board.locator("#dialog-submit").click();
+  await board.locator("#task-dialog").waitFor({state:"hidden"});
+  await board.locator("#refresh:enabled").waitFor();
+  const context = () => h.cli(beta, ["context", "--task", active.task_id]).result;
+  assert.equal(context().blockers[0].summary, "旧接手仍在时记录阻塞");
+  assert.equal(read(beta, active).status, "PAUSED");
+  await pausedCard.locator(".task-status").click();
+  await board.locator('#status-menu [data-action="resolveBlocker"]').click();
+  await board.locator("#dialog-fields textarea").fill("复查完成");
+  await board.locator("#dialog-submit").click();
+  await board.locator("#task-dialog").waitFor({state:"hidden"});
+  await board.locator("#refresh:enabled").waitFor();
+  assert.deepEqual(context().blockers, []);
   await changeState(board, beta, active, "resume");
   assert.equal(read(beta, active).status, "IN_PROGRESS");
-  assert.equal(read(beta, active).active_run.run_id, claimed.active_run.run_id);
-  console.log("PASS Both pause origins: GUI/CLI round trips, task UUID and original claim preserved");
+  assert.equal(read(beta, active).active_run.run_id, legacyRun);
+  assert.equal(read(beta, active).latest_entry.entry_id, legacyEntry);
+  console.log("PASS Both pause origins, retired claim rejects writes, historical handoff remains readable, paused blocker write and clear through GUI with legacy run unchanged");
 
   await createQuote(side, alpha, false);
   await createQuote(board, beta, true);

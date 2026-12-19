@@ -11,7 +11,7 @@ workLog 把和 Agent 聊天时确认的工作整理成任务、待办和进展�
 - **记录保存在项目本地**。每个项目都有独立的 SQLite 数据库，位于项目根目录的 `.worklog/`。CLI 可单独使用，并提供只读接口供其他工具查询。
 - **跨客户端任务接力**。在 Codex 创建任务，由 DeepSeek Harness 接手并保存，再到 OpenCode 读回同一项目的任务和记录。
 
-## 本版功能
+## 已发布版本功能
 
 - **在任务行用 `#` 管理标签**。Dashboard「任务」页和项目侧栏的 `#` 位于更新时间左侧。点开可查看、添加、移除标签或按标签筛选。
 - **Agy 自动识别聊天项目并保存真实会话编号**。项目侧栏在归属明确时自动选择项目。启用自动跟进后，Agy 把本次进展和真实会话 UUID 一起写入任务历史。 [Agy 安装与使用](gui/agy/INSTALL.md)
@@ -19,7 +19,7 @@ workLog 把和 Agent 聊天时确认的工作整理成任务、待办和进展�
 - **在 Dashboard 查看最近七天的日报**。日报和周报并列，共用任务页的项目筛选。日报沿用周报的统计口径，按天显示新增、推进、完成和会话记录。两个报表各有独立的设置页，可调整生成时间和时区。 [查看日报和周报](docs/user-guide.md#查看周报和配置快照)
 - **从任务历史打开资料**。在 Dashboard 和项目侧栏点开原文中的网页或本机文件，也可以从「资料汇总」直接打开并跳回每条来源。文件移动或保存的相对路径缺少基准时，可以复制原路径。 [查看任务资料](docs/user-guide.md#打开任务历史中的资料)
 - **在普通聊天中自动记录工作成果**。功能默认关闭。你明确授权后，同一 macOS 用户可在已绑定目录中的 Codex、DeepSeek Harness 或 OpenCode 聊天里，把新进展、具体待办和实际阻塞保存到对应的开放任务。授权可撤销，整项任务完成仍需单独确认。 [设置和撤销授权](docs/user-guide.md#在普通聊天中自动记录工作成果)
-- **在 macOS 上检查和安装更新**。从 Dashboard 或项目侧栏检查各组件，点「打开更新详情」查看可以安装的目标。后台可自动检查，有新版时可在授权后发出系统通知。安装前会显示更新计划并等待你确认。 [更新入口和支持范围](docs/user-guide.md#6-检查更新与升级)
+- **在 macOS 上检查和安装更新**。已发布版本可从 Dashboard 或项目侧栏检查各组件版本，并在更新详情查看安装范围。后台可按系统权限发出更新提醒。 [v0.10.3 更新指南](https://github.com/floohubAI/worklog/blob/v0.10.3/docs/user-guide.md#6-检查更新与升级)
 - **继续使用已有项目**。v0.10.3 CLI 支持 schema 4 和 5。新版 GUI 要求项目升级到 schema 5，并使用同批 CLI／Skill。公开只读协议沿用 2.0。
 
 ## 上一版的主要功能
@@ -40,7 +40,7 @@ workLog 把和 Agent 聊天时确认的工作整理成任务、待办和进展�
 
 ## 安装
 
-按你使用的客户端选择安装方式。macOS 上可以先通过统一入口查看检测结果，再安装共享 Skill 和已支持的桌面插件。 [统一安装](docs/user-guide.md#统一安装桌面插件) · [完整安装与升级指南](docs/user-guide.md#1-安装)
+按你使用的客户端选择下列已发布版本。候选包的安装和升级详见[开发候选包指南](UPGRADE.md)。 [完整安装指南](docs/user-guide.md#1-安装)
 
 | 组件 | 正式版 | 接下来怎么装 |
 | --- | --- | --- |
@@ -52,14 +52,9 @@ workLog 把和 Agent 聊天时确认的工作整理成任务、待办和进展�
 
 ### CLI 版（通用 Skill）
 
-适用于装有 Python 3.9 或更新版本和 `curl` 的 macOS 和 Linux。把下列完整内容复制给你的 Agent。
+在安装了 Python 3.9 或更新版本的 macOS 或 Linux 上，可以使用[仓库的正式版安装脚本](https://raw.githubusercontent.com/floohubAI/worklog/main/scripts/install-cli.sh)安装已发布的 CLI／Skill `v0.10.3`，也可以下载并校验[独立 Skill ZIP](docs/skill.md)。安装后新建聊天并加载 `worklog` Skill。
 
-```text
-请在这台电脑上安装 workLog CLI 和通用 Skill。请下载下面的官方安装脚本，用 Bash 运行，并告诉我安装结果和安装位置。
-https://raw.githubusercontent.com/floohubAI/worklog/main/scripts/install-cli.sh
-```
-
-脚本会校验发布包，将 CLI 和通用 Skill 安装到 `~/.agents/skills/worklog`。发现用户级安装或 Codex 旧路径的安装时，会显示实际位置并保留原版本。安装后新建聊天并加载 `worklog` Skill。 [手动安装与升级](docs/user-guide.md#6-检查更新与升级)
+如已取得包含 `delivery.json` 和 `install-worklog.pyz` 的开发候选包，校验后在解压目录运行 `bash install-cli.sh`。要安装桌面插件或整体升级，请使用[开发候选包指南](UPGRADE.md)。
 
 ### GUI 版（Codex 桌面端）
 
@@ -81,7 +76,6 @@ dsh plugin --profile desktop add worklog-dsh@0.5.0 --registry https://registry.n
 dsh plugin --profile desktop list
 ```
 
-通过更新详情安装 DSH 的公共 npm 更新，仅支持使用标准 pnpm 布局的单插件配置。其他配置会保留原安装，并提示手动升级。 [更新支持范围](docs/user-guide.md#从-macos-桌面面板更新)
 
 ### OpenCode 桌面插件
 
@@ -109,7 +103,7 @@ opencode plugin list
 
 - **CLI 版**。有新结果时，说「用 workLog 更新 T001。零金额订单已核对，下一步抽查退款订单。」用 workLog 返回的任务编号替换 `T001`。
 - **Codex GUI**。在 Dashboard 或项目侧栏点「继续任务」，打开项目管理目录下的可编辑聊天草稿。发送预填草稿即可授权该聊天跟进任务。保存后点「刷新」，查看更新。
-- **DSH 或 OpenCode**。在同一项目目录开启本地聊天，使用 Skill 接手和保存。 [跨客户端接力](docs/user-guide.md#在-codexdeepseek-harness-和-opencode-之间交接)
+- **DSH 或 OpenCode**。在同一项目目录开启本地聊天，使用 Skill 接手和保存。 [跨客户端接力](docs/user-guide.md#从另一个客户端继续任务)
 
 ### 3. 查看任务
 

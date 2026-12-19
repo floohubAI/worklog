@@ -1,4 +1,3 @@
-import argparse
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 import json
@@ -12,7 +11,7 @@ from unittest.mock import patch
 
 import worklog
 import worklog_store as store
-from test_context import LEGACY, invoke, isolated_home, source_at
+from test_context import LEGACY, REFACTOR_BASELINE, invoke, isolated_home, source_at
 
 ROOT = Path(__file__).resolve().parents[1]
 CLI = ROOT / "worklog.py"
@@ -30,11 +29,11 @@ class ProjectCase(unittest.TestCase):
         self.project.mkdir()
         self.caller.mkdir()
 
-    def call(self, command, *args, data=None, project=None, cwd=None, code=0, error=None, raw=None):
+    def call(self, command, *args, data=None, project=None, cwd=None, code=0, error=None, raw=None, cli=CLI):
         if raw is None and data is not None:
             raw = json.dumps(data, ensure_ascii=False).encode("utf-8")
         process = subprocess.run(
-            [sys.executable, str(CLI), "--project", str(project or self.project), command, *args],
+            [sys.executable, str(cli), "--project", str(project or self.project), command, *args],
             input=raw, capture_output=True, cwd=cwd or self.caller, timeout=15, env=self.env,
         )
         self.assertEqual(process.returncode, code, (process.stdout, process.stderr))
@@ -44,6 +43,16 @@ class ProjectCase(unittest.TestCase):
         if error:
             self.assertEqual(reply["error"]["code"], error)
         return reply
+
+    def historical_cli(self):
+        if not hasattr(self, "_historical_cli"):
+            files = subprocess.check_output(
+                ["git", "ls-tree", "--name-only", REFACTOR_BASELINE], cwd=ROOT, text=True,
+            ).splitlines()
+            extra = tuple(name for name in files if name.endswith((".py", ".sql"))
+                          and name not in ("worklog.py", "worklog_store.py", "schema.sql"))
+            self._historical_cli = source_at(REFACTOR_BASELINE, self.root / "relay-baseline", extra)
+        return self._historical_cli
 
     def initialize(self, project=None):
         return self.call("init", data={"name": "合成项目"}, project=project)
@@ -72,7 +81,7 @@ class ProjectCase(unittest.TestCase):
 
     def claim(self, identity, task, operation="claim", **fields):
         request = self.request(identity, operation, task, client="clientA", session_id="sessionA", **fields)
-        return self.call("claim", data=request)["result"]["task"]
+        return self.call("claim", data=request, cli=self.historical_cli())["result"]["task"]
 
     def record(self, identity, task, operation, kind):
         return self.request(identity, operation, task, run_id=task["active_run"]["run_id"], **SAMPLE[kind])
@@ -140,21 +149,21 @@ class ProjectCase(unittest.TestCase):
         self.assertTrue(all(reply == replies[0] for reply in replies))
         self.assertEqual(self.call("snapshot")["result"]["watermark"], 1)
 
-    def test_idempotency_and_old_run_protection_after_handoff(self):
+    def test_historical_relay_replay_and_retired_new_writes(self):
         identity = self.initialize()
         task = self.claim(identity, self.create(identity))
         progress = self.record(identity, task, "progress", "progress")
-        receipt = self.call("checkpoint", data=progress)
+        receipt = self.call("checkpoint", data=progress, cli=self.historical_cli())
         next_task = receipt["result"]["task"]
         handoff = self.record(identity, next_task, "handoff", "handoff")
-        closed = self.call("handoff", data=handoff)
+        closed = self.call("handoff", data=handoff, cli=self.historical_cli())
         self.assertIsNone(closed["result"]["task"]["active_run"])
         active = self.claim(identity, closed["result"]["task"], operation="next-claim")
         self.assertNotEqual(active["active_run"]["run_id"], progress["run_id"])
         # Retry succeeds even with the old run and revision.
         self.assertEqual(self.call("checkpoint", data=progress), receipt)
         self.assertEqual(self.call("handoff", data=handoff), closed)
-        self.call("checkpoint", data={**progress, "operation_id": "stale"}, code=4, error="stale_run")
+        self.call("checkpoint", data={**progress, "operation_id": "stale"}, code=4, error="operation_result_unknown")
         self.call("checkpoint", data={**progress, "body_md": "changed"}, code=4, error="operation_conflict")
         out = self.call("snapshot")["result"]
         self.assertEqual(out["watermark"], 5)
@@ -162,24 +171,25 @@ class ProjectCase(unittest.TestCase):
         entry = self.call("entry-get", receipt["result"]["entry"]["entry_id"])["result"]
         self.assertEqual(entry["body_md"].encode(), SAMPLE["progress"]["body_md"].encode())
 
-    def test_revision_guard_and_explicit_takeover(self):
+    def test_historical_takeover_is_preserved_in_public_reads(self):
         identity = self.initialize()
         created = self.create(identity)
         first = self.claim(identity, created)
         data = self.request(identity, "takeover", first, client="clientB", session_id="sessionB")
-        self.call("claim", data=data, code=4, error="claim_conflict")
+        self.call("claim", data=data, cli=self.historical_cli(), code=4, error="claim_conflict")
         run_id = first["active_run"]["run_id"]
         self.call("claim", data={**data, "expected_revision": created["revision"], "replaces_run_id": run_id},
-                  code=4, error="revision_conflict")
-        second = self.call("claim", data={**data, "replaces_run_id": run_id})["result"]["task"]
+                  code=4, error="revision_conflict", cli=self.historical_cli())
+        second = self.call("claim", data={**data, "replaces_run_id": run_id}, cli=self.historical_cli())["result"]["task"]
         self.assertEqual(second["active_run"]["client"], "clientB")
         self.assertIsNotNone(second["active_run"]["run_id"])
         self.assertNotEqual(second["active_run"]["run_id"], run_id)
+        self.assertEqual(self.call("task-get", created["number"])["result"]["active_run"], second["active_run"])
         with closing(store.connect(store.project_db(self.project), "ro")) as db:
             self.assertEqual(db.execute("SELECT state FROM task_runs WHERE run_id = ?", (run_id,)).fetchone()[0],
                              "SUPERSEDED")
 
-    def test_mid_write_failure_rolls_back_task_entry_run_change_and_receipt(self):
+    def test_historical_handoff_after_rollback_can_be_verified(self):
         identity = self.initialize()
         task = self.claim(identity, self.create(identity))
         before = self.call("snapshot")
@@ -191,7 +201,7 @@ class ProjectCase(unittest.TestCase):
                 " BEGIN SELECT RAISE(ABORT, 'injected failure after inserting change'); END"
             )
         handoff = self.record(identity, task, "fault-handoff", "handoff")
-        failure = self.call("handoff", data=handoff, code=6, error="storage_error")
+        failure = self.call("handoff", data=handoff, code=6, error="storage_error", cli=self.historical_cli())
         self.assertIn("injected failure", failure["error"]["details"]["reason"])
         self.assertEqual(self.call("snapshot"), before)
         self.assertEqual(self.page(identity, before["result"]["watermark"])["result"]["changes"], [])
@@ -201,7 +211,7 @@ class ProjectCase(unittest.TestCase):
             self.assertEqual(db.execute("SELECT COUNT(*) FROM changes WHERE operation_id = 'fault-handoff'")
                              .fetchone()[0], 0)
             db.execute("DROP TRIGGER test_failure")
-        accepted = self.call("handoff", data=handoff)
+        accepted = self.call("handoff", data=handoff, cli=self.historical_cli())
         self.assertEqual(accepted["result"]["seq"], before["result"]["watermark"] + 1)
         self.assertEqual(self.call("handoff", data=handoff), accepted)
 
@@ -271,7 +281,7 @@ sys.exit(worklog.main())
 
         try:
             with patch("worklog.connect", side_effect=read_connection):
-                _, baseline = worklog.execute(argparse.Namespace(project=str(self.project), command="snapshot"))
+                _, baseline = worklog.execute(worklog.arguments(["--project", str(self.project), "snapshot"]))
             self.assertEqual(len(writers), 1)
             writer = writers[0]
             stdout, stderr = writer.communicate(timeout=10)
@@ -293,12 +303,12 @@ sys.exit(worklog.main())
     def test_cli_only_reader_reconstructs_state_and_replays_duplicate_pages(self):
         identity = self.upgraded_legacy_database()
         task = self.claim(identity, self.create(identity))
-        first = self.call("checkpoint", data=self.record(identity, task, "progress-a", "progress"))
+        first = self.call("checkpoint", data=self.record(identity, task, "progress-a", "progress"), cli=self.historical_cli())
         baseline = self.call("snapshot")
         task = first["result"]["task"]
-        handoff = self.call("handoff", data=self.record(identity, task, "handoff", "handoff"))
+        handoff = self.call("handoff", data=self.record(identity, task, "handoff", "handoff"), cli=self.historical_cli())
         second = self.claim(identity, handoff["result"]["task"], operation="claim-b")
-        self.call("checkpoint", data=self.record(identity, second, "progress-b", "continued"))
+        self.call("checkpoint", data=self.record(identity, second, "progress-b", "continued"), cli=self.historical_cli())
 
         # The consumer sees only CLI JSON, including identity and change references.
         baseline = baseline["result"]
@@ -381,17 +391,24 @@ sys.exit(worklog.main())
             self.assertEqual(envelope["project_id"], baseline["project_id"])
             self.assertEqual(envelope["data_generation"], baseline["data_generation"])
 
-    def test_replay_script_is_standalone_and_uses_separate_callers(self):
+    def test_historical_replay_example_remains_readable(self):
+        examples = self.historical_cli().parent / "examples"
+        examples.mkdir()
+        for name in ("relay.py", "sample.json"):
+            (examples / name).write_bytes(subprocess.check_output(
+                ["git", "show", f"{REFACTOR_BASELINE}:examples/{name}"], cwd=ROOT,
+            ))
         for mode, client, directory in (
             ("start", "clientA", self.root), ("read", None, self.caller),
             ("resume", "clientB", self.caller), ("verify", None, self.root),
         ):
-            argv = [sys.executable, str(ROOT / "examples" / "relay.py"), "--project", str(self.project), mode]
+            argv = [sys.executable, str(examples / "relay.py"), "--project", str(self.project), mode]
             if client:
                 argv.extend(["--client", client, "--session", client + "-session"])
             result = subprocess.run(argv, capture_output=True, timeout=15, cwd=directory, env=self.env)
             self.assertEqual(result.returncode, 0, result.stderr.decode())
             self.assertTrue(all("reply" in json.loads(line) for line in result.stdout.splitlines()))
+        self.assertEqual(self.call("snapshot"), self.call("snapshot", cli=self.historical_cli()))
 
 
 if __name__ == "__main__":

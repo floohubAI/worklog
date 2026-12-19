@@ -21,7 +21,9 @@ from urllib.request import Request, urlopen
 from zipfile import BadZipFile, ZipFile
 from zlib import error as ZlibError
 
-from worklog_release import REPOSITORY, RELEASES_PAGE, VERSION_NUMBER, github_releases, parse_version, read_release_version
+from worklog_release import (
+    REPOSITORY, RELEASES_PAGE, VERSION_NUMBER, github_releases, parse_version, product_asset, product_version,
+)
 from worklog_schedule import (
     CODEX_DESKTOP, CODEX_PLUGIN, DSH_PACKAGE, JSON_COMMENTS, JSON_TRAILING_COMMA,
     OPENCODE_PACKAGE, config_paths as host_config_paths, opencode_selector, opencode_worklog,
@@ -63,7 +65,7 @@ def _metadata(path, *, jsonc=False):
 
 
 def _stable_version(version, component="cli"):
-    if component in ("cli", "codex"):
+    if component in ("cli", "codex", "product"):
         return parse_version(version, component)
     return parse_version(f"v{version}") if isinstance(version, str) else None
 
@@ -422,8 +424,9 @@ def _opencode_installations(home, configs, environ, inventory):
     git_configs = {}
     for config in configs:
         document = _metadata(config, jsonc=True)
-        settings = document.get("plugins", document.get("plugin"))
-        for setting in settings if isinstance(settings, list) else ():
+        settings = [setting for key in ("plugin", "plugins")
+                    for setting in (document[key] if isinstance(document.get(key), list) else [])]
+        for setting in settings:
             selector = opencode_selector(setting)
             if not isinstance(selector, str):
                 continue
@@ -525,12 +528,23 @@ def _skill_installations(home, configs):
         cli = skill / "scripts/worklog.py"
         if not ((skill / "SKILL.md").is_file() or cli.is_file()):
             continue
-        version = read_release_version(skill / "scripts/release-version.json")
+        manifest = _metadata(skill / "scripts/release-version.json")
+        version = manifest.get("version")
+        if not parse_version(version):
+            version = None
         channel = {"kind": "unknown"}
-        if path == public and cli.is_file() and (skill / "SKILL.md").is_file():
-            channel = {"kind": "release", "source": RELEASES_PAGE}
         evidence = {"config_paths": [str(path)], "installed_path": str(skill)}
-        yield _installation("cli", skill, version, channel, evidence, content=_installation_digest(skill))
+        content = _installation_digest(skill)
+        if path == public and cli.is_file() and (skill / "SKILL.md").is_file():
+            product = product_version(manifest)
+            if product:
+                product_channel = ({"kind": "product", "source": RELEASES_PAGE}
+                                   if manifest["deliveryProfile"] == "release" else {"kind": "fixed"})
+                yield _installation("product", skill, product, product_channel, evidence, content=content)
+                channel = {"kind": "managed_component"}
+            else:
+                channel = {"kind": "release", "source": RELEASES_PAGE}
+        yield _installation("cli", skill, version, channel, evidence, content=content)
 
 
 def _config_path(path, home):
@@ -958,6 +972,9 @@ def query_updates(installations, *, git_reader=None, releases=None, registry=Non
         if kind == "fixed":
             result.update(status="locked", message="当前安装固定在指定版本或 Git ref。")
             continue
+        if kind == "managed_component":
+            result.update(status="managed_component", message=None)
+            continue
         version = _stable_version(installed, component)
         if kind == "unknown" or version is None:
             continue
@@ -978,6 +995,19 @@ def query_updates(installations, *, git_reader=None, releases=None, registry=Non
                 if error is not None:
                     raise error
                 target = _registry_target(metadata, channel["selector"])
+            elif kind == "product":
+                metadata, error = release_snapshot()
+                if error is not None:
+                    raise error
+                candidates = [(release["tag_name"], asset) for release in metadata
+                              if release.get("draft") is False and release.get("prerelease") is False
+                              and (asset := product_asset(release))]
+                latest = max(candidates, key=lambda item: parse_version(item[0]), default=None)
+                if latest is None:
+                    continue
+                tag, asset = latest
+                target = {"version": tag, "release_url": f"{RELEASES_PAGE}/tag/{tag}",
+                          "asset_url": asset["browser_download_url"]}
             elif kind == "release":
                 metadata, error = release_snapshot()
                 if error is not None:

@@ -56,7 +56,7 @@ class TaskTagsTest(SeededContextCase):
         self.call("summaries", "--type", "record", "--tag", "客户", error="invalid_input")
 
     def test_schema_four_accepts_ordinary_reads_but_tag_operations_require_an_upgrade(self):
-        old = source_at("45886c60a847f98b5d190523a9ab9db7d18bf231", self.root / "schema4-cli", CONTEXT_FILES + (
+        old = source_at("v0.4.0", self.root / "schema4-cli", CONTEXT_FILES + (
             "schema_lifecycle.sql", "schema_v4.sql", "worklog_projects.py", "worklog_release.py", "release-version.json",
         ))
         project = self.root / "schema4-project"

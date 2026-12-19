@@ -1,50 +1,28 @@
 # workLog 用户指南
 
-workLog 在项目里保存任务、待办、进展和交接记录。你可以在 Codex、DeepSeek Harness 或 OpenCode 中保存进展，再从另一个客户端打开同一个项目，读回原文并继续工作。
+workLog 在项目里保存任务、待办、进展和交接记录。你可以在 Codex、DeepSeek Harness、OpenCode 或 Agy 中保存进展，再从另一个客户端打开同一个项目，读回原文并继续工作。
 
-本指南适用于 **CLI／Skill v0.10.3**、**Codex GUI 0.7.3**、**DSH 插件 0.5.0** 和 **OpenCode GUI 0.5.0**。Agy 0.1.3 的本地安装与卸载见专门的[安装说明](../gui/agy/INSTALL.md)。新版 GUI 使用 schema 5，CLI 同时支持 schema 4 和 5。公开只读协议沿用 2.0。
+已发布版本包括 **CLI／Skill v0.10.3**、**Codex GUI 0.7.3**、**DSH 插件 0.5.0** 和 **OpenCode GUI 0.5.0**。Agy 0.1.3 的安装与卸载见专门的[安装说明](../gui/agy/INSTALL.md)。对应的 GUI 使用 schema 5，CLI 同时支持 schema 4 和 5。公开只读协议沿用 2.0。统一安装和新版面板更新步骤只适用于包含清单和统一安装程序的交付包。
 
 ## 1. 安装
 
 | 使用方式 | 安装入口 |
 | --- | --- |
 | 在聊天中使用 workLog | [安装通用 CLI／Skill](#安装通用-skill) |
-| 在 macOS 上安装多个已支持的桌面插件 | [统一安装桌面插件](#统一安装桌面插件) |
+| 在 macOS 上验证开发候选包的桌面插件 | [统一安装桌面插件](#统一安装桌面插件) |
 | 在 macOS 的 Codex 桌面使用面板 | [安装 Codex GUI](#在-macos-上安装-codex-gui)，完整包随附 CLI／Skill |
 | 在 DeepSeek Harness 桌面使用面板 | [安装 DSH 插件](#在-deepseek-harness-桌面安装插件)，插件随附 CLI／Skill |
 | 在 OpenCode 桌面使用面板 | 先[安装通用 CLI／Skill](#安装通用-skill)，再[安装 OpenCode GUI](#在-opencode-桌面安装-gui) |
 
 ### 安装通用 Skill
 
-在 macOS 或 Linux 上准备 Python 3.9 或更新版本和 `curl`。在终端运行以下命令，安装到 `~/.agents/skills/worklog/`。
+使用[正式版安装脚本](https://raw.githubusercontent.com/floohubAI/worklog/main/scripts/install-cli.sh)安装已发布的 CLI／Skill v0.10.3，或按[独立 Skill ZIP](skill.md)的说明安装。公共 CLI／Skill 安装到 `~/.agents/skills/worklog/`。新建聊天后，通过 Skill 选择器或宿主的 Skill 工具加载 workLog。
 
-```sh
-(worklog_installer="$(curl -fsSL https://raw.githubusercontent.com/floohubAI/worklog/main/scripts/install-cli.sh)" && /bin/bash -c "$worklog_installer")
-```
-
-脚本校验 v0.10.3 发布 ZIP。发现用户级安装或 Codex 旧路径的安装时，脚本显示实际路径并保留原版本。装好后开启新聊天。在 Codex 中用 Skill 选择器选中 `worklog`，在 OpenCode 中请 Agent 用内置的 `skill` 工具加载。 [发布页](https://github.com/floohubAI/worklog/releases/tag/v0.10.3) · [手动安装与升级](skill.md)
+如已取得包含 `delivery.json` 和 `install-worklog.pyz` 的开发候选包，校验后在解压目录运行 `bash install-cli.sh`。 [开发候选包安装、升级和重装](../UPGRADE.md)
 
 ### 统一安装桌面插件
 
-在 Mac 上取得 `v0.10.3` 的完整源码，先扫描宿主。需要安装 DSH 时，先启动一次 DeepSeek Harness Desktop 完成初始化，再完全退出。
-
-```sh
-git clone --branch v0.10.3 --depth 1 https://github.com/floohubAI/worklog.git &&
-  cd worklog &&
-  python3 -B scripts/install-worklog.py --scan
-```
-
-```sh
-DOWNLOAD_DIR="/absolute/path/to/downloads"
-(cd "$DOWNLOAD_DIR" && shasum -a 256 -c SHA256SUMS) &&
-  python3 -B scripts/install-worklog.py \
-    --skill-zip "$DOWNLOAD_DIR/worklog-skill-v0.10.3.zip" \
-    --dsh-spec worklog-dsh@0.5.0 --dsh-registry https://registry.npmjs.org
-```
-
-运行前，先将 v0.10.3 的 CLI／Skill ZIP 和同一发布页的 `SHA256SUMS` 下载到 `DOWNLOAD_DIR`。通过 `--skill-zip` 使用发布包，可以一并安装 macOS 更新详情应用。 [CLI／Skill 发布页](https://github.com/floohubAI/worklog/releases/tag/v0.10.3)
-
-安装器安装或复用一份公共 CLI／Skill，通过仓库 Marketplace 安装 Codex 插件，默认通过 Git 仓库的 `main` 分支安装 OpenCode 插件。要固定 OpenCode 版本，可加 `--opencode-spec 'github:floohubAI/worklog#gui-opencode-v0.5.0::path:gui/opencode'`。DSH 也可把 `--dsh-spec` 设为该版本的 GitHub TGZ 地址。输出会列出各宿主的安装状态及来源。遇到旧 Skill 或旧插件路径需要迁移时，先核对输出，再给相同命令加 `--migrate` 重试。某一端失败后可按对应单端步骤处理。至少安装或复用一个 Dashboard 插件后，安装器会登记后台任务。 [快照设置](#查看周报和配置快照) · [更新设置](#6-检查更新与升级)
+使用已取得并校验的开发候选包，先运行包内安装器扫描，再选择首次接入的宿主。安装 DSH 前先初始化独立 Desktop profile，然后完全退出。升级已有安装时，按候选包指南确认全量范围。正式版仍使用下文的 Marketplace、ZIP、TGZ、npm 或固定 Git 发布地址。 [候选包安装命令](../UPGRADE.md)
 
 ### 在 macOS 上安装 Codex GUI
 
@@ -55,7 +33,7 @@ codex plugin marketplace add https://github.com/floohubAI/worklog.git --ref code
 codex plugin add worklog-codex@worklog-codex --json
 ```
 
-装好后重启 Codex。首次加载面板资源会补装缺失的用户级 CLI／Skill，已有兼容版本可以继续使用。若提示公共 Skill 版本太旧，先按发布版本升级。旧 ZIP 安装迁移到 Marketplace 时，先确认公共 CLI／Skill 已升级，再从 `v0.10.3` 源码目录运行 `python3 -B gui/codex/marketplace.py install --migrate`，或使用上面的统一入口加 `--migrate`。迁移会验证新插件，处理旧插件登记，并备份 Codex 旧路径中的 Skill。 [Codex 安装、升级和迁移说明](../gui/codex/README.md)
+装好后重启 Codex。首次加载面板资源会补装缺失的用户级 CLI／Skill，已有兼容版本可以继续使用。若提示公共 Skill 版本太旧，先按发布版本升级。旧 ZIP 安装迁移到 Marketplace 时，先确认公共 CLI／Skill 已升级，再从 `v0.10.3` 源码目录运行 `python3 -B gui/codex/marketplace.py install --migrate`。迁移会验证新插件，处理旧插件登记，并备份 Codex 旧路径中的 Skill。 [Codex 安装、升级和迁移说明](../gui/codex/README.md)
 
 需要完整包时，可在交互式终端运行发布页的安装脚本。脚本会下载并校验完整 ZIP。已有 Skill 需要替换或迁移时，按终端提示操作。
 
@@ -129,29 +107,26 @@ opencode plugin list
 
 从要管理的项目根目录开启聊天并加载 `worklog`。项目已经启用 workLog 时，可以直接查看任务。项目管理目录和代码仓分开时，请明确给出存放 workLog 数据的项目目录。下面用 `T001` 举例，请以客户端返回的编号为准。
 
-1. **首次启用并创建任务。**「为当前项目初始化 workLog，项目名用『示例项目』。创建任务『核对订单合计』，优先级设为 p1。」
-2. **开始任务。**「开始 T001。」任务进入进行中，可以直接保存进展。需要在多个聊天之间接力时，可以显式接手。
+1. **首次启用并创建任务。**「为当前目录初始化 workLog，项目名用『示例项目』。」如需从聊天写任务，请在预览并确认工作目录与项目绑定后，请 Agent 展示并确认新任务「核对订单合计」。
+2. **开始任务。**「开始 T001。」任务进入进行中，可以直接保存进展。
 3. **保存已确认的进展。**「给 T001 记一条进展。已核对两笔订单，金额 2 和 3，合计 5。下一步加入一笔零金额订单，再算一次。」如果要保存验证输出、Markdown 或代码块，可以把原文一起提供。
 4. **从新聊天继续。**「用 workLog 列出当前项目还没结束的任务，查看 T001 的进展、待办、阻塞和下一步。只查询。」你也可以单独让它读回某条进展或交接的原文。
 
 在有多个项目的聊天中，给出项目根目录的绝对路径和任务编号。每个项目独立编号，因此两个项目都可以有 `T001`。
 
-### 在 Codex、DeepSeek Harness 和 OpenCode 之间交接
+### 从另一个客户端继续任务
 
-1. 在 Codex 中请 workLog「接手 T001，先读最近进展」。如果还有其他聊天正在跟进，请先确认是否接替。
-2. 在同一个聊天中说「交接 T001。已确认两笔普通订单合计 5，请下一位加入一笔零金额订单，再核对合计」。交接会保存原文和下一步，并结束本次接手。
-3. 在 DeepSeek Harness 从同一项目根目录开启本地会话并加载插件随附的 Skill。先说「查看 T001 最近一次交接的原文和下一步」，再说「接手 T001」。验证后请 workLog 保存结果。
-4. 在 OpenCode 从同一项目根目录开启新会话并加载 Skill，查询 T001，读回 DSH 保存的结果。下一位需要继续写入时，由 DSH 先交接，或由你明确确认接替当前接手。
-
-进行中的任务交接后仍为进行中。从进行中暂停的任务在交接和接手后仍为暂停。对于从待开始暂停的任务，先恢复，再开始或接手。
+1. 在当前聊天中保存明确的进展和待办。例如「给 T001 记两笔订单合计 5，再加一项待办检查零金额订单。」
+2. 在另一个已绑定同一项目的聊天中加载公共 Skill，读取 T001 的目标、进展、待办和阻塞，再继续工作。
+3. 保存新结果后，记下操作编号。回复丢失时，新会话按该编号查证。已保存的原交接还可按编号读回原文。
 
 ### 在普通聊天中自动记录工作成果
 
-自动记录默认关闭。新项目初始化时会在工作目录的 `AGENTS.md` 加入共享指令并建立同目录绑定。指令帮助 Agent 找到 Skill。自动写入需要你另行明确授权，可以在任一端对 Agent 说「为当前 workLog 项目开启普通聊天自动记录」。已有项目或代码目录与管理目录分开时，先请 Agent 用给定的管理目录和聊天工作目录预览设置，再明确确认是否补写 `AGENTS.md`、绑定目录和授权。
+自动记录默认关闭。聊天初始化只建库并登记。需要绑定时，确认目标项目、工作目录以及 `AGENTS.md` 的说明变更。自动写入另需明确开启，可以在任一端对 Agent 说「为当前 workLog 项目开启普通聊天自动记录」。已有项目或代码目录与管理目录分开时，先请 Agent 用给定的管理目录和聊天工作目录预览设置，再明确确认是否补写 `AGENTS.md`、绑定目录和授权。
 
 同一个系统账号下的 Codex、DeepSeek Harness、OpenCode 和 Agy 共用授权。授权按项目生效，工作目录须已绑定该项目。Agent 可把能够归到已有开放任务的新进展、具体待办和实际阻塞写入历史，并保存宿主提供的会话来源。讨论、只读查询和复述已保存的成果都不会新增记录。任务归属不清时，Agent 会先询问。阶段验收按进展保存，整项任务完成仍需单独确认。
 
-Agy 需要安装 0.1.3 与配套的 CLI／Skill v0.10.3。绑定了本地目录的 Agy 聊天开始工作后，侧栏会自动选择可确认的项目。首次打开时如果缺少目录信息，可以先手选项目。侧栏选中的项目不影响自动跟进的授权范围。 [Agy 安装与使用](../gui/agy/INSTALL.md)
+Agy 面板使用同批公共 Skill 资源。首次打开时根据可靠的宿主目录定位，缺少目录信息时可以在侧栏手选。打开后的侧栏保留当前项目，直到用户在面板中切换或重新打开。 [Agy 安装与使用](../gui/agy/INSTALL.md)
 
 你可以在任一端说「撤销当前 workLog 项目的普通聊天自动记录授权」，再查询状态。撤销生效后，已打开的其他聊天也会在下一次自动写入时使用新的授权状态。共享指令、绑定、已有记录和显式要求保存的方式继续可用。
 
@@ -248,8 +223,8 @@ python3 -B "$CLI" --project "$PROJECT_ROOT" followup status --work-dir "$WORK_DI
 
 | 状态 | 含义 |
 | --- | --- |
-| 待开始 `TODO` | 任务已创建，可以显式开始。接手待开始的任务时也会将它开始。 |
-| 进行中 `IN_PROGRESS` | 任务已开始，可能有聊天正在跟进，也可能暂时无人接手。 |
+| 待开始 `TODO` | 任务已创建，可以显式开始。 |
+| 进行中 `IN_PROGRESS` | 任务已开始。 |
 | 受阻 `BLOCKED` | 待开始或进行中的任务存在仍有效的任务级阻塞。解除后会恢复显示原有状态。 |
 | 已暂停 `PAUSED` | 暂停会保留当前接手。任务同时存在阻塞时仍显示为已暂停。恢复后回到原来的待开始或进行中。阻塞仍然生效时，列表显示受阻。 |
 | 已完成 `DONE` | 已保存完成范围及可查回的依据。已有接手会同时结束。 |
@@ -292,44 +267,28 @@ python3 -B "$CLI" projects list
 
 ### 从 macOS 桌面面板更新
 
-1. 在 Dashboard 或项目侧栏点「检查版本」，进入更新页并开始检查。有可用新版时，页头显示「更新」，点击查看已查到的结果。在「已安装版本」中可以展开各安装项的当前版本、目标版本、状态和上次成功检查时间。
-2. 在更新页点「打开更新详情」进入本机的 **workLog Updates** 应用。点「预览更新」查看计划，再决定是否点「确认更新」。如果详情显示某款桌面应用正在运行，完全退出该应用后可以「重试所选安装」。安装成功后重新打开宿主，并在新聊天中核对实际加载的版本。
-3. 在更新页的「更新设置」里可切换「自动检查更新」。两处面板共用同一个开关，关闭后仍可手动检查。macOS 后台任务默认自动检查，每次成功后约 24 小时再次到期。在本机更新详情里授权系统通知后，点击新版通知可打开同一个详情窗口。
+下列界面适用于采用统一安装入口的版本。已发布版的更新方式可查 [v0.10.3 指南](https://github.com/floohubAI/worklog/blob/v0.10.3/docs/user-guide.md#6-检查更新与升级)。
 
-更新详情需要包含 **workLog Updates** 的 macOS 发布包。若面板提示详情不可用，可以使用下方的手动升级步骤。更新功能会识别安装渠道。固定版本或 Git 标签需要手动切换，来源不明、目标缺少校验值或不受支持时也需要手动处理。公共 npm 安装的 DSH 插件仅在采用标准 pnpm 布局、配置中只有 workLog 插件、两份锁文件一致且没有定制 pnpm 设置时支持确认后直接安装。其余 DSH 配置保留原安装，详情会提示手动升级。
+1. 在 Dashboard 或项目侧栏点「检查版本」。在「已安装版本」中查看当前版本、目标版本、状态和上次成功检查时间。
+2. 点「发起升级请求」，复制完整指令到加载了 workLog Skill 的聊天中。Agent 会核对目标发布说明和全量安装范围，说明需要退出的宿主，等你明确确认。退出宿主后可在独立终端运行目标包的安装程序。
+3. 在「更新设置」中可切换「自动检查更新」，两处面板和 macOS 后台共用该开关。macOS 会按通知设置显示新版提醒。收到提醒后可在任一已安装面板查看版本并发起升级请求。系统权限或专注模式可能隐藏提醒，面板仍显示保存的检查结果。 [macOS 通知机制](https://developer.apple.com/library/archive/documentation/LanguagesUtilities/Conceptual/MacAutomationScriptingGuide/DisplayNotifications.html)
 
 ### 从聊天或终端检查并手动升级
 
-在聊天中，可以直接问「当前用的是哪个 workLog 版本」或「检查 workLog 是否有更新」。在终端中，使用上一节设置的 `CLI`，下面两条命令可在任意目录运行。
+你可以在聊天中问「当前用的是哪个 workLog 版本」或「检查 workLog 是否有更新」。在终端用实际加载的 Skill 旁边的 CLI 执行 `release-version` 和 `check-update`。如果目标交付包包含统一安装程序，先确认软件的目标版本和全量范围，再使用包内入口。 [统一安装操作](../UPGRADE.md)
 
-```sh
-python3 -B "$CLI" release-version
-python3 -B "$CLI" check-update
-```
-
-`release-version` 返回安装包的发布版本，例如 `v0.10.3`。`--version` 返回 CLI 协议版本，例如 `2.0`。检查到新版本后，按对应组件的发布说明安装。单独升级 Skill 时，先把新 ZIP 解压到临时目录，运行其中的 `scripts/worklog.py release-version` 核对版本，再替换实际使用的整套 Skill 目录并开启新聊天。 [Skill 安装与更新说明](skill.md)
-
-- **Codex GUI** 已安装公共 Skill 的用户先更新至 v0.10.3 或兼容更新版本。从仓库 Marketplace 安装时，运行 `codex plugin marketplace upgrade worklog-codex` 后重启 Codex。使用完整包时，运行目标版本发布页的 `install-codex.sh` 并按提示升级。旧 ZIP 安装可按安装章节迁移到 Marketplace。 [Codex GUI 安装](#在-macos-上安装-codex-gui)
-- **DSH 插件** 退出 DeepSeek Harness，按原渠道通过公共 npm 安装目标版本，或下载并校验新版 TGZ 后添加插件。用 `dsh plugin --profile desktop list` 核对版本。宿主仍保留旧版时，先记下安装来源，再用 `dsh plugin --profile desktop remove worklog-dsh` 移除旧登记，按同一渠道重新安装并重启。随包 CLI 和 Skill 会一并更新。 [DSH 安装](#在-deepseek-harness-桌面安装插件)
-- **OpenCode GUI** 固定 Git 标签或 npm 版本可按迁移步骤换到目标版本。通过 `#main` 安装后可用 `opencode plugin check` 和 `opencode plugin update`，参数为已登记的完整 workLog 来源。用户级 CLI／Skill 可按上面的独立升级步骤更新。 [OpenCode GUI 安装和迁移](#在-opencode-桌面安装-gui)
-
-### 本版桌面验证范围
+### 既有发布版桌面验证记录
 
 - 历史资料的打开、回到原文及原路径复制已在隔离的 OpenCode 2.4.3 和 DeepSeek Harness 0.2.2-rc.5 桌面场景验证。Codex 随附 App Server 已验证两处面板的工具路由，隔离桌面已验证 Dashboard 打开一份本机文件。Codex 项目侧栏的实际点击和两处入口的剪贴板复验仍待完成。
-- 普通聊天自动记录已经验证 CLI 的授权、来源检查、写入和撤销。三端普通桌面聊天使用真实模型时的自动加载和写入仍待复验。 [自动记录验收](acceptance-07-idea22.md)
-- 更新已验证隔离安装、宿主命令及确认接口。系统通知的真实投递和点击、从桌面窗口确认安装，以及重开宿主后新聊天实际加载的版本仍待复验。 [更新验收](acceptance-worklog-07-idea21-phase2.md#ac-0031ac-0038-联验清单)
+- 普通聊天自动记录已经验证 CLI 的授权、来源检查、写入和撤销。三端普通桌面聊天使用真实模型时的自动加载和写入仍待复验。
 
 ### 升级已有的项目数据库
 
-**v0.9.0 和 v0.10.0 都已验证可通过旧版更新器直接升级至 CLI／Skill v0.10.1。** 软件更新和项目数据库升级分别确认。
-
-1. 使用旧版更新器检查并安装 CLI／Skill v0.10.1。
-2. 安装完成后，完全退出并重新打开 **workLog 更新详情**，加载新版更新器。窗口会列出可以升级的已登记项目库。
-3. 选中要升级的项目，点击「升级所选项目库」，在弹窗中核对项目路径、当前与目标 schema 和备份目录，再确认「备份并升级」。更新器先在项目的 `.worklog/backups` 里保留一份通过校验的 SQLite 备份，再升级所选项目，并显示结果和备份路径。升级后请使用支持新 schema 的客户端。
+软件升级结束后，可以继续使用旧项目可用的功能，或逐个迁移需要新 schema 的项目。采用统一安装入口的版本可先查看已登记项目的迁移候选，核对数据代次、当前和目标 schema、备份位置，再对单个项目独立确认。 [迁移操作](../UPGRADE.md#数据库另行确认)
 
 如果你从较早版本升级，先用 `context` 查看 `result.schema_version`。新版 Dashboard 和项目侧栏要求 schema 5，并与同批 CLI／Skill 一起使用。schema 4 可以继续使用 CLI 的协议 2.0 和自动跟进。要用新版 GUI、任务标签或暂停待开始任务，请先备份，再显式升级到 schema 5。schema 1 至 3 可先用本地 `context` 和 `summaries` 查询。
 
-以下示例使用上一节设置的 `CLI` 和 `PROJECT_ROOT`。将 `PROJECT_ID` 换成该项目的 `project_id`，将 `BACKUP_PATH` 换成已存在目录下一个尚未创建的绝对文件路径。
+以下为明确指定项目路径时的手动备份和升级命令。将 `PROJECT_ID` 换成该项目的 `project_id`，将 `BACKUP_PATH` 换成已存在目录下一个尚未创建的绝对文件路径。
 
 ```sh
 PROJECT_ID="<project_id>"
@@ -348,10 +307,9 @@ python3 -B "$CLI" --project "$PROJECT_ROOT" backup --output "$BACKUP_PATH" --pro
 | 项目尚未初始化（`not_initialized`） | 先核对聊天目录或 `--project` 路径。确实是首次使用时，再请 workLog 初始化。 |
 | 找不到任务（`task_not_found`） | 核对项目和编号。需要找归档任务时，请查看归档列表。 |
 | 侧栏没有显示项目 | 确认聊天已建立，打开它的目录与项目数据位置一致，再重试读取。旧库可先用本地 CLI 查询。 |
-| 其他聊天正在跟进（`claim_conflict`） | 先查看最新进展，等原聊天交接，或明确确认接替。 |
-| 接手已结束或数据已更新（`stale_run`、`revision_conflict`） | 重新读取任务和最近记录，再决定是否继续或重新接手。 |
+| 数据已更新（`revision_conflict`、`record_conflict`） | 重新读取任务和原记录，核对相关事实后继续。 |
 | 无法完成任务（`invalid_evidence`、`task_blocked`、`todo_disposition_required`） | 核对已保存的依据、仍生效的阻塞和开放待办，处理后重新提交。 |
-| 数据库忙（`database_busy`）或保存后未收到回执 | 用相同命令、相同内容和同一个操作 ID 重试，已保存的请求会返回原回执。 |
+| 数据库忙（`database_busy`）或保存后未收到回执 | 先用操作编号查证。确定未提交后，重新核对权限和任务版本，再处理未保存部分。 |
 | 更新状态「无法判断」 | 确认聊天实际加载的版本，检查是否可以访问 GitHub Releases，再重试更新检查。 |
 
 ## 8. 用现成的示例项目练习
