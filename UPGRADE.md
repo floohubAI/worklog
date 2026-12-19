@@ -1,6 +1,6 @@
 # workLog 安装、升级和重装
 
-本指南适用于包含 `delivery.json` 和 `install-worklog.pyz` 的统一交付包，包括用于隔离测试的开发候选包。安装已发布的 CLI／Skill v0.10.3 请使用[已发布版本的安装指南](https://github.com/floohubAI/worklog/blob/v0.10.3/docs/user-guide.md#1-安装)。
+从 [workLog v0.90.45 正式发布页](https://github.com/floohubAI/worklog/releases/tag/v0.90.45)下载并校验统一交付包。本指南也适用于包含 `delivery.json` 和 `install-worklog.pyz` 的开发候选包。维护 CLI／Skill v0.10.3 请使用[旧版安装指南](https://github.com/floohubAI/worklog/blob/v0.10.3/docs/user-guide.md#1-安装)。
 
 统一入口支持初次安装、全量升级和故障重装。Codex 和 OpenCode 使用公共 CLI／Skill 目录，DeepSeek Harness（DSH）保留随包副本，Agy 使用对应版本独立 ZIP 的安装说明。
 

@@ -4,6 +4,8 @@
 
 workLog 把和 Agent 聊天时确认的工作整理成任务、待办和进展。你可以让 Agent 保存已确认的事项，在有新结果时更新对应任务，再从另一个聊天读回进度和下一步。
 
+**当前正式版** [workLog v0.90.45](https://github.com/floohubAI/worklog/releases/tag/v0.90.45)。首次安装、全量升级和故障重装使用同一交付包。 [安装与升级说明](UPGRADE.md)
+
 ## 项目特色
 
 - **从聊天里提取要做的事**。Agent 根据上下文把已明确的工作整理成任务和待办，并列出需要确认的问题。
@@ -11,7 +13,7 @@ workLog 把和 Agent 聊天时确认的工作整理成任务、待办和进展�
 - **记录保存在项目本地**。每个项目都有独立的 SQLite 数据库，位于项目根目录的 `.worklog/`。CLI 可单独使用，并提供只读接口供其他工具查询。
 - **跨客户端任务接力**。在 Codex 创建任务，由 DeepSeek Harness 接手并保存，再到 OpenCode 读回同一项目的任务和记录。
 
-## 已发布版本功能
+## 此前发布的功能
 
 - **在任务行用 `#` 管理标签**。Dashboard「任务」页和项目侧栏的 `#` 位于更新时间左侧。点开可查看、添加、移除标签或按标签筛选。
 - **Agy 自动识别聊天项目并保存真实会话编号**。项目侧栏在归属明确时自动选择项目。启用自动跟进后，Agy 把本次进展和真实会话 UUID 一起写入任务历史。 [Agy 安装与使用](gui/agy/INSTALL.md)
@@ -40,7 +42,11 @@ workLog 把和 Agent 聊天时确认的工作整理成任务、待办和进展�
 
 ## 安装
 
-按你使用的客户端选择下列已发布版本。候选包的安装和升级详见[开发候选包指南](UPGRADE.md)。 [完整安装指南](docs/user-guide.md#1-安装)
+下载 [v0.90.45 的正式交付 ZIP](https://github.com/floohubAI/worklog/releases/tag/v0.90.45)，校验后按[安装、升级和重装指南](UPGRADE.md)操作。仅安装通用 CLI／Skill 时，在解压目录运行 `bash install-cli.sh`。Agy 使用同页的配套 ZIP。
+
+### 旧版安装入口
+
+以下步骤供维护旧版本的用户使用。
 
 | 组件 | 正式版 | 接下来怎么装 |
 | --- | --- | --- |
@@ -52,7 +58,7 @@ workLog 把和 Agent 聊天时确认的工作整理成任务、待办和进展�
 
 ### CLI 版（通用 Skill）
 
-在安装了 Python 3.9 或更新版本的 macOS 或 Linux 上，可以使用[仓库的正式版安装脚本](https://raw.githubusercontent.com/floohubAI/worklog/main/scripts/install-cli.sh)安装已发布的 CLI／Skill `v0.10.3`，也可以下载并校验[独立 Skill ZIP](docs/skill.md)。安装后新建聊天并加载 `worklog` Skill。
+在安装了 Python 3.9 或更新版本的 macOS 或 Linux 上，可以使用[v0.10.3 的固定安装脚本](https://raw.githubusercontent.com/floohubAI/worklog/v0.10.3/scripts/install-cli.sh)安装已发布的 CLI／Skill `v0.10.3`，也可以下载并校验[独立 Skill ZIP](docs/skill.md)。安装后新建聊天并加载 `worklog` Skill。
 
 如已取得包含 `delivery.json` 和 `install-worklog.pyz` 的开发候选包，校验后在解压目录运行 `bash install-cli.sh`。要安装桌面插件或整体升级，请使用[开发候选包指南](UPGRADE.md)。
 

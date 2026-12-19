@@ -4,6 +4,8 @@
 
 workLog turns information scattered across your chats with an agent into tasks, to-dos, and progress records you can track. Discuss the work as usual, then ask workLog to pull the agreed action items from the current chat and save them. As work progresses, ask your agent to update the records. This saves time you would spend creating tasks one by one, tracking progress by hand, and repeating context.
 
+**Current stable release** [workLog v0.90.45](https://github.com/floohubAI/worklog/releases/tag/v0.90.45). The same package supports initial installation, full upgrades, and repair. [Installation and upgrade guide (Chinese)](UPGRADE.md)
+
 ## Highlights
 
 - **Find action items in chat.** The agent turns agreed work into tasks and to-dos and lists questions that still need a decision.
@@ -11,7 +13,7 @@ workLog turns information scattered across your chats with an agent into tasks, 
 - **Keep project data local.** Each project has its own SQLite database in `.worklog/` at the project root. The CLI can run on its own and provides a read-only interface for other tools.
 - **Hand work across clients.** Create a task in Codex, pick it up and save progress in DeepSeek Harness, then read the same task and records in OpenCode.
 
-## Published release highlights
+## Features from earlier releases
 
 - **Manage task tags from `#` on the task row.** In Dashboard Tasks and the project sidebar, select `#` next to the updated time to view, add, remove, or filter by tags.
 - **Identify the current project and save the real conversation ID in Agy.** The project sidebar selects a verified project automatically. When automatic follow-up is enabled, task history includes the native Agy conversation UUID. [Agy installation and use (Chinese)](gui/agy/INSTALL.md)
@@ -40,7 +42,11 @@ This patch restores the task title and project line on **Needs attention** cards
 
 ## Installation
 
-Choose a published version for your client below. For development candidates, see the [candidate installation and upgrade guide (Chinese)](UPGRADE.md). [Full installation guide (Chinese)](docs/user-guide.md#1-安装)
+Download the [v0.90.45 release ZIP](https://github.com/floohubAI/worklog/releases/tag/v0.90.45), verify it, and follow the [installation, upgrade, and repair guide (Chinese)](UPGRADE.md). To install just the shared CLI and Skill, run `bash install-cli.sh` from the extracted directory. Use the matching standalone ZIP on the release page for Antigravity.
+
+### Legacy installation options
+
+Use the following instructions to maintain earlier releases.
 
 | Component | Release | Installation |
 | --- | --- | --- |
@@ -52,7 +58,7 @@ Choose a published version for your client below. For development candidates, se
 
 ### CLI edition (general-purpose Skill)
 
-On macOS or Linux with Python 3.9 or later, use the [stable release installer](https://raw.githubusercontent.com/floohubAI/worklog/main/scripts/install-cli.sh) for CLI and Skill `v0.10.3`, or download and verify the [standalone Skill ZIP (Chinese)](docs/skill.md). After installation, start a new chat and load the `worklog` Skill.
+On macOS or Linux with Python 3.9 or later, use the [installer pinned to v0.10.3](https://raw.githubusercontent.com/floohubAI/worklog/v0.10.3/scripts/install-cli.sh) for CLI and Skill `v0.10.3`, or download and verify the [standalone Skill ZIP (Chinese)](docs/skill.md). After installation, start a new chat and load the `worklog` Skill.
 
 If you have a development candidate containing `delivery.json` and `install-worklog.pyz`, verify it and run `bash install-cli.sh` from the extracted directory. To install desktop plugins or upgrade an existing installation, use the [candidate guide (Chinese)](UPGRADE.md).
 

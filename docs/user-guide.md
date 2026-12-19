@@ -4,6 +4,8 @@ workLog 在项目里保存任务、待办、进展和交接记录。你可以在
 
 已发布版本包括 **CLI／Skill v0.10.3**、**Codex GUI 0.7.3**、**DSH 插件 0.5.0** 和 **OpenCode GUI 0.5.0**。Agy 0.1.3 的安装与卸载见专门的[安装说明](../gui/agy/INSTALL.md)。对应的 GUI 使用 schema 5，CLI 同时支持 schema 4 和 5。公开只读协议沿用 2.0。统一安装和新版面板更新步骤只适用于包含清单和统一安装程序的交付包。
 
+当前正式版为 [v0.90.45](https://github.com/floohubAI/worklog/releases/tag/v0.90.45)。安装新版或从旧版升级，请使用[统一安装、升级和重装指南](../UPGRADE.md)。本页的组件安装命令适用于上文所列旧版本。
+
 ## 1. 安装
 
 | 使用方式 | 安装入口 |
