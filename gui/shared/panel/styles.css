@@ -451,6 +451,9 @@
     box-shadow: 0 8px 30px #11192740;
   }
   dialog::backdrop { background: #11192750; }
+  .memory-overview-body { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .memory-checkbox { display: flex; gap: 6px; align-items: center; }
+  #memory-interval { width: 5rem; }
   dialog h2 { font-size: 17px; }
   dialog form, .modal-fields { display: grid; gap: 8px; }
   .modal-fields label { display: grid; gap: 3px; font-size: 12px; font-weight: 600; }

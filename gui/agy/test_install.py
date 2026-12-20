@@ -44,7 +44,7 @@ class InstallTest(unittest.TestCase):
         self.home.mkdir()
         self.binary = os.environ.get('WORKLOG_TEST_AGY')
         if not self.binary:
-            def fake(binary, args, home):
+            def fake(binary, args, home, **kwargs):
                 plugin = home / '.gemini/config/plugins' / install.PLUGIN
                 if args[0] == 'install':
                     shutil.copytree(args[1], plugin)
@@ -52,7 +52,7 @@ class InstallTest(unittest.TestCase):
                     shutil.rmtree(plugin)
                 elif args[0] == 'list':
                     manifest = install.read_json(plugin / 'plugin.json') if plugin.exists() else None
-                    return json.dumps([dict(manifest, path=str(plugin), enabled=True)] if manifest else [])
+                    return json.dumps([dict(manifest, path=str(plugin), enabled=True, source='antigravity')] if manifest else [])
                 return ''
             mocked_host = patch.object(install, 'run_agy', side_effect=fake)
             mocked_host.start()
@@ -97,7 +97,7 @@ class InstallTest(unittest.TestCase):
     def test_failed_host_upgrade_rolls_back(self):
         self.manage()
         original = install.run_agy
-        def fail_new(binary, args, home):
+        def fail_new(binary, args, home, **kwargs):
             if args[0] == 'install' and install.read_json(Path(args[1]) / 'plugin.json')['version'] == '0.90.1':
                 raise ValueError('injected failure')
             return original(binary, args, home)
@@ -112,7 +112,7 @@ class InstallTest(unittest.TestCase):
         original = install.run_agy
         failed = False
 
-        def unavailable(binary, args, home):
+        def unavailable(binary, args, home, **kwargs):
             nonlocal failed
             if args[0] == 'install':
                 failed = True

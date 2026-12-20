@@ -28,6 +28,8 @@ const tools = new Set([
   "read_worklog_completion_options", "read_worklog_blocker_options", "mutate_worklog_task", "worklog_panel_select",
   "check_worklog_update",
   "read_worklog_update_status", updateCheckTool, "set_worklog_update_auto",
+  "read_worklog_memory_settings", "save_worklog_memory_settings",
+  "read_worklog_global_overview", "read_worklog_project_overview",
 ]);
 const entryTool = { dashboard: "open_worklog_dashboard", project: "open_worklog_codex_panel" };
 const copy = {

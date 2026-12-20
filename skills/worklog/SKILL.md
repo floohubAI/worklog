@@ -1,6 +1,6 @@
 ---
 name: worklog
-description: Use workLog in Codex, OpenCode, DeepSeek Harness and Antigravity for project and task lookup, work records, blockers, follow-up authorization and saved-result verification. Applies to 查询任务、继续任务、记录进展、待办、解除阻塞、新建任务 and workLog configuration.
+description: Use workLog in Codex, OpenCode, DeepSeek Harness and Antigravity for project and task lookup, on-demand memory, work records, blockers, follow-up authorization and saved-result verification. Applies to 查询任务、继续任务、记录进展、待办、解除阻塞、新建任务 and workLog configuration.
 ---
 
 # workLog
@@ -12,6 +12,12 @@ python3 -B "<skill directory>/scripts/worklog.py" --chat followup_get </dev/null
 ```
 
 Use the JSON envelope's `result`. For a requested version or update check, call `--chat release-version` or `--chat check-update` separately. Keep the installed version and protocol 2.0 distinct. For an installation, upgrade, or reinstall request, read [UPGRADE.md](references/UPGRADE.md) and the target delivery's instructions. Treat a panel request as preparation. Explain the target, full installed scope, impact and hosts to quit, then wait for explicit confirmation of the whole software upgrade. Project database migration and recovery require separate confirmation.
+
+## Find earlier work on demand
+
+When the user asks to continue earlier work or recover a prior decision, use `--chat memory_locate` with a focused `{"query":"<project name or keyword>"}` if the project is unclear. The global overview gives project-level location hints. Ask if several projects fit. When the selected project differs from the current binding, give the verified work directory and ask the user to reopen the chat there before reading its records. Keep the actual working directory throughout each chat.
+
+In the bound project, use `--chat memory_context` with `{"topic":"<focused keyword>"}`, a `task` number or both. Read the original `project_records` and `task_records` before stating a current decision, reason, constraint or status. Treat the memory body as a navigation aid. A newer effective record takes precedence, and insufficient evidence calls for clarification. If a focused query misses the relevant source, try another keyword or use `--chat record_list` to find the current record. Use `--chat record_get` or `--chat entry_get` to retrieve a cited original. When memory is closed, missing or stale, the same original-record queries still work. Use the public CLI for these checks. Ordinary follow-up continues to use the focused reads below and does not load the full memory.
 
 ## Decide whether to save
 

@@ -41,6 +41,9 @@
   <span id="project-name" tabindex="-1" hidden></span>
   <label id="sidebar-project-picker" hidden><span>项目</span> <select id="sidebar-project" aria-label="选择项目"></select></label>
   <div class="header-actions" id="workspace-actions">
+    <button type="button" id="open-project-overview" class="text-button" aria-haspopup="dialog" hidden>项目概览</button>
+    <button type="button" id="open-global-overview" class="text-button" aria-haspopup="dialog" hidden>全局概览</button>
+    <button type="button" id="open-memory-settings" class="text-button" aria-haspopup="dialog">记忆设置</button>
     <button type="button" id="refresh" class="text-button" aria-label="刷新任务列表" disabled>
       <svg class="icon" aria-hidden="true"><use href="#icon-refresh"/></svg>刷新
     </button>
@@ -295,6 +298,35 @@
     </div>
   </form>
 </dialog>
+<dialog id="memory-overview" aria-labelledby="memory-overview-title">
+  <h2 id="memory-overview-title"></h2>
+  <p id="memory-target" class="meta" hidden></p>
+  <p id="memory-overview-status" role="status"></p>
+  <p id="memory-overview-time" class="meta" hidden></p>
+  <div id="memory-overview-body" class="memory-overview-body" hidden></div>
+  <div class="modal-actions">
+    <button id="memory-overview-settings" type="button" class="action-button">记忆设置</button>
+    <button id="memory-overview-close" type="button" class="action-button">关闭</button>
+  </div>
+</dialog>
+<dialog id="memory-settings" aria-labelledby="memory-settings-title">
+  <h2 id="memory-settings-title">记忆设置</h2>
+  <p class="meta">同一用户的各端共享设置。后台沿用 Codex CLI 的默认登录、模型和配置。</p>
+  <p class="meta">就绪项目首轮只发送任务标题，后续发送增量和已有记忆。全局整理使用项目概览。关闭记忆后仍可查原文。</p>
+  <p id="memory-settings-state" role="status"></p>
+  <p id="memory-next-check" class="meta" hidden></p>
+  <form id="memory-settings-form" novalidate hidden>
+    <label class="memory-checkbox"><input type="checkbox" id="memory-enabled">启用共享记忆</label>
+    <label for="memory-interval">维护间隔（小时）</label>
+    <input type="number" id="memory-interval" min="1" max="24" step="1" required>
+    <label class="memory-checkbox" id="memory-confirmation"><input type="checkbox" id="memory-confirm">确认首次启用 Codex CLI 后台</label>
+    <div class="modal-actions">
+      <button id="memory-settings-save" type="submit" class="action-button primary-button">保存设置</button>
+    </div>
+  </form>
+  <p id="memory-settings-error" class="error-text" role="alert" hidden></p>
+  <div class="modal-actions"><button id="memory-settings-cancel" type="button" class="action-button">取消</button></div>
+</dialog>
 <!-- include templates.html -->
 <script>
 <!-- include translations.js -->
@@ -306,6 +338,7 @@
 <!-- include task-actions.js -->
 <!-- include task-tags.js -->
 <!-- include updates.js -->
+<!-- include memory.js -->
 <!-- include host.js -->
 <!-- include app.js -->
 </script>

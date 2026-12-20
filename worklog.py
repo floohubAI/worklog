@@ -34,7 +34,9 @@ WRITES = ("task-create", *TASK_LIFECYCLE_WRITES, "task-set-priority", *TAG_COMMA
 RELAY_HISTORY = ("claim", "checkpoint", "handoff")
 LEGACY_LOOKUPS = (*WRITES, *RELAY_HISTORY, "record-automatic")
 CHAT_READS = ("project_list", "project_get", "followup_get", "task_list", "task_get", "record_list", "record_get",
-              "work_overview", "report_get", "operation_get")
+              "work_overview", "report_get", "operation_get", "memory_locate", "memory_context", "entry_get")
+MEMORY_CHAT_READS = ("memory_locate", "memory_context", "entry_get")
+MEMORY_COMMANDS = ("memory-settings", "memory-configure", "memory-check", "memory-context")
 CHAT_WRITES = ("project_create", "project_registry", "followup_configure", "followup_set", "task_create",
                "task_define", "task_status", "task_archive", "task_classify", "record_write")
 CHAT_COMMANDS = (*CHAT_READS, *CHAT_WRITES, "report_configure")
@@ -59,6 +61,7 @@ EXIT_CODES = {
     "operation_evidence_damaged": 4, "operation_result_unknown": 4,
     "invalid_restore_state": 4, "project_restoring": 4, "restore_version_changed": 4, "project_file_changed": 4,
     "update_verification_pending": 4, "migration_failed": 4, "database_busy": 5,
+    "stale_memory": 4, "stale_memory_run": 4,
 }
 
 
@@ -86,14 +89,18 @@ def arguments(argv):
     init = commands.add_parser("init")
     init.add_argument("--enable-followup", action="store_true", help="authorize local automatic follow-up")
     followup = commands.add_parser("followup").add_subparsers(dest="followup_command", required=True)
-    for name in ("preview", "apply", "status"):
+    for name in ("preview", "apply", "status", "memory-preview", "memory-apply"):
         followup.add_parser(name).add_argument("--work-dir", required=True)
     followup.add_parser("disable")
-    for name in ("apply", "disable"):
+    for name in ("apply", "disable", "memory-apply"):
         followup.choices[name].add_argument("--project-id", required=True)
         followup.choices[name].add_argument("--data-generation", required=True)
     followup.choices["apply"].add_argument("--write-instructions", action="store_true")
     followup.choices["apply"].add_argument("--enable", action="store_true")
+    commands.add_parser("memory-settings", help="read the current user's memory settings")
+    commands.add_parser("memory-configure", help="save memory settings and confirm the background CLI").add_argument("--request-json")
+    commands.add_parser("memory-check", help="check for pending project and global memory updates")
+    commands.add_parser("memory-context", help="read matching context in the explicitly selected project").add_argument("--request-json")
     commands.add_parser("release-version", help="read the installed CLI and Skill release version")
     commands.add_parser("weekly-settings", help="read effective Dashboard weekly snapshot settings")
     commands.add_parser("check-update", help="check GitHub Releases for a CLI and Skill update")
@@ -164,6 +171,10 @@ def arguments(argv):
         if args.followup_command != "status" and not args.project:
             parser.error("Select --project explicitly before the followup command.")
         return args
+    if args.command == "memory-context" and not args.project:
+        parser.error("Select --project explicitly before memory-context.")
+    if args.command in MEMORY_COMMANDS and args.command != "memory-context" and args.project is not None:
+        parser.error("Memory settings and checks apply to the current user. Omit --project.")
     if args.command == "record":
         if args.automatic and (not args.project or not args.work_dir):
             parser.error("Select --project and --work-dir explicitly for automatic records.")
@@ -209,6 +220,14 @@ def chat_request(args):
         source = None
     if writing and not args.chat:
         raise WorklogError("invalid_followup_source", "Pass --chat for all chat operations.")
+    if command in MEMORY_CHAT_READS and not args.chat:
+        raise WorklogError("invalid_followup_source", "Pass --chat for memory chat reads.")
+    if command == "memory_locate":
+        from worklog_memory_query import locate_projects
+
+        if args.project is not None:
+            raise WorklogError("invalid_input", "Omit --project to locate a project; use the current bound directory to read it.")
+        return None, locate_projects(request)
     if command == "record_write":
         return submit_chat_records(args.project, ".", source, request)
     if command == "project_create":
@@ -313,6 +332,14 @@ def chat_request(args):
         worklog_followup.require_database_target(path, current, file_id, restored)
         if command == "operation_get":
             return current, lookup_chat_operation(db, current, request)
+        if command == "memory_context":
+            from worklog_memory_query import query_context
+
+            return current, query_context(db, current, path.parent.parent, request)
+        if command == "entry_get":
+            require_fields(request, ("entry_id",))
+            return current, read_request(db, current, "entry-get",
+                                         SimpleNamespace(entry_id=string_field(request, "entry_id")))
         if command == "record_get":
             require_fields(request, ("record_id",))
             return current, record_get(db, string_field(request, "record_id"), path.parent.parent)
@@ -414,6 +441,16 @@ def execute(args):
     if (command in (*manual_writes, *private_reads) or command in ("projects", "followup")):
         if worklog_followup.chat_source() is not None:
             raise WorklogError("invalid_followup_source", "Use the public --chat entry for host business operations.")
+    if command in MEMORY_COMMANDS and worklog_followup.chat_source() is not None:
+        raise WorklogError("invalid_followup_source", "Use public memory reads via --chat, or an independent local CLI for configuration.")
+    if command in ("memory-settings", "memory-configure", "memory-check"):
+        from worklog_memory_runtime import read_memory_settings, run_memory_check, save_memory_settings
+
+        if command == "memory-settings":
+            return None, read_memory_settings()
+        if command == "memory-configure":
+            return None, save_memory_settings(request_json(args.request_json))
+        return None, run_memory_check()
     if command == "weekly-settings":
         settings, zone = read_settings()
         return None, {"settings": settings, "effective_timezone": zone.key}
@@ -431,6 +468,10 @@ def execute(args):
             return worklog_followup.status(args.work_dir, project_path=args.project)
         if args.followup_command == "preview":
             return worklog_followup.preview(args.project, args.work_dir)
+        if args.followup_command == "memory-preview":
+            return worklog_followup.memory_preview(args.project, args.work_dir)
+        if args.followup_command == "memory-apply":
+            return worklog_followup.memory_apply(args.project, args.work_dir, args.project_id, args.data_generation)
         if args.followup_command == "disable":
             return worklog_followup.disable(args.project, args.project_id, args.data_generation)
         return worklog_followup.apply(args.project, args.work_dir, args.project_id, args.data_generation,
@@ -507,6 +548,11 @@ def execute(args):
             return project, (marker if marker is not None else {"state": "initial", "restore_version": None})
         if command == "context":
             return project, context(db, project, args.task, path.parent.parent)
+        if command == "memory-context":
+            from worklog_memory_query import query_context
+
+            return project, query_context(db, project, path.parent.parent,
+                                          request_json(args.request_json, empty=True))
         if command == "inspect":
             return project, inspect(db, project, path.parent.parent, task_id=args.task,
                                     record_ids=args.record, evidence_ids=args.evidence, entry_evidence_ids=args.entry_evidence)

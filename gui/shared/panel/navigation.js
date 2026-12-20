@@ -97,6 +97,7 @@
       row.append(name);
       if (project.state !== "ready") {
         name.textContent = projectLabel(project);
+        name.append(projectOverviewButton(project));
         const note = element("td", panelMessage(project) || "—", "dashboard-unavailable meta");
         note.colSpan = statistics.length;
         row.append(note);
@@ -104,7 +105,7 @@
       }
       const link = button(projectLabel(project));
       link.addEventListener("click", () => openDashboardProject(project, "active"));
-      name.append(link);
+      name.append(link, projectOverviewButton(project));
       const counts = project.counts || Object.fromEntries(statistics.map(([key]) => [
         key, [...project.tasks, ...(project.archivedCompleted || [])].filter(task => dashboardCategory(task) === key).length,
       ]));

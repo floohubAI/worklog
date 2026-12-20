@@ -2,5 +2,6 @@
   "skill": {"channel": "skill-zip", "source": "{path}", "bundle_skill": false},
   "codex": {"channel": "local-marketplace", "source": "{path}", "bundle_skill": false},
   "dsh": {"channel": "local-tgz", "source": "{path}", "bundle_skill": true},
-  "opencode": {"channel": "local-git", "source": "{sourcePath}", "bundle_skill": false}
+  "opencode": {"channel": "local-git", "source": "{sourcePath}", "bundle_skill": false},
+  "agy": {"channel": "agy-zip", "source": "standalone/agy/{path}", "bundle_skill": false}
 }

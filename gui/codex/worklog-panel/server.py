@@ -17,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "runtime"))
 from project_panel import READ_ERRORS, PanelError, task_reader, task_view_target
 from panel_bridge import call as panel_call
 from panel_tools import (
-    IDENTIFIER, MATERIAL, MUTATE, REPORT_TOOLS, TASK_TOOLS, UPDATE_CHECK, UPDATE_STATUS, UPDATE_TOOLS,
+    IDENTIFIER, MATERIAL, MEMORY_TOOLS, MUTATE, REPORT_TOOLS, TASK_TOOLS, UPDATE_CHECK, UPDATE_STATUS, UPDATE_TOOLS,
     adapter_result, app_tool, run_update_tool, valid_arguments,
 )
 from codex_skill_version import current_skill_version
@@ -77,6 +77,7 @@ CLOSE = app_tool("worklog_panel_close", "关闭面板视图", "撤销当前应�
 TOOLS = {tool["name"]: tool for tool in (TOOL, DASHBOARD, UPDATE, CONTINUE, OPEN, SELECT, CLOSE)}
 TOOLS.update(TASK_TOOLS)
 TOOLS.update(UPDATE_TOOLS)
+TOOLS.update(MEMORY_TOOLS)
 REPORT_VIEW = "reportSettingsViewId"
 for name, definition in REPORT_TOOLS.items():
     schema = definition["inputSchema"]

@@ -21,6 +21,8 @@ const toolNames = new Set([
   "read_worklog_update_status", updateCheckTool, "set_worklog_update_auto",
   "read_worklog_completion_options", "read_worklog_blocker_options", "mutate_worklog_task",
   "worklog_panel_select", ...reportTools,
+  "read_worklog_memory_settings", "save_worklog_memory_settings",
+  "read_worklog_global_overview", "read_worklog_project_overview",
 ]);
 const assetErrors = new Set(["shared_resources_unavailable", "shared_resources_incompatible"]);
 const maxOutput = 16 * 1024 * 1024;

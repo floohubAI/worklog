@@ -2,6 +2,7 @@
 
 from hashlib import sha256
 from importlib.util import module_from_spec, spec_from_file_location
+import json
 from pathlib import Path
 import plistlib
 from tempfile import TemporaryDirectory
@@ -48,6 +49,40 @@ class UnifiedInstallerTests(unittest.TestCase):
                 self.assertEqual(installer.main(["--manifest", str(self.manifest), "--mode", "upgrade", *scope]), 1)
                 reader.assert_not_called()
         self.assertEqual(list(self.home.iterdir()), [])
+
+    def test_agy_damaged_manifest_requires_same_batch_receipt_and_native_registration(self):
+        profile = self.home / ".gemini"
+        plugin = profile / "config/plugins/worklog"
+        plugin.mkdir(parents=True)
+        installed = {"plugin.json": b'{"name":"worklog","version":"0.90.46"}',
+                     "release-version.json": b'{"version":"0.90.46"}'}
+        for name, payload in installed.items():
+            (plugin / name).write_bytes(payload)
+        files = {name: sha256(body).hexdigest() for name, body in installed.items()}
+        manifest = {"deliveryBatch": "t041-test", "components": {"agy": {
+            "source": "agy.zip", "version": "0.90.46", "files": files,
+        }}}
+        with patch.object(installer, "scan", return_value={"agy": {"cli": "test-agy"}}):
+            setup = installer.Installer(self.home, self.manifest, manifest, {})
+        receipt = {"unifiedIdentity": setup.agy_identity, "version": "0.90.46", "pluginFiles": files}
+        setup.agy_state.mkdir(parents=True)
+        native = {"name": "worklog", "path": str(plugin), "enabled": False, "source": "antigravity"}
+        (plugin / "plugin.json").write_text("{broken")
+        setup.agy_receipt.write_text(json.dumps(receipt))
+        with patch.object(installer.agy_install, "run_agy", return_value=json.dumps([native])):
+            self.assertEqual(setup.agy_inventory()[0], native)
+            setup.agy_receipt.write_text(json.dumps({**receipt, "unifiedIdentity": {}}))
+            with self.assertRaisesRegex(ValueError, "版本"):
+                setup.agy_inventory()
+        setup.agy_receipt.write_text(json.dumps(receipt))
+        for row in ({**native, "source": "other"}, {**native, "path": str(profile / "elsewhere")}):
+            with (patch.object(installer.agy_install, "run_agy", return_value=json.dumps([row])),
+                  self.assertRaisesRegex(ValueError, "其他来源")):
+                setup.agy_inventory()
+        (plugin / "plugin.json").unlink()
+        with (patch.object(installer.agy_install, "run_agy", return_value="[]"),
+              self.assertRaisesRegex(ValueError, "无法核实原生登记")):
+            setup.agy_inventory()
 
     def test_archive_source_requires_frozen_bytes(self):
         package = self.home / "asset.zip"

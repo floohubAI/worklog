@@ -1,0 +1,182 @@
+const assert = require("node:assert/strict");
+const { createHash } = require("node:crypto");
+const { readFileSync, renameSync } = require("node:fs");
+const { join } = require("node:path");
+const { withRealPanel } = require("./real_panel_harness.cjs");
+
+const chromium = process.argv[2];
+if (!chromium) throw new Error("Usage: node gui/shared/test_real_panel_memory.cjs <Chromium executable>");
+
+const seed = (h, alpha, beta) => h.python(["-c", `
+from contextlib import nullcontext
+from pathlib import Path
+from unittest.mock import patch
+import sqlite3
+import sys
+sys.path.insert(0, sys.argv[1])
+from worklog_memory import memory_projects, prepare_project, publish_memory, read_project_memory
+
+with sqlite3.connect(Path(sys.argv[3]) / ".worklog/worklog.sqlite3") as db:
+    db.execute("UPDATE project SET name = 'Alpha'")
+projects = {item["path"]: item for item in memory_projects()}
+sources = []
+with patch("worklog_memory_runtime.publication_guard", return_value=nullcontext()):
+    for root, overview in zip(sys.argv[2:], ("Alpha verified themes", "Beta verified themes")):
+        project = projects[str(Path(root).resolve())]
+        publish_memory(prepare_project(project), {"memory": overview, "overview": overview}, run="fixture")
+        sources.append(read_project_memory(project)["source"])
+    publish_memory({"scope": "global", "mode": "global", "sources": sources, "compared": {},
+                    "base_version": None}, {"memory": "Verified cross-project overview",
+                                             "sources": [source["project_id"] for source in sources]}, run="fixture")
+`, h.scripts, alpha.path, beta.path]);
+
+function heldRead(h, tool) {
+  let capture;
+  let release;
+  let armed = true;
+  const captured = new Promise(resolve => { capture = resolve; });
+  const hold = new Promise(resolve => { release = resolve; });
+  h.intercept(async (request, dispatch) => {
+    if (request.name !== tool || !armed) return dispatch();
+    armed = false;
+    const previous = await dispatch();
+    capture();
+    await hold;
+    return previous;
+  });
+  return {captured, release};
+}
+
+const status = frame => frame.locator("#memory-overview-status");
+const body = frame => frame.locator("#memory-overview-body");
+const overview = frame => frame.locator("#memory-overview");
+const waitText = (element, value, options) => element.getByText(value, {exact: true}).waitFor(options);
+const sha = path => createHash("sha256").update(readFileSync(path)).digest("hex");
+
+withRealPanel(chromium, async h => {
+  const [alpha, beta] = h.projects;
+  for (const project of h.projects) h.write(project, "task-create", {title: "Bound project sample"});
+  const {frame: board} = await h.open("dashboard");
+  await board.locator("#open-global-overview").click();
+  await waitText(overview(board), "尚未启用 Codex CLI 后台");
+  await board.locator("#memory-overview-close").click();
+
+  seed(h, alpha, beta);
+  const databases = h.projects.map(project => join(project.path, ".worklog/worklog.sqlite3"));
+  const before = databases.map(sha);
+  await board.locator("#refresh").click();
+  await board.locator("#refresh:enabled").waitFor();
+  const {page: sidebarPage, frame: side} = await h.open("project");
+  const alphaRow = board.locator("#dashboard-project-rows tr").filter({hasText: alpha.path});
+  await alphaRow.getByRole("button", {name: "项目概览", exact: true}).click();
+  await waitText(overview(board), "Alpha verified themes");
+  await waitText(overview(board), "首次整理 · 根据任务标题归纳");
+  await board.locator("#memory-overview-close").click();
+  await side.locator("#open-project-overview").click();
+  await waitText(overview(side), "Alpha verified themes");
+  await side.locator("#memory-overview-close").click();
+
+  const switched = heldRead(h, "read_worklog_project_overview");
+  await side.locator("#open-project-overview").click();
+  await switched.captured;
+  await side.locator("#memory-overview-close").click();
+  await side.locator("#sidebar-project").selectOption(beta.identity.project_id);
+  await side.locator("#sidebar-project:enabled").waitFor();
+  assert.ok((await side.locator("#project-name").textContent()).includes(beta.path));
+  await side.locator("#open-project-overview").click();
+  await waitText(overview(side), "Beta verified themes");
+  switched.release();
+  await sidebarPage.waitForTimeout(100);
+  assert.equal(await body(side).textContent(), "Beta verified themes");
+  await side.locator("#memory-overview-close").click();
+
+  for (const [backendStatus, failed, expected] of [
+    ["running", false, "正在整理"], ["ready", true, "上次整理失败"],
+  ]) {
+    h.intercept(async (request, dispatch) => {
+      const response = JSON.parse(await dispatch());
+      if (request.name === "read_worklog_project_overview") {
+        Object.assign(response.structuredContent, {backendStatus, failed});
+      }
+      return JSON.stringify(response);
+    });
+    await side.locator("#open-project-overview").click();
+    await waitText(overview(side), expected);
+    assert.equal(await body(side).textContent(), "Beta verified themes");
+    assert.ok(await side.locator("#memory-overview-time").isVisible());
+    await side.locator("#memory-overview-close").click();
+  }
+  h.intercept(null);
+
+  await side.locator("#open-project-overview").click();
+  await waitText(overview(side), "Beta verified themes");
+  const betaDatabase = databases[1];
+  const unavailableDatabase = betaDatabase + ".fixture-held";
+  renameSync(betaDatabase, unavailableDatabase);
+  try {
+    await body(side).waitFor({state: "hidden", timeout: 6000});
+    assert.equal(await body(side).textContent(), "");
+  } finally {
+    renameSync(unavailableDatabase, betaDatabase);
+  }
+  await side.locator("#memory-overview-close").click();
+
+  const {page: otherPage, frame: other} = await h.open("dashboard");
+  const {frame: staleSettings} = await h.open("dashboard");
+  await staleSettings.locator("#open-memory-settings").click();
+  await staleSettings.locator("#memory-interval").waitFor();
+  assert.equal(await staleSettings.locator("#memory-enabled").isChecked(), true);
+  for (const frame of [board, other]) {
+    await frame.locator("#open-global-overview").click();
+    await waitText(overview(frame), "Verified cross-project overview");
+  }
+  await board.locator("#memory-overview-settings").click();
+  await board.locator("#memory-interval").waitFor();
+  await board.locator("#memory-interval").fill("8");
+  await board.locator("#memory-settings-cancel").click();
+  await board.locator("#memory-overview-settings").click();
+  await board.locator("#memory-interval").waitFor();
+  assert.equal(await board.locator("#memory-interval").inputValue(), "4");
+  assert.equal(await other.locator("#memory-overview").evaluate(node => node.ownerDocument.hidden), false);
+  const delayed = heldRead(h, "read_worklog_global_overview");
+  await delayed.captured;
+  await board.locator("#memory-enabled").uncheck();
+  await board.locator("#memory-settings-save").click();
+  await board.locator("#memory-settings").waitFor({state: "hidden"}).catch(async error => {
+    console.error(await board.locator("#memory-settings-error").textContent(), h.calls.slice(-8));
+    throw error;
+  });
+  const local = Date.now();
+  assert.equal(await status(board).textContent(), "记忆已关闭");
+  assert.equal(await body(board).textContent(), "");
+  await waitText(overview(other), "记忆已关闭", {timeout: 6000});
+  assert.ok(Date.now() - local <= 6000);
+  delayed.release();
+  await otherPage.waitForTimeout(100);
+  assert.equal(await body(other).textContent(), "");
+  await other.locator("#memory-overview-close").click();
+  await other.locator("#open-global-overview").click();
+  await waitText(overview(other), "记忆已关闭");
+  assert.equal(await body(other).textContent(), "");
+  assert.deepEqual(databases.map(sha), before);
+  await staleSettings.locator("#memory-interval").fill("8");
+  await staleSettings.locator("#memory-settings-save").click();
+  await staleSettings.locator("#memory-settings").waitFor({state: "hidden"});
+  await staleSettings.locator("#open-memory-settings").click();
+  await staleSettings.locator("#memory-interval").waitFor();
+  assert.equal(await staleSettings.locator("#memory-enabled").isChecked(), false);
+  assert.equal(await staleSettings.locator("#memory-interval").inputValue(), "8");
+  assert.equal(h.calls.filter(call => call.name === "save_worklog_memory_settings").length, 2);
+  await staleSettings.locator("#memory-confirm").check();
+  await staleSettings.locator("#memory-settings-save").click();
+  await staleSettings.locator("#memory-settings").waitFor({state: "hidden"});
+  await staleSettings.locator("#open-memory-settings").click();
+  await staleSettings.locator("#memory-interval").waitFor();
+  assert.equal(await staleSettings.locator("#memory-confirmation").isVisible(), false);
+  assert.equal(await staleSettings.locator("#memory-enabled").isChecked(), false);
+  assert.equal(h.calls.filter(call => call.name === "save_worklog_memory_settings").length, 3);
+  console.log("PASS AT-15: same-name project identity, running, failure, unavailable source, settings cancellation and shutdown without project writes");
+}).catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});

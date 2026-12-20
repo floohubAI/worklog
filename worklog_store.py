@@ -308,12 +308,15 @@ def effective_blockers(db, task_id=None):
     return db.execute(query + " ORDER BY b.position", params).fetchall()
 
 
-def effective_todos(db, task_id):
-    projection = EFFECTIVE_TODOS_SQL
+def effective_todos_sql(db):
     if schema_version(db) < PROTOCOL_V2_SCHEMA_VERSION:
-        projection = f"SELECT * FROM ({OPEN_TASK_ACTIONS_SQL}) WHERE kind = 'TODO'"
+        return f"SELECT * FROM ({OPEN_TASK_ACTIONS_SQL}) WHERE kind = 'TODO'"
+    return EFFECTIVE_TODOS_SQL
+
+
+def effective_todos(db, task_id):
     return db.execute(
-        f"SELECT * FROM ({projection}) WHERE task_id = ? ORDER BY position",
+        f"SELECT * FROM ({effective_todos_sql(db)}) WHERE task_id = ? ORDER BY position",
         (task_id,),
     ).fetchall()
 

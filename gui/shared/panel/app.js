@@ -34,6 +34,7 @@
     if (!sidebarProject.value) return;
     const selected = sidebarProject.value;
     const epoch = ++viewEpoch;
+    clearMemoryViews();
     isWriting = false;
     pendingWrite = undefined;
     if (dialog.open) dialog.close();
@@ -157,6 +158,7 @@
     bindTagFilters();
     bindTaskActions();
     bindUpdates();
+    bindMemory();
     refresh.addEventListener("click", () => {
       void refreshProject();
       refreshUpdates();

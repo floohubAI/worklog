@@ -22,6 +22,7 @@ from urllib.request import urlopen
 if Path(__file__).is_file():
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from gui.agy import install as agy_install
 from gui.codex.install import InstallError, exchange_paths, write_codex_config
 from gui.codex.marketplace_launcher import installed_plugin_root
 from worklog_host_config import config_paths, opencode_registrations, opencode_worklog
@@ -37,6 +38,7 @@ HOSTS = {
     )),
     "dsh": ("com.deepseek.dsh", ("DeepSeek Harness.app",), ("Contents/Resources/runtime/cli/bin/dsh",)),
     "opencode": ("ai.opencode.desktop", ("OpenCode.app",), ("Contents/Resources/opencode-cli",)),
+    "agy": ("com.google.antigravity", ("Antigravity.app",), ("Contents/MacOS/Antigravity",)),
 }
 CODEX_MARKET = "worklog-codex"
 CODEX_PLUGIN = f"worklog-codex@{CODEX_MARKET}"
@@ -77,10 +79,12 @@ def version_tuple(version):
     return tuple(map(int, version.split(".")))
 
 
-def scan(home, components, *, app_roots=None):
+def scan(home, components, *, app_roots=None, agy_cli=None):
     app_roots = app_roots or (Path("/Applications"), home / "Applications")
     detected = {}
     for host, (bundle_id, names, executable_names) in HOSTS.items():
+        if host not in components:
+            continue
         result = {"detected": "missing"}
         compatibility = components[host]["compatibility"]
         for root in app_roots:
@@ -97,17 +101,20 @@ def scan(home, components, *, app_roots=None):
                 executable = next((app / item for item in executable_names if os.access(app / item, os.X_OK)), None)
                 if host == "dsh":
                     supported = version in compatibility["versions"]
+                elif host == "agy":
+                    supported = bool(version_tuple(version))
                 else:
                     minimum = compatibility.get("minimum", compatibility.get("minimumVersion"))
                     supported = bool(minimum and version_tuple(version) >= version_tuple(minimum))
                 result = {"detected": "desktop" if executable and supported else "incompatible",
-                          "hostVersion": version, "app": str(app), "cli": str(executable) if executable else None}
+                          "hostVersion": version, "app": str(app),
+                          "cli": str(executable) if executable and host != "agy" else None}
                 if result["detected"] == "desktop":
                     break
             if result["detected"] == "desktop":
                 break
         if not result.get("cli"):
-            executable = shutil.which(host)
+            executable = str(agy_cli) if host == "agy" and agy_cli else shutil.which(host)
             if executable:
                 result["cli"] = executable
                 if result["detected"] == "missing":
@@ -300,6 +307,28 @@ def stage_payload(name, root, entry, manifest, scratch, env, lock_fds):
             if any(metadata.get(key) != value for key, value in expected.items()):
                 raise InstallError("公共 Skill 的版本、源码提交、批次或运行兼容标识与清单不符。")
             return files
+        if name == "agy":
+            bundle = archive_files(archive)
+            files = {key.removeprefix("plugin/"): value for key, value in bundle.items() if key.startswith("plugin/")}
+            check_files(files, entry["files"], "Agy 插件")
+            metadata = json.loads(files["release-version.json"])
+            expected = {"plugin": "worklog", "version": entry["version"], "sourceCommit": entry["sourceCommit"],
+                        "runtimeBatch": manifest["runtimeBatch"], "deliveryBatch": manifest["deliveryBatch"],
+                        "productVersion": manifest["productVersion"], "deliveryProfile": manifest["profile"],
+                        "skillVersion": manifest["components"]["skill"]["version"],
+                        "skillSha256": manifest["components"]["skill"]["sha256"],
+                        "skillFiles": manifest["components"]["skill"]["files"]}
+            plugin = json.loads(files["plugin.json"])
+            bundle_metadata = json.loads(bundle["bundle.json"])
+            args = json.loads(files["mcp_config.json"])["mcpServers"]["worklog"]["args"]
+            if (any(metadata.get(key) != value or bundle_metadata.get(key) != value for key, value in expected.items())
+                    or bundle_metadata.get("pluginFiles") != entry["files"]
+                    or digest(bundle["skill.zip"]) != expected["skillSha256"] or plugin.get("name") != "worklog"
+                    or plugin.get("version") != entry["version"] or "${PLUGIN_ROOT}/server.py" not in args):
+                raise InstallError("Agy 插件的版本、源码、批次、公共 Skill 或 MCP 入口不符。")
+            target = scratch / "worklog"
+            materialize(files, target)
+            return target
         if name == "dsh":
             files = archive_files(archive, prefix="package/", tar=True)
             check_files(files, entry["files"], DSH_PACKAGE)
@@ -356,6 +385,7 @@ def desktop_busy(host, home, env, scratch):
         "codex": ("CODEX_HOME", home / ".codex"),
         "dsh": ("DSH_HOME", home / ".dsh"),
         "opencode": ("XDG_CONFIG_HOME", home / ".config"),
+        "agy": ("ANTIGRAVITY_CLI_HOME", home / ".gemini"),
     }
     key, default = matching[host]
     for pid in pids.splitlines():
@@ -531,7 +561,9 @@ def replace_opencode_selector(profile, old, new):
 
 
 def check_legacy_compatibility(home, env, manifest):
-    # Agy owns a separate ZIP. Its server verifies the exact shared Skill file map.
+    # Second-generation manifests leave Agy to the standalone installer.
+    if (home / ".local/share/worklog-agy-candidate/unified-pending.json").exists():
+        raise InstallError("Agy 有待接续的统一安装，请使用记录的交付批次重装。")
     agy_home = Path(env.get("ANTIGRAVITY_CLI_HOME", home / ".gemini"))
     agy = safe_path(agy_home / "config/plugins/worklog")
     if agy.exists():
@@ -570,7 +602,7 @@ def installer_environment(home, isolated):
 
 
 class Installer:
-    def __init__(self, home, manifest_path, manifest, env):
+    def __init__(self, home, manifest_path, manifest, env, *, agy_cli=None):
         self.home = home
         self.env = env
         self.root = manifest_path.parent
@@ -579,7 +611,19 @@ class Installer:
         self.skill = safe_path(home / ".agents/skills/worklog")
         self.codex_config, = config_paths("codex", home, environ=env)
         self.dsh_profile, = config_paths("dsh", home, environ=env)
-        self.hosts = scan(home, self.components)
+        if agy_cli is not None and (not agy_cli.is_absolute() or not agy_cli.is_file()
+                                        or not os.access(agy_cli, os.X_OK)):
+            raise InstallError("请用 --agy 指定官方 Agy CLI 的可执行绝对路径。")
+        if agy_cli is not None and "agy" not in self.components:
+            raise InstallError("当前交付清单未包含 Agy 统一组件。")
+        self.hosts = scan(home, self.components, agy_cli=agy_cli)
+        if "agy" in self.hosts:
+            _, self.agy_plugin, self.agy_state = agy_install.paths_for(home)
+            self.agy_receipt = safe_path(self.agy_state / "receipt.json")
+            self.agy_pending = safe_path(self.agy_state / "unified-pending.json")
+            self.agy_identity = {"profile": str(self.agy_plugin.parents[2]),
+                                 "batch": manifest["deliveryBatch"], "source": self.components["agy"]["source"],
+                                 "manifestSha256": digest(json_bytes(manifest))}
         self.stage = "核对现有安装"
         self.lock_fds = ()
 
@@ -616,12 +660,100 @@ class Installer:
                 raise InstallError("Codex 的旧版 ZIP 安装来源无法核对。")
         return current, legacy, source
 
+    def agy_inventory(self):
+        if (self.agy_state / "pending").exists():
+            raise InstallError("Agy 独立 ZIP 安装尚未完成，请使用原独立安装包恢复后再继续。")
+        journal = read_json(self.agy_pending) if self.agy_pending.exists() else None
+        receipt = read_json(self.agy_receipt) if self.agy_receipt.exists() else None
+        profile = Path(self.agy_identity["profile"])
+        configured = Path(self.env.get("ANTIGRAVITY_CLI_HOME", profile))
+        binary = self.hosts["agy"].get("cli")
+        if configured != profile:
+            raise InstallError("Agy CLI 配置与当前 Antigravity Desktop 的目标配置不一致。")
+        if not binary and (self.agy_plugin.exists() or journal):
+            raise InstallError("请通过 --agy 指定官方 CLI，核对已有 Agy 插件或待恢复登记。")
+        files = agy_install.installed_tree(self.agy_plugin)
+        entry = self.components["agy"]
+        same_release_repair = (receipt is not None and files is not None
+                               and receipt.get("version") == entry["version"]
+                               and receipt.get("unifiedIdentity") == self.agy_identity
+                               and receipt.get("pluginFiles") == entry["files"]
+                               and files.keys() <= entry["files"].keys())
+        # Agy may omit the registered version when only plugin.json is unreadable.
+        allow_damaged_manifest = same_release_repair and all(
+            files.get(name) == expected for name, expected in entry["files"].items() if name != "plugin.json"
+        )
+        active = (agy_install.inventory(binary, self.home, self.agy_plugin, lock_fds=self.lock_fds,
+                                        allow_damaged_manifest=allow_damaged_manifest)
+                  if binary and ((profile / "config").is_dir() or journal) else None)
+        if journal:
+            if (journal.get("identity") != self.agy_identity or type(journal.get("enabled")) is not bool
+                    or not isinstance(journal.get("scope"), list) or "agy" not in journal["scope"]
+                    or len(journal["scope"]) != len(set(journal["scope"]))
+                    or set(journal["scope"]) - self.hosts.keys()
+                    or active and files != entry["files"] and
+                        (active != journal.get("registration") or files != journal.get("files"))):
+                raise InstallError("Agy 中断记录的批次、来源、目标配置或原登记不符，请核对原安装清单。")
+        elif active:
+            managed = receipt and receipt.get("version") == active.get("version")
+            damaged = allow_damaged_manifest and "version" not in active
+            if not ((managed or damaged) and (receipt.get("pluginFiles") == files or same_release_repair)):
+                raise InstallError("Agy 同名插件的来源或安装文件与 workLog 安装记录不符。")
+        return active, files, journal
+
+    def record_agy_scope(self, current, targets):
+        active, files, journal = current
+        if journal:
+            if set(journal["scope"]) != targets:
+                raise InstallError("原确认的 Agy 安装范围与本次范围不一致，请核对中断记录。")
+            return
+        self.agy_state.mkdir(parents=True, exist_ok=True)
+        agy_install.atomic_json(self.agy_pending, {
+            "identity": self.agy_identity, "scope": sorted(targets),
+            "enabled": active["enabled"] if active else True, "registration": active, "files": files,
+        })
+
+    def install_agy(self, payload, current):
+        active, files, _ = current
+        journal = read_json(self.agy_pending)
+        entry = self.components["agy"]
+        binary = self.hosts["agy"]["cli"]
+        reused = bool(active and files == entry["files"] and active["enabled"] == journal["enabled"])
+        damaged_registration = active if active is not None and "version" not in active else None
+        agy_install.ensure_plugin(binary, self.home, self.agy_plugin, payload, lock_fds=self.lock_fds,
+                                  damaged_registration=damaged_registration)
+        registered = agy_install.inventory(binary, self.home, self.agy_plugin, lock_fds=self.lock_fds)
+        if registered is None or registered["version"] != entry["version"]:
+            raise InstallError("官方 Agy CLI 未回读到清单指定版本的插件。")
+        if registered["enabled"] != journal["enabled"]:
+            action = "enable" if journal["enabled"] else "disable"
+            agy_install.run_agy(binary, [action, "worklog"], self.home, lock_fds=self.lock_fds)
+            registered = agy_install.inventory(binary, self.home, self.agy_plugin, lock_fds=self.lock_fds)
+        if registered is None or registered["version"] != entry["version"] or registered["enabled"] != journal["enabled"]:
+            raise InstallError("官方 Agy CLI 未能确认插件的版本与原启用状态。")
+        check_files(tree_files(self.agy_plugin), entry["files"], "实际登记的 Agy 插件")
+        skill = self.components["skill"]
+        agy_install.atomic_json(self.agy_receipt, {
+            "version": entry["version"], "pluginFiles": entry["files"], "ownsSkill": False,
+            "skillVersion": skill["version"], "skillFiles": skill["files"], "unifiedIdentity": self.agy_identity,
+        })
+        self.agy_pending.unlink()
+        return {"state": "reused" if reused else "installed", "enabled": registered["enabled"],
+                "path": registered["path"], "profile": self.agy_identity["profile"]}
+
     def inventory(self):
         inventory = {"codex": self.codex_inventory(), "dsh": dsh_inventory(safe_path(self.dsh_profile), self.home),
                      "opencode": opencode_inventory(self.home, self.env, target_source=self.components["opencode"]["source"])}
         self.hosts["codex"]["installed"] = any(item is not None for item in inventory["codex"][:2])
         self.hosts["dsh"]["installed"] = inventory["dsh"][0] is not None
         self.hosts["opencode"]["installed"] = inventory["opencode"] is not None
+        if "agy" in self.hosts:
+            inventory["agy"] = self.agy_inventory()
+            active, _, pending = inventory["agy"]
+            self.hosts["agy"].update(installed=active is not None or pending is not None,
+                                     registered=active is not None, pendingRecovery=pending is not None)
+            if active:
+                self.hosts["agy"].update(version=active.get("version"), enabled=active["enabled"])
         return inventory
 
     def install_skill(self, files):
@@ -771,6 +903,7 @@ class Installer:
     def schedule(self, mode, results):
         source = self.skill / "scripts"
         if mode == "install":
+            results = {host: item for host, item in results.items() if host != "agy"}
             if not results:
                 return {"state": "unregistered"}
             registered = []
@@ -815,6 +948,9 @@ class Installer:
             path = dsh_source(self.home, entry)
             return (selector == "file:" + str(path) and path.is_file() and
                     digest(path.read_bytes()) == entry["sha256"] and matches(package, entry["files"]))
+        if host == "agy":
+            active, files, journal = installation_record
+            return journal is not None or active and files == entry["files"]
         selector = entry["source"]
         if entry["channel"] == "local-git":
             source = opencode_source(self.home, entry)
@@ -831,8 +967,14 @@ class Installer:
         current = self.inventory()
         existing = {host for host, result in self.hosts.items() if result["installed"]}
         targets = set(requested) if mode == "install" else existing
+        if targets - self.hosts.keys():
+            raise InstallError("选择的宿主未包含在当前交付清单中。")
+        agy_pending = "agy" in current and current["agy"][2] is not None
+        if agy_pending and set(current["agy"][2]["scope"]) != targets:
+            raise InstallError("请用原确认的完整范围重试 Agy 安装。")
         if mode == "install":
-            if (self.skill.exists() or existing) and not matches(self.skill, self.components["skill"]["files"]):
+            if ((self.skill.exists() or (existing - {"agy"} if agy_pending else existing))
+                    and not matches(self.skill, self.components["skill"]["files"])):
                 raise InstallError("当前公共 Skill 与目标不符。请先确认全量升级或重装，再安装新增宿主。")
             for host in sorted(existing & targets):
                 if not self.matches_current(host, current[host]):
@@ -842,7 +984,13 @@ class Installer:
                 raise InstallError(f"{host} 宿主缺失或版本不兼容，请核对宿主及安装清单。")
         if "dsh" in targets and not self.dsh_profile.is_file():
             raise InstallError("请先打开一次 DSH Desktop 初始化目标 profile，再退出后重试。")
-        check_legacy_compatibility(self.home, self.env, self.manifest)
+        if "agy" in targets:
+            binary = self.hosts["agy"].get("cli")
+            if not binary:
+                raise InstallError("请安装官方 Agy CLI，或用 --agy 指定可执行文件。")
+            agy_install.run_agy(binary, ["--help"], self.home, lock_fds=self.lock_fds)
+        if "agy" not in current:
+            check_legacy_compatibility(self.home, self.env, self.manifest)
         require_closed(existing | targets, self.home, self.env, scratch)
 
         payload = {}
@@ -854,11 +1002,16 @@ class Installer:
         if self.inventory() != current:
             raise InstallError("交付校验期间宿主登记发生变化，请重新核对安装范围。")
         require_closed(existing | targets, self.home, self.env, scratch)
+        if "agy" in targets:
+            self.stage = "记录 Agy 安装范围"
+            self.record_agy_scope(current["agy"], targets)
         self.stage = "切换公共 CLI／Skill"
         skill = self.install_skill(payload["skill"])
         results = {}
         for host, action in (("codex", self.install_codex), ("dsh", self.install_dsh),
-                             ("opencode", self.install_opencode)):
+                             ("opencode", self.install_opencode), ("agy", self.install_agy)):
+            if host not in self.hosts:
+                continue
             if host not in targets:
                 self.hosts[host]["state"] = "skipped"
                 continue
@@ -873,6 +1026,8 @@ class Installer:
             result.update({"version": self.components[host]["version"],
                            "loading": "disabled" if result.get("enabled") is False else "waiting_for_restart"})
             self.hosts[host].update(result, installed=True)
+            if host == "agy":
+                self.hosts[host].update(registered=True, pendingRecovery=False)
             results[host] = result
         return skill, results
 
@@ -900,6 +1055,7 @@ def main(argv=None):
     toggle.add_argument("--scan", action="store_true", help="只核对现有安装范围与宿主。")
     toggle.add_argument("--mode", choices=("install", "upgrade", "reinstall"))
     parser.add_argument("--host", action="append", choices=HOSTS, default=[])
+    parser.add_argument("--agy", type=Path, help="官方 Antigravity CLI 的可执行绝对路径。")
     parser.add_argument("--confirm", action="store_true", help="已明确同意变更全部已安装组件。")
     args = parser.parse_args(argv)
     if args.scan and (args.host or args.confirm):
@@ -914,7 +1070,7 @@ def main(argv=None):
         # A local package is intended for isolated tests, including when no home flag is passed.
         delivery = read_manifest(manifest)
         env = installer_environment(home, args.delivery_home is not None or delivery["profile"] == "local-test")
-        installer = Installer(home, manifest, delivery, env)
+        installer = Installer(home, manifest, delivery, env, agy_cli=args.agy)
         if args.scan:
             installer.inventory()
             output = {"delivery": {"state": "checked", "version": installer.manifest["productVersion"]},
@@ -948,6 +1104,7 @@ def main(argv=None):
                                    *(["--mode", "install", *[part for name in args.host for part in ("--host", name)]]
                                      if args.mode == "install" else ["--mode", "reinstall", "--confirm"]),
                                    *([] if args.delivery_home is None else ["--delivery-home", str(args.delivery_home)]),
+                                   *([] if args.agy is None else ["--agy", str(args.agy)]),
                                ]},
                   "hosts": installer.hosts if installer else {}}
         print(json.dumps(output, ensure_ascii=False, indent=2))

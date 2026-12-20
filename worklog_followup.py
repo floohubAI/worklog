@@ -542,7 +542,7 @@ def copy_instruction_permissions(path, output, info):
         os.close(source)
 
 
-def write_instruction_file(path, content, info, work_fd, expected, *, replace=False):
+def write_instruction_file(path, content, info, work_fd, expected, *, replace=False, instructions=INSTRUCTIONS):
     newline = b"\r\n" if b"\r\n" in content else b"\n"
     separator = b""
     if content and not content.endswith(newline * 2):
@@ -551,7 +551,7 @@ def write_instruction_file(path, content, info, work_fd, expected, *, replace=Fa
     with TemporaryDirectory(prefix=".worklog-agents-", dir=path.parent) as staging:
         temporary = Path(staging) / path.name
         with temporary.open("xb") as output:
-            output.write(content if replace else content + separator + INSTRUCTIONS.replace(b"\n", newline))
+            output.write(content if replace else content + separator + instructions.replace(b"\n", newline))
             output.flush()
             if info is not None:
                 copy_instruction_permissions(path, output, info)
@@ -777,6 +777,87 @@ def preview(project_path, work_dir):
     path = instruction_file(work_dir)
     return project, {"work_dir": work_dir, "project": {"path": project_path, **project},
                      "instructions_path": str(path), **describe_instructions(path)}
+
+
+MEMORY_START = b"<!-- workLog:memory:start -->"
+MEMORY_END = b"<!-- workLog:memory:end -->"
+MEMORY_INSTRUCTIONS = b"\n".join((
+    MEMORY_START,
+    b"## workLog shared memory",
+    b"",
+    b"Use shared memory when the user asks to resume work or verify earlier project context.",
+    b"In Codex and OpenCode, use the installed workLog Skill and its public chat CLI.",
+    b"Keep the actual chat directory as the working directory. Use `--chat memory_locate` for project clues,",
+    b"and `--chat memory_context` for available memory and effective originals in the current bound project.",
+    b"The response indicates whether memory is available. Verify current facts and reasons against original records.",
+    b"For a different project, open a session in its bound work directory before reading originals.",
+    MEMORY_END,
+    b"",
+))
+
+
+def memory_instruction_state(path):
+    content, info, _ = instruction_state(path)
+    markdown = content.decode("utf-8-sig").replace("\r\n", "\n")
+    lines = markdown.split("\n")
+    if not unfinished_markdown_block(lines):
+        if MEMORY_START not in content and MEMORY_END not in content:
+            return content, info, False
+        marker = MEMORY_START.decode()
+        if content.count(MEMORY_START) == content.count(MEMORY_END) == 1 and marker in lines:
+            start = lines.index(marker)
+            managed = MEMORY_INSTRUCTIONS.decode().splitlines()
+            if ((start == 0 or not lines[start - 1].strip())
+                    and not unfinished_markdown_block(lines[:start]) and lines[start:start + len(managed)] == managed):
+                return content, info, True
+    raise WorklogError("invalid_memory_instructions",
+                       "AGENTS.md needs one intact memory section outside Markdown code or HTML blocks.",
+                       path=str(path))
+
+
+def require_memory_binding(db, work_dir, target):
+    binding = binding_for(db, work_dir, target[-2:])
+    if binding is None or binding_target(binding) != target:
+        raise WorklogError("memory_binding_invalid",
+                           "Check the work directory binding through the existing followup setup before adding memory instructions.")
+    bound_project(work_dir, binding)
+
+
+def memory_preview(project_path, work_dir):
+    work_dir, expected = work_root(work_dir)
+    project_path, _ = work_root(project_path)
+    project = selected_project(project_path, work_dir)
+    path = instruction_file(work_dir)
+    target = (project_path, project["project_id"], project["data_generation"], *expected)
+    with config_transaction() as db:
+        require_memory_binding(db, work_dir, target)
+        _, _, ready = memory_instruction_state(path)
+    require_work_dir(work_dir, expected)
+    return project, {"work_dir": work_dir, "project": {"path": project_path, **project},
+                     "instructions_path": str(path), "memory_instructions_ready": ready,
+                     "memory_instructions": MEMORY_INSTRUCTIONS.decode()}
+
+
+def memory_apply(project_path, work_dir, project_id, data_generation):
+    work_dir, expected = work_root(work_dir)
+    project_path, _ = work_root(project_path)
+    path = instruction_file(work_dir)
+    target = (project_path, project_id, data_generation, *expected)
+    with business_write(), locked_work_dir(work_dir, expected) as work_fd:
+        # The existing configuration is locked against a concurrent binding change.
+        with config_transaction(writing=True, create=False) as db:
+            project = selected_project(project_path, work_dir)
+            require_project(project, project_id, data_generation)
+            require_memory_binding(db, work_dir, target)
+            content, info, ready = memory_instruction_state(path)
+            if not ready:
+                if not os.access(work_dir, os.W_OK) or info is not None and not os.access(path, os.W_OK):
+                    raise WorklogError("invalid_memory_instructions", "AGENTS.md or its directory is not writable.",
+                                       path=str(path))
+                write_instruction_file(path, content, info, work_fd, expected, instructions=MEMORY_INSTRUCTIONS)
+    return project, {"work_dir": work_dir, "project": {"path": project_path, **project},
+                     "instructions_path": str(path), "memory_instructions_ready": True,
+                     "status": "already_present" if ready else "written"}
 
 
 def save_authorization(db, project_id, data_generation, enabled):

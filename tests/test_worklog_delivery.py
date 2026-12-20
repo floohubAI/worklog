@@ -16,7 +16,8 @@ spec.loader.exec_module(installer)
 
 class DeliveryEvidenceTests(unittest.TestCase):
     def test_profiles_build_the_same_components_with_fixed_sources_and_one_public_skill(self):
-        versions = {"skill": "v0.90.46", "codex": "0.90.47", "dsh": "0.90.48", "opencode": "0.90.49"}
+        versions = {"skill": "v0.90.46", "codex": "0.90.47", "dsh": "0.90.48", "opencode": "0.90.49",
+                    "agy": "0.90.50"}
         original_git = delivery.git
         for profile in delivery.PROFILES:
             with self.subTest(profile=profile), TemporaryDirectory() as temporary:
@@ -70,6 +71,12 @@ class DeliveryEvidenceTests(unittest.TestCase):
                                  independent["codex"]["sha256"])
                 with ZipFile(root / independent["agy"]["zip"]) as archive:
                     self.assertEqual(archive.read("skill.zip"), skill.read_bytes())
+                agy_entry = {**parts["agy"], "source": parts["agy"]["path"]}
+                staged_agy = installer.stage_payload("agy", root, agy_entry, manifest,
+                                                     root.parent / "agy-staging", {}, ())
+                self.assertEqual(delivery.digests(delivery.tree_files(staged_agy)), agy_entry["files"])
+                self.assertEqual(agy_entry["sha256"], independent["agy"]["sha256"])
+                self.assertEqual(agy_entry["path"], independent["agy"]["zip"])
                 dsh = parts["dsh"]
                 packaged_dsh = archive_files(root / dsh["path"], prefix="package/", tar=True)
                 self.assertEqual(dsh["compatibility"], delivery.dsh_supported(json.loads(packaged_dsh["package.json"])))
@@ -78,12 +85,40 @@ class DeliveryEvidenceTests(unittest.TestCase):
                 if profile == "release":
                     self.assertIn("/download/v0.90.45/", parts["skill"]["source"])
                     self.assertEqual(codex["channel"], "codex-zip")
+                    self.assertTrue(parts["agy"]["source"].endswith("/worklog-agy-0.90.50-local.zip"))
                     self.assertEqual(dsh["source"], "worklog-dsh@0.90.48")
                     self.assertIn("#" + parts["opencode"]["revision"], parts["opencode"]["source"])
                 else:
                     self.assertEqual(codex["source"], "codex-marketplace")
+                    self.assertEqual(parts["agy"]["source"], parts["agy"]["path"])
                     self.assertEqual(dsh["source"], dsh["path"])
                     self.assertEqual(parts["opencode"]["source"], "opencode-source")
+
+    def test_v2_keeps_legacy_components_and_v3_requires_compatible_agy_zip(self):
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            with patch.object(delivery, "git", wraps=delivery.git) as checkout:
+                original = checkout._mock_wraps
+                checkout.side_effect = lambda folder, *args: (
+                    "" if folder == delivery.ROOT and args == ("status", "--porcelain") else original(folder, *args)
+                )
+                manifest_path = delivery.build_delivery(
+                    root / "package", "t041-packaging-test",
+                    {"skill": "v0.90.46", "codex": "0.90.46", "dsh": "0.90.46", "opencode": "0.90.46"},
+                )
+            payload = read_manifest(manifest_path)
+            self.assertEqual(payload["components"]["agy"]["version"], "0.90.46")
+            payload["standalone"]["agy"]["sha256"] = "0" * 64
+            manifest_path.write_bytes(delivery.json_bytes(payload))
+            with self.assertRaisesRegex(ValueError, "配套独立"):
+                read_manifest(manifest_path)
+            del payload["components"]["agy"]
+            manifest_path.write_bytes(delivery.json_bytes(payload))
+            with self.assertRaisesRegex(ValueError, "组件"):
+                read_manifest(manifest_path)
+            payload["schema"] = 2
+            manifest_path.write_bytes(delivery.json_bytes(payload))
+            self.assertNotIn("agy", read_manifest(manifest_path)["components"])
 
     def test_temporary_source_override_is_fixed_and_bundle_policy_enforced(self):
         options = delivery.profile_options("local-test", {"dsh": {

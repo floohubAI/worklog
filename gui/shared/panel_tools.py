@@ -86,6 +86,21 @@ REPORT_SAVE = app_tool(
 )
 REPORT_TOOLS = {tool["name"]: tool for tool in (REPORT_READ, REPORT_SAVE)}
 
+MEMORY_SETTINGS = app_tool(
+    "read_worklog_memory_settings", "读取记忆设置", "读取当前用户的共享记忆设置。", {},
+)
+MEMORY_SAVE = app_tool(
+    "save_worklog_memory_settings", "保存记忆设置", "保存当前用户的共享记忆设置。",
+    {"settings": {"type": "object"}}, write=True,
+)
+MEMORY_GLOBAL = app_tool(
+    "read_worklog_global_overview", "读取全局概览", "在 Dashboard 读取有效的全局概览。", {},
+)
+MEMORY_PROJECT = app_tool(
+    "read_worklog_project_overview", "读取项目概览", "读取当前视图已核实的项目概览。", {}, project=True,
+)
+MEMORY_TOOLS = {tool["name"]: tool for tool in (MEMORY_SETTINGS, MEMORY_SAVE, MEMORY_GLOBAL, MEMORY_PROJECT)}
+
 
 def valid_arguments(tool, arguments):
     schema = tool["inputSchema"]
@@ -112,6 +127,59 @@ for task_tool in TASK_TOOLS.values():
     task_tool["inputSchema"]["properties"]["taskViewId"] = IDENTIFIER
 
 UPDATE_TOOLS = {tool["name"]: tool for tool in (UPDATE_STATUS, UPDATE_CHECK, UPDATE_AUTO)}
+
+
+def run_memory_tool(tool, arguments, source):
+    from project_panel import panel_view_lock, panel_view_path, read_panel_view, task_view_target
+    from worklog_memory import read_global_memory, read_project_memory
+    from worklog_memory_runtime import read_memory_settings, save_memory_settings
+    from worklog_store import project_db
+
+    if not valid_arguments(tool, arguments):
+        raise PanelError("记忆请求无效。", "invalid_input")
+    project = None
+    try:
+        if tool is MEMORY_SAVE:
+            view_path = panel_view_path(source[1])
+            with panel_view_lock(view_path.parent):
+                read_panel_view(source)
+                settings = save_memory_settings(arguments["settings"])
+        elif tool is MEMORY_SETTINGS:
+            settings = read_memory_settings()
+        else:
+            if tool is MEMORY_GLOBAL:
+                if not source[0].endswith("-dashboard"):
+                    raise PanelError("请从 Dashboard 打开全局概览。", "dashboard_required")
+                memory = read_global_memory()
+                overview = memory.get("memory")
+            else:
+                root, identity, guard = task_view_target(source[1], arguments.get("projectId"), source)
+                project = dict(zip(("project_id", "data_generation"), identity))
+                memory = read_project_memory({**project, "path": str(root)})
+                guard(project_db(root), project)
+                overview = memory.get("overview")
+            settings = read_memory_settings()
+    except WorklogError as error:
+        raise PanelError(str(error), error.code) from None
+
+    read_panel_view(source)
+    if tool in (MEMORY_SETTINGS, MEMORY_SAVE):
+        fields = ("enabled", "confirmed", "interval_hours", "status", "reason", "backend",
+                  "backend_available", "automatic_schedule", "next_check_at")
+        return {"state": "ready", "settings": {key: settings.get(key) for key in fields}}
+
+    status = memory.get("status", "missing") if settings["enabled"] else "disabled"
+    last = settings.get("last_run") or {}
+    outcome = next((item for item in last.get("projects", ()) if item["project_id"] == project["project_id"]), {}) \
+        if project else last.get("global") or {}
+    failure = outcome.get("status") == "failed"
+    return {
+        "state": "ready", "project": project, "memoryStatus": status,
+        "backendStatus": settings["status"], "failed": failure,
+        "kind": memory.get("kind") if status == "available" else None,
+        "overview": overview if status == "available" else None,
+        "updatedAt": memory.get("updated_at") if status == "available" else None,
+    }
 
 
 def run_report_tool(tool, arguments):

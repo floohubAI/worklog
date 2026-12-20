@@ -337,7 +337,19 @@ def installed_states(home, state, environ):
             yield installed(client, path)
 
 
-def run_scheduled(*, home=None, now=None):
+def memory_schedule_registered(home, *, require_host=False):
+    if sys.platform != "darwin":
+        return False
+    directory, plist = paths(home)
+    if not plist.is_file():
+        return False
+    state = read_registration(directory / "schedule.json")
+    return isinstance(state.get("startsAfter"), str) and (
+        not require_host or any(value is True for value in installed_states(home, state, {}))
+    )
+
+
+def run_scheduled(*, home=None, now=None, on_registered=None):
     environ = os.environ if home is None else {}
     home = Path.home() if home is None else Path(home)
     now = datetime.now(timezone.utc) if now is None else now
@@ -351,11 +363,21 @@ def run_scheduled(*, home=None, now=None):
             if launchctl("print", f"{target()}/{job_label(home)}").returncode == 0:
                 launchctl("bootout", f"{target()}/{job_label(home)}")
             return "unregistered"
-        if all(value is False for value in installed_states(home, state, environ)):
+        has_installation = False
+        uncertain_installation = False
+        for status in installed_states(home, state, environ):
+            if status is True:
+                has_installation = True
+                break
+            if status is None:
+                uncertain_installation = True
+        if not has_installation and not uncertain_installation:
             plist.unlink(missing_ok=True)
             state_path.unlink(missing_ok=True)
             launchctl("bootout", f"{target()}/{job_label(home)}")
             return "unregistered"
+        if has_installation and isinstance(state["startsAfter"], str) and plist.is_file() and on_registered is not None:
+            on_registered()
         if not isinstance(state["startsAfter"], str) or type(state.get("wasEnabled")) is not bool:
             raise ValueError("无法读取 workLog 周报调度状态。请核对 schedule.json。")
         config, zone = read_settings(directory)
@@ -404,11 +426,23 @@ def run_daily_scheduled(*, home=None, now=None):
         return result
 
 
-def run_background(*, home=None, now=None):
-    if blocked(paths(Path.home() if home is None else Path(home))[0]):
+def run_background(*, home=None, now=None, include_memory_status=False):
+    selected_home = Path.home() if home is None else Path(home)
+    directory, _ = paths(selected_home)
+    if blocked(directory):
         return {"state": "not_changed"}
+    memory = None
+
+    def start_memory():
+        nonlocal memory
+        try:
+            from worklog_memory_runtime import dispatch_scheduled_memory
+
+            memory = dispatch_scheduled_memory(home=selected_home, now=now)
+        except (*SCHEDULE_ERRORS, ImportError):
+            memory = {"status": "unavailable", "reason": "无法启动记忆调度，请核对安装和设置。"}
     try:
-        weekly = {"state": run_scheduled(home=home, now=now)}
+        weekly = {"state": run_scheduled(home=home, now=now, on_registered=start_memory)}
     except SCHEDULE_ERRORS as error:
         weekly = {"state": "unavailable", "message": str(error)}
 
@@ -426,6 +460,8 @@ def run_background(*, home=None, now=None):
         except (*SCHEDULE_ERRORS, ImportError) as error:
             updates = {"state": "unavailable", "message": str(error)}
     result = {**weekly, "daily": daily, "updates": updates}
+    if include_memory_status and memory is not None and weekly["state"] != "unregistered":
+        result["memory"] = memory
     if updates["state"] in {"checked", "waiting", "reused"}:
         try:
             from worklog_update_native import notify
@@ -441,13 +477,26 @@ def main(argv=None):
     modes = parser.add_subparsers(dest="command", required=True)
     run = modes.add_parser("run")
     run.add_argument("--home", type=Path)
+    memory = modes.add_parser("memory-run")
+    memory.add_argument("--home", required=True, type=Path)
     register = modes.add_parser("register")
     register.add_argument("--client", choices=CLIENTS, required=True)
     register.add_argument("--profile", type=Path)
     args = parser.parse_args(argv)
+    if args.command == "memory-run":
+        try:
+            from worklog_memory_runtime import run_memory_check
+
+            result = (run_memory_check(home=args.home, scheduled=True)
+                      if memory_schedule_registered(args.home, require_host=True)
+                      else {"status": "unregistered", "launches": 0})
+        except (*SCHEDULE_ERRORS, ImportError):
+            result = {"status": "failed", "reason": "无法执行已登记的记忆检查，请核对安装和设置。"}
+        print(json.dumps(result, ensure_ascii=False))
+        return int(result["status"] in {"failed", "partial"})
     try:
         result = (register_schedule(args.client, args.profile) if args.command == "register"
-                  else run_background(home=args.home))
+                  else run_background(home=args.home, include_memory_status=True))
     except SCHEDULE_ERRORS as error:
         result = {"state": "unavailable", "message": str(error)}
     print(json.dumps(result, ensure_ascii=False))

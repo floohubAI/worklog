@@ -1,13 +1,20 @@
 """Runtime modules shared by the Skill, Codex plugin, and report scheduler."""
 
 SCHEDULE_FILES = (
+    "worklog_context.py",
     "worklog_daily.py",
+    "worklog_followup.py",
     "worklog_host_config.py",
+    "worklog_memory.py",
+    "worklog_memory_backend.py",
+    "worklog_memory_global.py",
+    "worklog_memory_runtime.py",
     "worklog_projects.py",
     "worklog_release.py",
     "worklog_runtime_files.py",
     "worklog_schedule.py",
     "worklog_store.py",
+    "worklog_summaries.py",
     "worklog_update.py",
     "worklog_update_guard.py",
     "worklog_update_native.py",
@@ -25,11 +32,12 @@ PANEL_MODULES = (
     "task_actions.py",
 )
 
-CODEX_FILES = (*SCHEDULE_FILES, "worklog_context.py", "worklog_followup.py", "worklog_summaries.py")
+CODEX_FILES = SCHEDULE_FILES
 
 SKILL_FILES = (
     *CODEX_FILES,
     "worklog.py",
+    "worklog_memory_query.py",
     "worklog_submission.py",
     "worklog_upgrade.py",
     "schema.sql",

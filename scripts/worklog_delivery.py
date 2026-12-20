@@ -32,7 +32,7 @@ CODEX_REQUIREMENTS = {"minimum": "26.1120.50957"}
 OPENCODE_REQUIREMENTS = {"minimum": "2.4.2"}
 INSTALLER_MODULES = (
     "worklog_host_config.py", "worklog_install_manifest.py", "worklog_store.py", "worklog_update_guard.py",
-    "gui/codex/install.py", "gui/codex/marketplace_launcher.py",
+    "gui/codex/install.py", "gui/codex/marketplace_launcher.py", "gui/agy/install.py",
 )
 
 
@@ -99,6 +99,8 @@ def check_source(channel, source, path, version, metadata, options):
         valid = https_source(source)
     elif channel == "local-git":
         valid = source == metadata["sourcePath"]
+    elif channel == "agy-zip":
+        valid = source == f"standalone/agy/{path.name}" or https_source(source)
     elif channel in ("local-marketplace", "local-tgz"):
         valid = source == path.name
     else:
@@ -166,7 +168,7 @@ def standalone_assets(staging, public, versions):
     agy = staging / "standalone/agy"
     result = subprocess.check_output(
         [sys.executable, "-B", str(ROOT / "gui/agy/build_local.py"), "--skill", str(public),
-         "--version", versions["skill"].removeprefix("v"), "--output-dir", str(agy)],
+         "--version", versions["agy"], "--output-dir", str(agy)],
         text=True, timeout=30,
     )
     agy_archive = Path(result.strip())
@@ -175,7 +177,7 @@ def standalone_assets(staging, public, versions):
                   "zip": archive.relative_to(staging).as_posix(), "sha256": digest(archive.read_bytes()),
                   "marketplace": market.relative_to(staging).as_posix(),
                   "marketplaceFiles": digests(tree_files(market))},
-        "agy": {"version": versions["skill"].removeprefix("v"), "bundle_skill": True,
+        "agy": {"version": versions["agy"], "bundle_skill": True,
                 "zip": agy_archive.relative_to(staging).as_posix(), "sha256": digest(agy_archive.read_bytes())},
     }
 
@@ -197,6 +199,8 @@ def build_installer(output, work):
 
 
 def build_delivery(destination, batch, versions, *, profile="local-test", product_version=None, overrides=None):
+    versions = {**versions}
+    versions.setdefault("agy", versions["skill"].removeprefix("v"))
     revision = git(ROOT, "rev-parse", "HEAD")
     product = product_version or versions["skill"]
     valid_versions(batch, revision, product, versions)
@@ -240,10 +244,17 @@ def build_delivery(destination, batch, versions, *, profile="local-test", produc
         )
 
         standalone = standalone_assets(staging, public, versions)
+        agy = staging / standalone["agy"]["zip"]
+        components["agy"] = component(
+            agy, {name.removeprefix("plugin/"): body for name, body in archive_files(agy).items()
+                  if name.startswith("plugin/")}, versions["agy"], revision,
+            {"registration": "plugin"}, options["agy"], product,
+        )
+        components["agy"]["path"] = standalone["agy"]["zip"]
         installer = build_installer(staging, work)
         manifest = staging / "delivery.json"
         manifest.write_bytes(json_bytes({
-            "schema": 2, "profile": profile, "productVersion": product, "deliveryBatch": batch,
+            "schema": 3, "profile": profile, "productVersion": product, "deliveryBatch": batch,
             "runtimeBatch": RUNTIME_BATCH, "sourceCommit": revision, "components": components,
             "standalone": standalone,
             "installer": {"path": installer.name, "sha256": digest(installer.read_bytes())},
@@ -271,11 +282,12 @@ def main():
     parser.add_argument("--profile", choices=PROFILES, default="local-test")
     parser.add_argument("--product-version", help="交付版本，默认采用 Skill 版本。")
     for name in COMPONENTS:
-        parser.add_argument("--" + name + "-version", required=True)
+        parser.add_argument("--" + name + "-version", required=name != "agy")
     for key in ("channel", "source", "registry"):
         parser.add_argument("--" + key, metavar="COMPONENT=VALUE", action="append", default=[])
     options = parser.parse_args()
-    versions = {name: getattr(options, name + "_version") for name in COMPONENTS}
+    versions = {name: vars(options)[name + "_version"] for name in COMPONENTS
+                if vars(options)[name + "_version"] is not None}
     print(build_delivery(options.output_dir.resolve(), options.batch, versions, profile=options.profile,
                          product_version=options.product_version, overrides=overrides_from_cli(options)))
 

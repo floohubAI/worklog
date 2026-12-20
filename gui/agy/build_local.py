@@ -34,6 +34,8 @@ def build(output, skill_archive, version):
     plugin['plugin.json'] = json_bytes(manifest)
     metadata = {'plugin': PLUGIN, 'version': version, 'runtimeBatch': BATCH,
                 'skillVersion': release['version'], 'skillSha256': digest(skill), 'skillFiles': skill_files}
+    metadata.update({key: release[key] for key in ('deliveryBatch', 'sourceCommit', 'productVersion', 'deliveryProfile')
+                     if key in release})
     plugin['release-version.json'] = json_bytes(metadata)
     contents = {'plugin/' + name: data for name, data in plugin.items()}
     metadata['pluginFiles'] = {name: digest(data) for name, data in plugin.items()}

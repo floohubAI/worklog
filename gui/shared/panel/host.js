@@ -98,6 +98,7 @@
   async function closeHostView(id) {
     panelClosed = true;
     viewEpoch++;
+    clearMemoryViews();
     await callTool("worklog_panel_close", {}, 2000);
     post({id, result: {}});
   }

@@ -2,7 +2,7 @@
 
 从 [workLog v0.90.45 正式发布页](https://github.com/floohubAI/worklog/releases/tag/v0.90.45)下载并校验统一交付包。本指南也适用于包含 `delivery.json` 和 `install-worklog.pyz` 的开发候选包。维护 CLI／Skill v0.10.3 请使用[旧版安装指南](https://github.com/floohubAI/worklog/blob/v0.10.3/docs/user-guide.md#1-安装)。
 
-统一入口支持初次安装、全量升级和故障重装。Codex 和 OpenCode 使用公共 CLI／Skill 目录，DeepSeek Harness（DSH）保留随包副本，Agy 使用对应版本独立 ZIP 的安装说明。
+统一入口支持初次安装、全量升级和故障重装。Codex 和 OpenCode 使用公共 CLI／Skill 目录，DeepSeek Harness（DSH）保留随包副本，统一入口按同一交付清单管理 Agy，同时提供配套独立 ZIP。
 
 ## 先核对目标与已装组件
 
@@ -12,11 +12,11 @@
 python3 install-worklog.pyz --manifest delivery.json --scan
 ```
 
-如果你是 Agent，请先读取目标包的升级说明和实际清单。说明产品版本、各组件变化、使用影响、需升级的全部已装组件、需要退出的宿主和重开后的检查方法。让用户一次确认整个软件升级范围。版本检查、复制请求和发送请求只用于准备升级。用户只同意一部分或范围有变化时，停止执行本次升级。
+如果你是 Agent，请先读取目标包的升级说明和实际清单。扫描已装 Agy 时需要独立的官方 `agy` CLI，可在同一命令追加 `--agy /绝对路径/agy`。Antigravity Desktop 本身不提供该命令。说明产品版本、各组件变化、使用影响、需升级的全部已装组件、需要退出的宿主和重开后的检查方法。让用户一次确认整个软件升级范围。版本检查、复制请求和发送请求只用于准备升级。用户只同意一部分或范围有变化时，停止执行本次升级。
 
 ## 执行已确认的操作
 
-执行安装或升级前，退出本次范围内的 Codex、DSH 或 OpenCode 应用，并结束仍使用同一配置的宿主会话。DSH 首次安装前应先启动一次 Desktop，完成目标 profile 初始化。初装或以后新增宿主时，可重复使用 `--host` 选择接入对象。只装公共 Skill 可运行包内的 `install-cli.sh`。
+执行安装或升级前，退出本次范围内的 Codex、DSH、OpenCode 或 Antigravity 应用，并结束仍使用同一配置的宿主会话。DSH 首次安装前应先启动一次 Desktop，完成目标 profile 初始化。初装或以后新增宿主时，可重复使用 `--host` 选择接入对象。只装公共 Skill 可运行包内的 `install-cli.sh`。仅接入 Agy 时，使用 `--mode install --host agy`。检测到 Antigravity Desktop 本身不会把 Agy 插件加入升级范围。
 
 ```sh
 python3 install-worklog.pyz --manifest delivery.json --mode install --host codex --host dsh
@@ -36,11 +36,15 @@ python3 install-worklog.pyz --manifest delivery.json --mode reinstall --confirm
 
 执行失败时记录组件、错误信息及使用的目标清单。解决报出的阻碍后，从目标包整体重装。遇到来源冲突或范围不明时，先核对实际登记再继续。软件操作保留项目库、项目登记、备份、用户配置、后台设置、业务回执和报表历史。
 
-安装结果说明软件文件和宿主登记的状态。需要重开的宿主请先启动，然后在实际 Dashboard 或侧栏核对面板加载。在新聊天中调用 workLog Skill 的 `release-version`，核对实际加载的 CLI／Skill。Agy 仍按独立 ZIP 的说明处理。若现有 Agy 使用旧公共 Skill，先尝试按配套 ZIP 的说明升级 Agy。若原公共 Skill 由其他安装器管理，Agy 安装器会保护该共享副本。此时请在 Agy 中单独移除 workLog 插件登记，保留公共 Skill、其他插件和项目，再运行统一安装，最后安装对应版本的 Agy 独立 ZIP。旧 Agy 和新公共 Skill 的组合会提示版本不匹配。
+安装结果说明软件文件和宿主登记的状态。需要重开的宿主请先启动，然后在实际 Dashboard 或侧栏核对面板加载。在新聊天中调用 workLog Skill 的 `release-version`，核对实际加载的 CLI／Skill。统一升级会核对旧独立版 Agy 的登记并保留原启用状态。如果 Agy 已移除旧插件后中断，请使用原目标清单、原用户配置和原确认范围执行同批重装。安装器以官方 Agy CLI 回读的版本、安装路径、启用状态和实际文件为准。存在独立 ZIP 安装中断时，请先用原独立包恢复。
 
 OpenCode 安装前检查用户配置、显式配置位置、当前目录和 HOME 的上级配置，以及已登记的配置文件。通过企业策略或系统配置安装的插件由对应配置维护者处理。其他工作区有单独的 OpenCode 插件登记时，请在扫描前提供该配置位置。
 
 [OpenCode 可用配置位置](https://opencode.ai/docs/config/#locations)
+
+## 跨 Agent 共享记忆
+
+首次引入记忆时，记忆设置默认打开。整理范围是当前系统用户已登记且就绪的项目。需要在记忆设置中明确确认启用后台，并等待后台 CLI 就绪。首次项目整理只提供最近 100 个任务标题，增量使用本轮有效变化及上次项目记忆，全局整理使用有效项目概览。用户可在设置中随时关闭。原始记录查询、原有跟进授权和报表继续使用各自入口。
 
 ## 数据库另行确认
 

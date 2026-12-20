@@ -19,5 +19,6 @@
     "channel": "git",
     "source": "git+https://github.com/floohubAI/worklog.git#{revision}::path:gui/opencode",
     "bundle_skill": false
-  }
+  },
+  "agy": {"channel": "agy-zip", "source": "https://github.com/floohubAI/worklog/releases/download/{productVersion}/{path}", "bundle_skill": false}
 }

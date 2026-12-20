@@ -89,18 +89,30 @@ def profile_environment(home):
     return env
 
 
-def run_agy(binary, args, home):
+def run_agy(binary, args, home, *, lock_fds=()):
     process = subprocess.run([str(binary), 'plugin', *args], cwd=home, env=profile_environment(home), text=True,
-                             capture_output=True, timeout=60)
+                             capture_output=True, stdin=subprocess.DEVNULL, timeout=60, pass_fds=lock_fds)
     if process.returncode:
         raise ValueError(process.stderr.strip() or process.stdout.strip() or f'Agy plugin {args[0]} 失败。')
     return process.stdout
 
 
 def atomic_json(path, value):
-    temporary = path.with_suffix('.tmp')
-    temporary.write_text(json.dumps(value, ensure_ascii=False, sort_keys=True) + '\n', encoding='utf-8')
-    temporary.replace(path)
+    with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=path.parent, delete=False) as stream:
+        temporary = Path(stream.name)
+        try:
+            json.dump(value, stream, ensure_ascii=False, sort_keys=True)
+            stream.write('\n')
+            stream.flush()
+            os.fsync(stream.fileno())
+            temporary.replace(path)
+        finally:
+            temporary.unlink(missing_ok=True)
+    fd = os.open(path.parent, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
 
 
 def paths_for(home):
@@ -113,18 +125,26 @@ def paths_for(home):
     return skill, plugin, state
 
 
-def inventory(binary, home, target):
-    rows = json.loads(run_agy(binary, ['list', '--json'], home)) or []
-    if not isinstance(rows, list):
+def inventory(binary, home, target, *, lock_fds=(), allow_damaged_manifest=False):
+    rows = json.loads(run_agy(binary, ['list', '--json'], home, lock_fds=lock_fds))
+    if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
         raise ValueError('Agy 返回了未知的插件清单格式。')
     found = [item for item in rows if item.get('name') == PLUGIN]
-    if len(found) > 1 or (found and Path(found[0]['path']).resolve() != target):
+    if len(found) > 1 or (found and (Path(found[0]['path']) != target
+                                      or found[0].get('source') != 'antigravity'
+                                      or type(found[0].get('enabled')) is not bool)):
         raise ValueError('Agy 已登记其他来源的同名插件。')
     if bool(found) != target.exists():
-        raise ValueError('Agy 插件清单与安装路径不一致。')
-    if found and found[0].get('version') != read_json(target / 'plugin.json')['version']:
+        raise ValueError('官方 agy plugin list --json 与安装路径不一致，无法核实原生登记或启用状态。'
+                         f'请用原同批安装包核对 {target / "plugin.json"} 和官方登记后重试。')
+    if not found:
+        return None
+    active = found[0]
+    if allow_damaged_manifest and 'version' not in active:
+        return active
+    if not active.get('version') or active['version'] != read_json(target / 'plugin.json')['version']:
         raise ValueError('Agy 登记的插件版本与实际文件不符。')
-    return found[0] if found else None
+    return active
 
 
 def checked_bundle(bundle, skill_stage, plugin_stage):
@@ -150,13 +170,16 @@ def installed_tree(path):
     return tree(path) if path.exists() else None
 
 
-def ensure_plugin(binary, home, target, desired):
-    current = inventory(binary, home, target)
+def ensure_plugin(binary, home, target, desired, *, lock_fds=(), damaged_registration=None):
+    current = inventory(binary, home, target, lock_fds=lock_fds,
+                        allow_damaged_manifest=damaged_registration is not None)
+    if damaged_registration is not None and current != damaged_registration:
+        raise ValueError('Agy 原生登记在修复前发生变化，请重新核对。')
     if current and (desired is None or tree(target) != tree(desired)):
-        run_agy(binary, ['uninstall', PLUGIN], home)
+        run_agy(binary, ['uninstall', PLUGIN], home, lock_fds=lock_fds)
     if desired is not None and not target.exists():
-        run_agy(binary, ['install', str(desired)], home)
-    if bool(inventory(binary, home, target)) != (desired is not None) or installed_tree(target) != (
+        run_agy(binary, ['install', str(desired)], home, lock_fds=lock_fds)
+    if bool(inventory(binary, home, target, lock_fds=lock_fds)) != (desired is not None) or installed_tree(target) != (
             tree(desired) if desired is not None else None):
         raise ValueError('Agy 实际加载的插件与候选不一致。')
 
@@ -208,6 +231,8 @@ def manage(action, home, binary, bundle):
     state.mkdir(parents=True, exist_ok=True)
     receipt_path, pending = state / 'receipt.json', state / 'pending'
     with locked(skill.parent / '.worklog-install.lock'):
+        if (state / 'unified-pending.json').exists():
+            raise ValueError('统一安装尚未完成，请使用原交付清单重试。')
         recover(home, binary, skill, plugin, pending)
         receipt = read_json(receipt_path) if receipt_path.exists() else {}
         active = inventory(binary, home, plugin)

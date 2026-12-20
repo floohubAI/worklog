@@ -10,7 +10,8 @@ from tarfile import open as open_tar
 from zipfile import ZipFile
 
 
-COMPONENTS = ("skill", "codex", "dsh", "opencode")
+LEGACY_COMPONENTS = ("skill", "codex", "dsh", "opencode")
+COMPONENTS = (*LEGACY_COMPONENTS, "agy")
 COMMIT = re.compile(r"[0-9a-f]{40}")
 DIGEST = re.compile(r"[0-9a-f]{64}")
 VERSION = re.compile(r"v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)")
@@ -19,6 +20,7 @@ CHANNELS = {
     "codex": {"local-marketplace", "marketplace", "codex-zip"},
     "dsh": {"local-tgz", "tgz", "dsh-tgz", "npm"},
     "opencode": {"local-git", "git"},
+    "agy": {"agy-zip"},
 }
 
 
@@ -54,14 +56,15 @@ def validate_files(files):
 
 def read_manifest(path):
     manifest = json.loads(path.read_bytes())
-    if manifest["schema"] != 2 or manifest["profile"] not in {"local-test", "release"}:
-        raise ValueError("此安装程序需要第二版 workLog 交付清单。")
+    if manifest["schema"] not in {2, 3} or manifest["profile"] not in {"local-test", "release"}:
+        raise ValueError("此安装程序需要第二版或第三版 workLog 交付清单。")
     if not VERSION.fullmatch(manifest["productVersion"]) or not COMMIT.fullmatch(manifest["sourceCommit"]):
         raise ValueError("产品版本或交付源码提交无效。")
     if not all(isinstance(manifest[key], str) and manifest[key] for key in ("deliveryBatch", "runtimeBatch")):
         raise ValueError("清单缺少交付批次或运行时兼容标识。")
     components = manifest["components"]
-    if components.keys() != CHANNELS.keys():
+    required = LEGACY_COMPONENTS if manifest["schema"] == 2 else COMPONENTS
+    if components.keys() != set(required):
         raise ValueError("清单缺少完整的组件声明。")
     for name, entry in components.items():
         if (entry["channel"] not in CHANNELS[name] or not VERSION.fullmatch(entry["version"])
@@ -70,6 +73,7 @@ def read_manifest(path):
             raise ValueError(f"{name} 的渠道、版本、源码提交或兼容声明无效。")
         if entry["bundle_skill"] is not (name == "dsh"):
             raise ValueError(f"{name} 的 bundle_skill 与统一安装规则不符。")
+        validate_path(entry["path"])
         validate_files(entry["files"])
         if name == "codex":
             validate_files(entry["marketplaceFiles"])
@@ -83,6 +87,13 @@ def read_manifest(path):
         checksum = "treeSha256" if entry["channel"] in {"local-marketplace", "marketplace"} else "sha256"
         if not DIGEST.fullmatch(entry[checksum]):
             raise ValueError(f"{name} 清单缺少有效的资源摘要。")
+    if manifest["schema"] == 3:
+        agy = components["agy"]
+        standalone = manifest["standalone"]["agy"]
+        if (agy["sourceCommit"] != manifest["sourceCommit"] or agy["compatibility"] != {"registration": "plugin"}
+                or standalone != {"version": agy["version"], "bundle_skill": True,
+                                  "zip": agy["path"], "sha256": agy["sha256"]}):
+            raise ValueError("Agy 的同批组件与配套独立 ZIP 声明不一致。")
     return manifest
 
 

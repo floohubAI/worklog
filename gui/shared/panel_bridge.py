@@ -7,8 +7,8 @@ import sys
 
 from panel_assets import BATCH_ERROR, RUNTIME_BATCH
 from panel_tools import (
-    MUTATE, READ_ERRORS, REPORT_TOOLS, TASK_TOOLS, UPDATE_TOOLS, PanelError, adapter_result,
-    run_report_tool, run_task_tool, run_update_tool, valid_arguments,
+    MEMORY_TOOLS, MUTATE, READ_ERRORS, REPORT_TOOLS, TASK_TOOLS, UPDATE_TOOLS, PanelError, adapter_result,
+    run_memory_tool, run_report_tool, run_task_tool, run_update_tool, valid_arguments,
 )
 from project_panel import (
     bind_task_view, close_panel_view, open_panel_view, read_panel_view, task_view_target,
@@ -91,6 +91,10 @@ def call(request, *, codex_adapter=False):
             manifest = Path(__file__).with_name("release-version.json")
             data = {"state": "ready", "component": "cli",
                     **check_update("cli", read_release_version(manifest))}
+        elif name in MEMORY_TOOLS:
+            require_panel_source(trusted_codex)
+            tool = MEMORY_TOOLS[name]
+            data = run_memory_tool(tool, arguments, source)
         elif name in REPORT_TOOLS:
             if not dashboard:
                 raise PanelError("请从 Dashboard 打开报表设置。", "dashboard_required")
