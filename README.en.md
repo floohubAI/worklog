@@ -4,7 +4,7 @@
 
 workLog turns information scattered across your chats with an agent into tasks, to-dos, and progress records you can track. Discuss the work as usual, then ask workLog to pull the agreed action items from the current chat and save them. As work progresses, ask your agent to update the records. This saves time you would spend creating tasks one by one, tracking progress by hand, and repeating context.
 
-**Current stable release** [workLog v0.90.45](https://github.com/floohubAI/worklog/releases/tag/v0.90.45). The same package supports initial installation, full upgrades, and repair. [Installation and upgrade guide (Chinese)](UPGRADE.md)
+**Current stable release** [workLog v1.0.0](https://github.com/floohubAI/worklog/releases/tag/v1.0.0). The same package supports initial installation, full upgrades, and repair. [Installation and upgrade guide (Chinese)](UPGRADE.md)
 
 ## Highlights
 
@@ -42,7 +42,7 @@ This patch restores the task title and project line on **Needs attention** cards
 
 ## Installation
 
-Download the [v0.90.45 release ZIP](https://github.com/floohubAI/worklog/releases/tag/v0.90.45), verify it, and follow the [installation, upgrade, and repair guide (Chinese)](UPGRADE.md). To install just the shared CLI and Skill, run `bash install-cli.sh` from the extracted directory. Use the matching standalone ZIP on the release page for Antigravity.
+Download the [v1.0.0 unified release ZIP](https://github.com/floohubAI/worklog/releases/download/v1.0.0/worklog-v1.0.0.zip), verify it against [SHA256SUMS](https://github.com/floohubAI/worklog/releases/download/v1.0.0/SHA256SUMS), and follow the [installation, upgrade, and repair guide (Chinese)](UPGRADE.md). To install just the shared CLI and Skill, run `bash install-cli.sh` from the extracted directory. For a standalone Antigravity installation, download the [matching Agy ZIP](https://github.com/floohubAI/worklog/releases/download/v1.0.0/worklog-agy-1.0.0-local.zip).
 
 ### Legacy installation options
 

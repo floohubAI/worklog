@@ -4,7 +4,7 @@
 
 workLog 把和 Agent 聊天时确认的工作整理成任务、待办和进展。你可以让 Agent 保存已确认的事项，在有新结果时更新对应任务，再从另一个聊天读回进度和下一步。
 
-**当前正式版** [workLog v0.90.45](https://github.com/floohubAI/worklog/releases/tag/v0.90.45)。首次安装、全量升级和故障重装使用同一交付包。 [安装与升级说明](UPGRADE.md)
+**当前正式版** [workLog v1.0.0](https://github.com/floohubAI/worklog/releases/tag/v1.0.0)。首次安装、全量升级和故障重装使用同一交付包。 [安装与升级说明](UPGRADE.md)
 
 ## 项目特色
 
@@ -42,7 +42,7 @@ workLog 把和 Agent 聊天时确认的工作整理成任务、待办和进展�
 
 ## 安装
 
-下载 [v0.90.45 的正式交付 ZIP](https://github.com/floohubAI/worklog/releases/tag/v0.90.45)，校验后按[安装、升级和重装指南](UPGRADE.md)操作。仅安装通用 CLI／Skill 时，在解压目录运行 `bash install-cli.sh`。Agy 使用同页的配套 ZIP。
+下载 [v1.0.0 统一交付 ZIP](https://github.com/floohubAI/worklog/releases/download/v1.0.0/worklog-v1.0.0.zip) 和 [SHA-256 校验文件](https://github.com/floohubAI/worklog/releases/download/v1.0.0/SHA256SUMS)，校验后按[安装、升级和重装指南](UPGRADE.md)操作。仅安装通用 CLI／Skill 时，在解压目录运行 `bash install-cli.sh`。独立安装 Agy 可下载[配套 ZIP](https://github.com/floohubAI/worklog/releases/download/v1.0.0/worklog-agy-1.0.0-local.zip)。
 
 ### 旧版安装入口
 
