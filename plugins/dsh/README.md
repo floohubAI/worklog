@@ -1,12 +1,12 @@
 # workLog for DeepSeek Harness
 
-workLog DSH 插件面向 DeepSeek Harness 桌面 `0.2.2-rc.5` 和 `0.3.0-rc.3`。包内附 workLog CLI／Skill 及共用任务面板。运行需要 Python 3.9 或更新版本，并能通过 `python3` 调用。
+workLog DSH 插件使用 DeepSeek Harness 桌面的 Dashboard、项目侧栏、会话与工作目录接口。请在安装后打开 Dashboard 和项目侧栏核对加载结果。包内附 workLog CLI／Skill 及共用任务面板。运行需要 Python 3.9 或更新版本，并能通过 `python3` 调用。
 
 Dashboard「任务」页和项目侧栏的任务标签收在更新时间左侧的 `#` 中。点击即可查看、添加、移除或筛选标签。
 
 ## 安装和升级
 
-启动一次桌面应用完成初始化并完全退出。使用桌面安装包随附的 `dsh`，可在桌面应用的「管理 dsh 命令」启用它。已有 TGZ 或 npm 安装时，可以用同一包名原地更新到 0.5.2。 [npm 发布页](https://www.npmjs.com/package/worklog-dsh/v/0.5.2)
+启动一次桌面应用完成初始化并完全退出。使用桌面安装包随附的 `dsh`，可在桌面应用的「管理 dsh 命令」启用它。已从 TGZ 或 npm 安装时，可以用同一包名原地升级。以下 npm 命令以已发布的 0.5.2 为例，该版本的宿主要求以该包声明为准。 [npm 发布页](https://www.npmjs.com/package/worklog-dsh/v/0.5.2)
 
 ```sh
 dsh --version

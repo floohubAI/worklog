@@ -54,6 +54,27 @@ def validate_files(files):
             raise ValueError(f"文件 {name} 缺少有效的 SHA-256。")
 
 
+def dsh_compatibility(package):
+    """Read a DSH declaration, including exact versions in older delivery archives."""
+    engines = package.get("engines", {})
+    if not isinstance(engines, dict):
+        raise ValueError("DSH 插件的 engines 声明无效。")
+    if "dsh" not in engines:
+        peers = package.get("peerDependencies", {})
+        if not isinstance(peers, dict) or any(
+            name == "@deepseek-ai/dsh" or name.startswith("@deepseek-ai/dsh-") for name in peers
+        ):
+            raise ValueError("DSH 插件不得通过 peerDependencies 限定宿主版本。")
+        return {}
+    rule = engines["dsh"]
+    versions = [version.strip() for version in rule.split("||")] if isinstance(rule, str) else []
+    if not versions or not all(
+        re.fullmatch(VERSION.pattern + r"(?:-[A-Za-z0-9]+(?:\.[A-Za-z0-9]+)*)?", version) for version in versions
+    ):
+        raise ValueError("旧版 DSH 插件的宿主版本声明无效。")
+    return {"versions": versions}
+
+
 def read_manifest(path):
     manifest = json.loads(path.read_bytes())
     if manifest["schema"] not in {2, 3} or manifest["profile"] not in {"local-test", "release"}:
@@ -77,10 +98,12 @@ def read_manifest(path):
         validate_files(entry["files"])
         if name == "codex":
             validate_files(entry["marketplaceFiles"])
-        if name == "dsh":
-            supported = entry["compatibility"]["versions"]
-            if not isinstance(supported, list) or not supported or not all(isinstance(v, str) for v in supported):
-                raise ValueError("DSH 清单缺少插件声明的兼容版本。")
+        if name == "dsh" and entry["compatibility"]:
+            compatibility = entry["compatibility"]
+            versions = compatibility.get("versions")
+            if (set(compatibility) != {"versions"} or not isinstance(versions, list)
+                    or not versions or not all(isinstance(version, str) for version in versions)):
+                raise ValueError("旧版 DSH 清单的宿主版本声明无效。")
         if name == "opencode" or entry["channel"] == "marketplace":
             if not COMMIT.fullmatch(entry["revision"]):
                 raise ValueError(f"{name} 清单缺少固定的 Git 提交。")

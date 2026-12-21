@@ -26,7 +26,7 @@ class UnifiedInstallerTests(unittest.TestCase):
         self.home = Path(sandbox.name).resolve()
         self.manifest = self.home / "delivery.json"
 
-    def test_declared_dsh_versions_match_desktop_instead_of_assuming_future_compatibility(self):
+    def test_dsh_detects_desktop_without_version_limits_on_new_delivery(self):
         app = self.home / "DeepSeek Harness.app/Contents"
         executable = app / "Resources/runtime/cli/bin/dsh"
         executable.parent.mkdir(parents=True)
@@ -36,15 +36,23 @@ class UnifiedInstallerTests(unittest.TestCase):
             "codex": {"compatibility": {"minimum": "26.1120.50957"}},
             "opencode": {"compatibility": {"minimum": "2.4.2"}},
         }
-        for version, expected in (("0.2.2-rc.5", "desktop"), ("0.3.0-rc.3", "desktop"), ("0.3.0", "incompatible")):
+        for version, legacy in (("0.2.2-rc.5", "desktop"), ("0.3.0-rc.3", "desktop"), ("0.3.0", "incompatible"),
+                                ("0.1.0", "incompatible"), ("9.0.0", "incompatible"), ("", "incompatible")):
             with self.subTest(version=version):
                 (app / "Info.plist").write_bytes(plistlib.dumps(
                     {"CFBundleIdentifier": "com.deepseek.dsh", "CFBundleShortVersionString": version},
                 ))
-                self.assertEqual(installer.scan(self.home, components, app_roots=[self.home])["dsh"]["detected"], expected)
+                old = installer.scan(self.home, components, app_roots=[self.home])["dsh"]
+                self.assertEqual(old["detected"], legacy)
+                new_components = {**components, "dsh": {"compatibility": {}}}
+                new = installer.scan(self.home, new_components, app_roots=[self.home])["dsh"]
+                self.assertEqual((new["detected"], new["hostVersion"]), ("desktop", version))
+        executable.unlink()
+        self.assertEqual(installer.scan(self.home, new_components, app_roots=[self.home])["dsh"]["detected"],
+                         "incompatible")
 
     def test_denied_or_partial_upgrade_never_opens_manifest_or_changes_profile(self):
-        for scope in ([], ["--confirm", "--host", "codex"]):
+        for scope in ([], ["--confirm", "--host", "opencode"], ["--confirm", "--host", "dsh"]):
             with self.subTest(scope=scope), patch.object(installer, "read_manifest") as reader:
                 self.assertEqual(installer.main(["--manifest", str(self.manifest), "--mode", "upgrade", *scope]), 1)
                 reader.assert_not_called()
@@ -128,13 +136,29 @@ class UnifiedInstallerTests(unittest.TestCase):
         with self.assertRaisesRegex(installer.InstallError, "多个"):
             installer.opencode_inventory(self.home, {"OPENCODE_CONFIG": str(override)})
 
+    def test_opencode_finds_fixed_npm_registration_without_old_cache(self):
+        config = self.home / ".config/opencode/opencode.jsonc"
+        config.parent.mkdir(parents=True)
+        selector = "worklog-opencode-gui@0.5.2"
+        for key, raw in (("plugin", selector), ("plugins", [selector, {"keep": True}]),
+                         ("plugin", {"package": selector, "keep": True})):
+            with self.subTest(key=key, raw=raw):
+                original = json.dumps({key: [raw]})
+                config.write_text(original)
+                self.assertEqual(installer.opencode_inventory(self.home, {}), (config, key, raw, selector))
+                self.assertEqual(config.read_text(), original)
+        for floating in ("worklog-opencode-gui", "worklog-opencode-gui@latest", "worklog-opencode-gui@^0.5.2"):
+            config.write_text(json.dumps({"plugin": [floating]}))
+            with self.subTest(floating=floating), self.assertRaises(installer.InstallError):
+                installer.opencode_inventory(self.home, {})
+
     def test_opencode_preserves_jsonc_and_options_when_switching_selector(self):
         config = self.home / "opencode.jsonc"
-        original = b'{\n // "worklog-opencode-gui"\n "plugins":[["worklog-opencode-gui", {"keep":true}]],\n}\n'
+        original = b'{\n // "worklog-opencode-gui@0.5.2"\n "plugins":[["worklog-opencode-gui@0.5.2", {"keep":true}]],\n}\n'
         config.write_bytes(original)
-        installer.replace_opencode_selector(config, "worklog-opencode-gui", "replacement")
+        installer.replace_opencode_selector(config, "worklog-opencode-gui@0.5.2", "replacement")
         self.assertEqual(config.read_bytes(),
-                         original.replace(b'["worklog-opencode-gui",', b'["replacement",'))
+                         original.replace(b'["worklog-opencode-gui@0.5.2",', b'["replacement",'))
 
     def test_public_software_swap_refuses_nested_project(self):
         skill = self.home / "skills/worklog"

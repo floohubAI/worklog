@@ -176,6 +176,10 @@ async function readJson(request) {
 }
 
 export async function apply(ctx) {
+  if (typeof ctx.connection?.fetch?.register !== "function") {
+    throw new Error("DSH 桌面缺少 workLog 所需的请求路由接口。");
+  }
+
   const { skill, reason } = await chooseSkill();
   const { definition, version, cliPath } = skill;
   const skillRoot = definition.resourceBase.path;
@@ -224,6 +228,10 @@ export async function apply(ctx) {
     if (!body) return invalid();
     const { surface, sessionId } = body;
     if (surface === "dashboard" ? sessionId !== null : surface !== "project") return invalid();
+    if (surface === "project" && (typeof ctx.sessions?.get !== "function"
+        || typeof ctx.workingDirectory?.get !== "function")) {
+      return unavailable("dsh_host_unsupported", "DSH 桌面缺少 workLog 项目侧栏所需的会话或工作目录接口。");
+    }
     const session = typeof sessionId === "string" ? ctx.sessions.get(sessionId) : undefined;
     const cwd = session && ctx.workingDirectory.get(session);
     const directory = cwd ? await realpath(cwd).catch(() => null) : null;

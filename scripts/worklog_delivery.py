@@ -22,7 +22,8 @@ from gui.shared.panel_assets import RUNTIME_BATCH
 from plugins.dsh.build import build_bundle as build_dsh
 from scripts.package_skill import build_package
 from worklog_install_manifest import (
-    CHANNELS, COMMIT, COMPONENTS, archive_files, check_files, digest, digests, json_bytes, read_manifest, tree_files,
+    CHANNELS, COMMIT, COMPONENTS, archive_files, check_files, digest, digests, dsh_compatibility, json_bytes,
+    read_manifest, tree_files,
 )
 from worklog_release import VERSION_NUMBER
 
@@ -120,15 +121,6 @@ def component(path, files, version, code_revision, compatibility, options, produ
         "source": source, "path": path.name, "version": version,
         "sourceCommit": code_revision, "files": digests(files), "compatibility": compatibility,
     }
-
-
-def dsh_supported(package_json):
-    versions = [version.strip() for version in package_json["engines"]["dsh"].split("||")]
-    if not versions or not all(
-        re.fullmatch(VERSION_NUMBER + r"(?:-[A-Za-z0-9]+(?:\.[A-Za-z0-9]+)*)?", version) for version in versions
-    ):
-        raise ValueError("DSH 插件须声明其明确支持的宿主版本。")
-    return {"versions": versions}
 
 
 def codex_delivery(output, public, version, skill_version, options, product, code_revision):
@@ -229,8 +221,9 @@ def build_delivery(destination, batch, versions, *, profile="local-test", produc
         prefix = "skills/worklog/"
         check_files({name.removeprefix(prefix): body for name, body in dsh_files.items() if name.startswith(prefix)},
                     digests(files), "DSH 随包公共 Skill")
-        components["dsh"] = component(dsh, dsh_files, versions["dsh"], revision,
-                                      dsh_supported(json.loads(dsh_files["package.json"])), options["dsh"], product)
+        if dsh_compatibility(json.loads(dsh_files["package.json"])):
+            raise ValueError("新交付的 DSH 插件不得限定宿主版本。")
+        components["dsh"] = component(dsh, dsh_files, versions["dsh"], revision, {}, options["dsh"], product)
 
         opencode, repository = build_opencode(staging, work, versions["opencode"], batch, revision)
         opencode_files = archive_files(opencode, prefix="package/", tar=True)

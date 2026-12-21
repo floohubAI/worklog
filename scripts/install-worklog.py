@@ -25,9 +25,10 @@ if Path(__file__).is_file():
 from gui.agy import install as agy_install
 from gui.codex.install import InstallError, exchange_paths, write_codex_config
 from gui.codex.marketplace_launcher import installed_plugin_root
-from worklog_host_config import config_paths, opencode_registrations, opencode_worklog
+from worklog_host_config import OPENCODE_PACKAGE, config_paths, opencode_registrations, opencode_worklog
 from worklog_install_manifest import (
-    COMMIT, DIGEST, archive_files, check_files, digest, digests, json_bytes, read_manifest, resolve_local, tree_files,
+    COMMIT, DIGEST, VERSION, archive_files, check_files, digest, digests, dsh_compatibility, json_bytes,
+    read_manifest, resolve_local, tree_files,
 )
 from worklog_update_guard import change_gate, directory, installation
 
@@ -43,7 +44,6 @@ HOSTS = {
 CODEX_MARKET = "worklog-codex"
 CODEX_PLUGIN = f"worklog-codex@{CODEX_MARKET}"
 CODEX_LEGACY = "worklog-codex@worklog-codex-local"
-OPENCODE_PACKAGE = "worklog-opencode-gui"
 OPENCODE_SUBDIR = "gui/opencode"
 DSH_PACKAGE = "worklog-dsh"
 REPOSITORY = "https://github.com/floohubAI/worklog"
@@ -100,7 +100,7 @@ def scan(home, components, *, app_roots=None, agy_cli=None):
                 version = str(info.get("CFBundleShortVersionString", ""))
                 executable = next((app / item for item in executable_names if os.access(app / item, os.X_OK)), None)
                 if host == "dsh":
-                    supported = version in compatibility["versions"]
+                    supported = "versions" not in compatibility or version in compatibility["versions"]
                 elif host == "agy":
                     supported = bool(version_tuple(version))
                 else:
@@ -336,9 +336,8 @@ def stage_payload(name, root, entry, manifest, scratch, env, lock_fds):
             check_files({name.removeprefix(prefix): body for name, body in files.items() if name.startswith(prefix)},
                         manifest["components"]["skill"]["files"], "DSH 随包公共 Skill")
             package = json.loads(files["package.json"])
-            versions = [version.strip() for version in package["engines"]["dsh"].split("||")]
             if (package["name"] != DSH_PACKAGE or package["version"] != entry["version"]
-                    or versions != entry["compatibility"]["versions"]):
+                    or dsh_compatibility(package) != entry["compatibility"]):
                 raise InstallError("DSH 档案的包名、版本或兼容声明与清单不符。")
             return body, files
         files = archive_files(archive, prefix=archive_root(entry))
@@ -517,6 +516,9 @@ def opencode_inventory(home, env, *, target_source=None):
     profile, _, raw, selector = registration
     if profile in system_profiles:
         raise InstallError(f"OpenCode 的 workLog 插件由系统配置登记，请联系该配置的维护者。{profile}")
+    package, _, version = selector.partition("@")
+    if package == OPENCODE_PACKAGE and VERSION.fullmatch(version):
+        return registration
     origin, _ = git_selector(selector)
     if origin != REPOSITORY and selector != target_source:
         managed = directory(home) / "install-sources/opencode"

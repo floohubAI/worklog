@@ -7,7 +7,7 @@ from unittest.mock import patch
 from zipfile import ZipFile
 
 from scripts import worklog_delivery as delivery
-from worklog_install_manifest import archive_files, digest, read_manifest
+from worklog_install_manifest import archive_files, digest, dsh_compatibility, read_manifest
 
 
 spec = spec_from_file_location("worklog_install_cli", delivery.ROOT / "scripts/install-worklog.py")
@@ -79,7 +79,11 @@ class DeliveryEvidenceTests(unittest.TestCase):
                 self.assertEqual(agy_entry["path"], independent["agy"]["zip"])
                 dsh = parts["dsh"]
                 packaged_dsh = archive_files(root / dsh["path"], prefix="package/", tar=True)
-                self.assertEqual(dsh["compatibility"], delivery.dsh_supported(json.loads(packaged_dsh["package.json"])))
+                self.assertEqual(dsh["compatibility"], {})
+                self.assertEqual(dsh_compatibility(json.loads(packaged_dsh["package.json"])), {})
+                staged_dsh = installer.stage_payload("dsh", root, {**dsh, "channel": "local-tgz", "source": dsh["path"]},
+                                                     manifest, root.parent / "dsh-staging", {}, ())
+                self.assertEqual(staged_dsh[1], packaged_dsh)
                 self.assertEqual(parts["opencode"]["revision"], delivery.git(root / "opencode-source", "rev-parse", "HEAD"))
 
                 if profile == "release":
@@ -117,8 +121,15 @@ class DeliveryEvidenceTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "组件"):
                 read_manifest(manifest_path)
             payload["schema"] = 2
+            legacy = {"versions": ["0.2.2-rc.5", "0.3.0-rc.3"]}
+            payload["components"]["dsh"]["compatibility"] = legacy
             manifest_path.write_bytes(delivery.json_bytes(payload))
-            self.assertNotIn("agy", read_manifest(manifest_path)["components"])
+            old_components = read_manifest(manifest_path)["components"]
+            self.assertNotIn("agy", old_components)
+            self.assertEqual(old_components["dsh"]["compatibility"], legacy)
+            self.assertEqual(dsh_compatibility({"engines": {"dsh": "0.2.2-rc.5 || 0.3.0-rc.3"}}), legacy)
+            with self.assertRaisesRegex(ValueError, "peerDependencies"):
+                dsh_compatibility({"peerDependencies": {"@deepseek-ai/dsh-client-ui-layout": "^0.3.0"}})
 
     def test_temporary_source_override_is_fixed_and_bundle_policy_enforced(self):
         options = delivery.profile_options("local-test", {"dsh": {

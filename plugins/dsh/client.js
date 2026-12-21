@@ -138,7 +138,8 @@ window.__ModuleLoader__.load({
           const reply = result => post(target, { id: message.id, result });
           if (message.method === "ui/initialize") {
             reply({
-              protocolVersion: "2026-01-26", hostInfo: { name: "DeepSeek Harness", version: "0.2.2-rc.5" },
+              protocolVersion: "2026-01-26",
+              hostInfo: { name: "workLog runtime for DeepSeek Harness", version: assets.runtime?.version ?? "unknown" },
               hostCapabilities: { openLinks: {} }, hostContext: hostContext(assets),
             });
           } else if (message.method === "tools/call") {
@@ -185,6 +186,11 @@ window.__ModuleLoader__.load({
     }
 
     function apply(ctx) {
+      if (typeof ctx.effect !== "function" || typeof ctx.slots?.inject !== "function"
+          || typeof ctx.slots?.register !== "function" || typeof ctx.sidebarRightTabs?.register !== "function") {
+        throw new Error("DSH 桌面缺少 workLog 所需的 Dashboard 或项目侧栏接口。");
+      }
+
       function Dashboard() {
         return h("section", {
           style: { height: "100%", paddingTop: "var(--dsh-frame-top-clearance, 0px)", boxSizing: "border-box" },
