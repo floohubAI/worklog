@@ -4,7 +4,7 @@
 
 workLog turns information scattered across your chats with an agent into tasks, to-dos, and progress records you can track. Discuss the work as usual, then ask workLog to pull the agreed action items from the current chat and save them. As work progresses, ask your agent to update the records. This saves time you would spend creating tasks one by one, tracking progress by hand, and repeating context.
 
-**Current stable release** [workLog v1.0.1](https://github.com/floohubAI/worklog/releases/tag/v1.0.1). The same package supports initial installation, full upgrades, and repair. [Installation and upgrade guide (Chinese)](UPGRADE.md)
+**Current stable release** [workLog v1.0.2](https://github.com/floohubAI/worklog/releases/tag/v1.0.2). The same package supports initial installation, full upgrades, and repair. [Installation and upgrade guide (Chinese)](UPGRADE.md)
 
 ## Highlights
 
@@ -42,7 +42,7 @@ This patch restores the task title and project line on **Needs attention** cards
 
 ## Installation
 
-Download the [v1.0.1 unified release ZIP](https://github.com/floohubAI/worklog/releases/download/v1.0.1/worklog-v1.0.1.zip), verify it against [SHA256SUMS](https://github.com/floohubAI/worklog/releases/download/v1.0.1/SHA256SUMS), and follow the [installation, upgrade, and repair guide (Chinese)](UPGRADE.md). To install just the shared CLI and Skill, run `bash install-cli.sh` from the extracted directory. For a standalone Antigravity installation, download the [matching Agy ZIP](https://github.com/floohubAI/worklog/releases/download/v1.0.1/worklog-agy-1.0.1-local.zip).
+Download the [v1.0.2 unified release ZIP](https://github.com/floohubAI/worklog/releases/download/v1.0.2/worklog-v1.0.2.zip), verify it against [SHA256SUMS](https://github.com/floohubAI/worklog/releases/download/v1.0.2/SHA256SUMS), and follow the [installation, upgrade, and repair guide (Chinese)](UPGRADE.md). To install just the shared CLI and Skill, run `bash install-cli.sh` from the extracted directory. For a standalone Antigravity installation, download the [matching Agy ZIP](https://github.com/floohubAI/worklog/releases/download/v1.0.2/worklog-agy-1.0.2-local.zip).
 
 ### Legacy installation options
 
