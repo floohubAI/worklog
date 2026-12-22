@@ -425,7 +425,6 @@ class MemoryRuntimeTest(unittest.TestCase):
             installed = mocks.enter_context(patch.object(schedule, "installed_states", return_value=[True]))
             daily = mocks.enter_context(patch.object(schedule, "run_daily_scheduled", return_value={"state": "saved"}))
             calls = mocks.enter_context(patch.object(schedule, "launchctl"))
-            mocks.enter_context(patch("worklog_update.check", return_value={"state": "disabled"}))
             result = schedule.run_background(home=self.home, now=START, include_memory_status=True)
             self.assertTrue(launch.call_args.kwargs["start_new_session"])
             installed.return_value = [False, False]

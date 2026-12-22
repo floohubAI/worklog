@@ -135,7 +135,9 @@ withRealPanel(chromium, async h => {
   // Deliver the earlier, real status read only after a newer manual check has completed.
   const olderUpdate = latch(), deliverUpdate = latch();
   let held = false;
+  const updateChecks = [];
   h.intercept(async (request, dispatch) => {
+    if (request.name === "run_worklog_update_check") updateChecks.push(request.arguments);
     const result = await dispatch();
     if (!held && request.name === "read_worklog_update_status") {
       held = true;
@@ -147,7 +149,10 @@ withRealPanel(chromium, async h => {
   await board.frame.locator("#refresh").click();
   await olderUpdate.promise;
   await board.frame.locator("#check-updates").click();
+  assert.deepEqual(updateChecks, []);
+  await board.frame.locator("#run-update-check").click();
   await board.frame.locator("#run-update-check:enabled").waitFor();
+  assert.deepEqual(updateChecks, [{ trigger: "manual" }]);
   const feedback = await board.frame.locator("#update-feedback").innerText();
   assert.ok(feedback);
   deliverUpdate.resolve();

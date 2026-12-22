@@ -70,7 +70,6 @@ class SkillPackageTest(unittest.TestCase):
             "worklog/scripts/worklog_weekly.py": "worklog_weekly.py",
             "worklog/scripts/worklog_daily.py": "worklog_daily.py",
             "worklog/scripts/worklog_update.py": "worklog_update.py",
-            "worklog/scripts/worklog_update_native.py": "worklog_update_native.py",
             "worklog/scripts/worklog_update_sources.py": "worklog_update_sources.py",
             "worklog/scripts/worklog_update_guard.py": "worklog_update_guard.py",
             "worklog/scripts/worklog_release.py": "worklog_release.py",
@@ -268,8 +267,9 @@ class SkillPackageTest(unittest.TestCase):
 
         installation, = call(skill, "status")["installations"]
         self.assertEqual((installation["installed_version"], installation["status"]), ("1.2.3", "pending"))
-        for removed in ("execution", "transaction", "batch"):
+        for removed in ("execution", "transaction", "batch", "native"):
             self.assertFalse(skill.with_name(f"worklog_update_{removed}.py").exists())
+        self.assertFalse((codex.parent / "worklog_update_native.py").exists())
         self.assertFalse((codex.parent / "release-version.json").exists())
         manifest = json.loads((codex.parent.parent / "release-version.json").read_bytes())
         version = list(map(int, manifest["bundled_cli_version"].removeprefix("v").split(".")))
@@ -304,7 +304,9 @@ with patch.object(schedule.sys, "platform", "darwin"), patch.object(schedule, "l
         self.assertEqual(actions, ["print", "bootout", "bootstrap"])
         runtime = json.loads((directory / "schedule.json").read_bytes())["runtime"]
         self.assertEqual(runtime["version"], version)
-        self.assertTrue(runtime["updateCheck"])
+        self.assertTrue(runtime["dailySnapshots"])
+        self.assertNotIn("updateCheck", runtime)
+        self.assertNotIn("updateNotifications", runtime)
         args = plistlib.loads(plist.read_bytes())["ProgramArguments"]
         self.assertEqual(Path(args[2]).parent, directory / "weekly-runtime" / runtime["digest"])
         background = subprocess.run(
@@ -312,17 +314,19 @@ with patch.object(schedule.sys, "platform", "darwin"), patch.object(schedule, "l
         )
         self.assertEqual(background.returncode, 1)
         receipt = json.loads(background.stdout)
-        self.assertEqual((receipt["state"], receipt["updates"]["state"]), ("unavailable", "checked"))
+        self.assertEqual(receipt["state"], "unavailable")
+        self.assertNotIn("updates", receipt)
+        self.assertNotIn("update_notification", receipt)
+        self.assertFalse((directory / "update-status.json").exists())
         self.assertEqual(receipt["daily"]["state"], "waiting")
         self.assertEqual(json.loads(config.read_bytes()), {
             "weeklySnapshot": [], "dailySnapshot": {"hour": 0, "minute": 0, "timezone": "system"},
         })
-        self.assertEqual(receipt["updates"]["installations"], call(codex, "status")["installations"])
 
-        self.assertFalse(call(codex, "set-auto", "off")["auto_enabled"])
+        self.assertEqual(call(codex, "set-auto", "off")["state"], "disabled")
         self.assertEqual(call(skill, "check", "--trigger", "auto")["state"], "disabled")
         manual = call(skill, "check", "--trigger", "manual")
         self.assertEqual(manual["installations"][0]["status"], "locked")
         self.assertEqual(call(codex, "status")["installations"], manual["installations"])
-        self.assertTrue(call(skill, "set-auto", "on")["auto_enabled"])
-        self.assertEqual(call(codex, "check", "--trigger", "auto")["state"], "waiting")
+        self.assertEqual(call(codex, "check", "--trigger", "auto")["state"], "disabled")
+        self.assertEqual(call(skill, "status")["installations"], manual["installations"])

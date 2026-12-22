@@ -39,7 +39,7 @@ def result(installation, status="update_available", *, target=None):
             "message": "受控渠道故障" if status == "failed" else None}
 
 
-def process_check(home, trigger, installations, now, entered, release, waiting, output):
+def process_check(home, installations, now, entered, release, waiting, output):
     calls = []
     lock = update.check_lock
 
@@ -60,7 +60,7 @@ def process_check(home, trigger, installations, now, entered, release, waiting, 
 
     with patch.object(update, "discover_installations", return_value=installations), patch.object(
             update, "query_updates", side_effect=query), patch.object(update, "check_lock", announce_lock):
-        receipt = update.check(trigger, home=home, clock=lambda: now)
+        receipt = update.check("manual", home=home, clock=lambda: now)
         output.put(("first" if entered is not None else "second", calls, receipt))
 
 
@@ -78,11 +78,11 @@ class UpdateScheduleTests(unittest.TestCase):
         self.addCleanup(discover.stop)
         self.addCleanup(query.stop)
 
-    def check(self, now=START, trigger="auto", home=None):
-        return update.check(trigger, home=self.home if home is None else home, clock=lambda: now)
+    def check(self, now=START):
+        return update.check("manual", home=self.home, clock=lambda: now)
 
-    def status(self, now=START, home=None):
-        return update.status(home=self.home if home is None else home, now=now)
+    def status(self):
+        return update.status(home=self.home)
 
     def launcher_profile(self):
         profile = self.home.resolve() / "custom-dsh-profile/package.json"
@@ -123,108 +123,72 @@ class UpdateScheduleTests(unittest.TestCase):
             path.write_text(content, encoding="utf-8")
         return zip_bytes({f"worklog/{member}": content for member, content in files.items()})
 
-    def test_first_automatic_check_background_and_panel_first_share_results(self):
+    def test_first_manual_check_updates_the_shared_state(self):
         profile = self.launcher_profile()
         pending = self.status()
-        self.assertTrue(pending["auto_enabled"])
+        self.assertFalse(pending["auto_enabled"])
         self.assertEqual([item["status"] for item in pending["installations"]], ["pending", "pending"])
         self.assertEqual(pending["installations"][0]["installed_version"], "1.0.0")
         self.assertFalse((self.directory / "update-status.json").exists())
         self.query.assert_not_called()
 
-        background = schedule.run_background(home=self.home, now=START)
-        self.assertEqual(background["state"], "saved")
-        self.assertEqual(background["updates"]["checked_installation_ids"], ["codex", "dsh"])
+        checked = self.check()
+        self.assertEqual(checked["checked_installation_ids"], ["codex", "dsh"])
         self.discover.assert_called_with(self.home, config_paths={"dsh": [str(profile)]}, environ=None)
-        self.assertEqual(self.status()["installations"], background["updates"]["installations"])
-        self.assertEqual(self.check()["state"], "waiting")
+        self.assertEqual(self.status()["installations"], checked["installations"])
+        self.assertTrue(all(item["last_attempt"]["trigger"] == "manual" for item in checked["installations"]))
+        self.query.assert_called_once()
 
-        with TemporaryDirectory(prefix="worklog-update-panel-first-") as other:
-            self.assertEqual(self.status(home=other)["installations"][0]["status"], "pending")
-            first = self.check(home=other)
-            self.assertEqual(first["checked_installation_ids"], ["codex", "dsh"])
-            self.assertEqual(self.check(home=other)["state"], "waiting")
-            self.assertEqual(self.status(home=other)["installations"], first["installations"])
-        self.assertEqual(self.query.call_count, 2)
+    def test_retired_cli_commands_skip_all_update_io(self):
+        settings = self.directory / "update-config.json"
+        save_json(settings, {"enabled": True})
+        previous = settings.read_bytes()
+        commands = (
+            (["check", "--trigger", "auto"], 0, "disabled"),
+            (["set-auto", "off"], 0, "disabled"),
+            (["set-auto", "on"], 1, "unavailable"),
+        )
+        with patch.object(update, "update_directory") as directory:
+            for command, exit_code, state in commands:
+                with self.subTest(command=command), redirect_stdout(StringIO()) as output:
+                    self.assertEqual(update.main([*command, "--home", str(self.home)]), exit_code)
+                    receipt = json.loads(output.getvalue())
+                    self.assertEqual(receipt["state"], state)
+                    if state == "disabled":
+                        self.assertFalse(receipt["auto_enabled"])
+                        self.assertEqual(receipt["installations"], [])
+                    else:
+                        self.assertIn("自动检查更新已停用", receipt["message"])
+            directory.assert_not_called()
+        self.assertEqual(settings.read_bytes(), previous)
+        self.assertFalse((self.directory / "update-status.json").exists())
+        self.discover.assert_not_called()
+        self.query.assert_not_called()
 
-    def test_per_installation_24_hours_and_missed_checks(self):
-        self.check()
-        self.installations[1] = row("dsh", fingerprint="new-installation", version="1.0.1")
-        first_dsh = self.check(START + timedelta(hours=1))
-        self.assertEqual(first_dsh["checked_installation_ids"], ["dsh"])
-        boundary = START + timedelta(hours=24)
-        self.assertEqual(self.check(boundary - timedelta(seconds=1))["state"], "waiting")
-        self.assertEqual(self.check(boundary)["checked_installation_ids"], ["codex"])
-        self.assertEqual(self.check(boundary + timedelta(hours=1))["checked_installation_ids"], ["dsh"])
-        resumed = START + timedelta(days=7)
-        self.assertEqual(self.check(resumed)["checked_installation_ids"], ["codex", "dsh"])
-        self.assertEqual(self.check(resumed)["state"], "waiting")
-        self.assertEqual(self.query.call_count, 5)
-
-    def test_partial_failure_keeps_success_and_has_its_own_retry(self):
+    def test_partial_failure_preserves_previous_success_and_allows_immediate_manual_retry(self):
         initial = self.check()
-        due = START + timedelta(hours=24)
-        completed = due + timedelta(seconds=13)
+        completed = START + timedelta(seconds=13)
         self.query.side_effect = lambda rows: [
             result(item, "failed" if item["component"] == "dsh" else "update_available", target={"version": "1.2.0"}
                    if item["component"] == "codex" else None) for item in rows
         ]
-        clock = iter([due, completed])
-        updated = update.check("auto", home=self.home, clock=clock.__next__)
+        updated = self.check(completed)
         codex, dsh = updated["installations"]
-        self.assertEqual(codex["last_success"]["at"], completed.isoformat(timespec="microseconds"))
+        self.assertEqual(codex["last_success"]["at"], timestamp(completed))
         self.assertEqual(codex["target"], {"version": "1.2.0"})
         self.assertEqual(dsh["status"], "failed")
         self.assertEqual(dsh["last_success"], initial["installations"][1]["last_success"])
         self.assertEqual(dsh["target"], {"version": "1.1.0"})
         self.assertEqual(dsh["last_failure"], dsh["last_attempt"])
         self.assertEqual(dsh["last_failure"]["message"], "受控渠道故障")
-        self.assertEqual(self.status(completed)["installations"], updated["installations"])
-        retry = completed + timedelta(minutes=30)
-        self.assertEqual(dsh["next_auto_check_at"], retry.isoformat(timespec="microseconds"))
-        self.assertEqual(self.check(retry - timedelta(seconds=1))["state"], "waiting")
+        self.assertEqual(self.status()["installations"], updated["installations"])
+        self.assertTrue(all(item["next_auto_check_at"] is None for item in updated["installations"]))
 
         self.query.side_effect = lambda rows: [result(item, target={"version": "1.2.3"}) for item in rows]
-        retried = self.check(retry)
-        self.assertEqual(retried["checked_installation_ids"], ["dsh"])
+        retried = self.check(completed + timedelta(seconds=1))
+        self.assertEqual(retried["checked_installation_ids"], ["codex", "dsh"])
         self.assertEqual(retried["installations"][1]["target"], {"version": "1.2.3"})
         self.assertEqual(retried["installations"][1]["last_failure"], dsh["last_failure"])
-        self.assertEqual(retried["installations"][1]["next_auto_check_at"],
-                         (retry + timedelta(hours=24)).isoformat(timespec="microseconds"))
-
-    def test_manual_checks_immediately_while_disabled_fresh_or_before_retry(self):
-        self.check()
-        modified = START + timedelta(seconds=1)
-        before = self.status()["installations"]
-        self.assertFalse(update.set_auto(False, home=self.home)["auto_enabled"])
-        self.assertEqual(self.check(START + timedelta(days=2))["state"], "disabled")
-        disabled = self.status()["installations"]
-        self.assertEqual([item["last_attempt"] for item in disabled], [item["last_attempt"] for item in before])
-        self.assertTrue(all(item["next_auto_check_at"] is None for item in disabled))
-        self.query.side_effect = lambda rows: [result(item, "failed") for item in rows]
-        failed = self.check(modified, "manual")
-        self.assertEqual(failed["checked_installation_ids"], ["codex", "dsh"])
-        self.assertTrue(all(item["status"] == "failed" for item in failed["installations"]))
-        update.set_auto(True, home=self.home)
-        self.assertEqual(self.check(modified)["state"], "waiting")
-        self.assertEqual(self.check(modified, "manual")["checked_installation_ids"], ["codex", "dsh"])
-        self.assertEqual(self.query.call_count, 3)
-
-    def test_check_receipt_uses_setting_saved_during_the_query(self):
-        for trigger, initial, final in (("auto", True, False), ("manual", False, True)):
-            with self.subTest(trigger=trigger):
-                update.set_auto(initial, home=self.home)
-
-                def query(rows):
-                    update.set_auto(final, home=self.home)
-                    return [result(item) for item in rows]
-
-                self.query.side_effect = query
-                receipt = self.check(now=START + timedelta(days=1), trigger=trigger)
-                self.assertEqual(receipt["state"], "checked")
-                self.assertIs(receipt["auto_enabled"], final)
-                for item in receipt["installations"]:
-                    self.assertEqual(item["next_auto_check_at"], timestamp(START + timedelta(days=2)) if final else None)
 
     def test_changed_installation_hides_stale_targets_and_exposes_channel_state(self):
         self.check()
@@ -288,7 +252,7 @@ class UpdateScheduleTests(unittest.TestCase):
         self.assertEqual(after["fingerprint"], before["fingerprint"])
         self.assertEqual(after, self.status()["installations"][0])
 
-    def test_real_git_and_release_results_persist_and_are_queried_again_at_24_hours(self):
+    def test_real_git_and_release_results_persist_and_are_queried_again_on_request(self):
         current_archive = self.install_skill()
         self.install_opencode()
         self.discover.side_effect = discover_installations
@@ -316,70 +280,62 @@ class UpdateScheduleTests(unittest.TestCase):
         self.assertTrue((self.directory / "update-status.json").exists())
         self.assertEqual(self.status()["installations"], first["installations"])
         self.assertCountEqual(calls, [("git", "main", (OPENCODE_MANIFEST,)), ("releases",)])
-        due = START + timedelta(hours=24)
-        self.assertEqual(self.check(due - timedelta(seconds=1))["state"], "waiting")
-        self.assertEqual(len(calls), 2)
-        second = self.check(due)
+        requested = START + timedelta(seconds=1)
+        second = self.check(requested)
         self.assertEqual(len(calls), 4)
         self.assertEqual(second["checked_installation_ids"], first["checked_installation_ids"])
-        self.assertTrue(all(item["last_attempt"]["at"] == due.isoformat(timespec="microseconds")
+        self.assertTrue(all(item["last_attempt"]["at"] == timestamp(requested)
                             for item in second["installations"]))
 
-    def test_weekly_and_update_switches_and_reported_errors_are_independent(self):
+    def test_background_ignores_legacy_update_state_and_notification_retry(self):
         profile = self.launcher_profile()
-        config_path = self.directory / "config.json"
-        enabled = read_json(config_path, {})
-        save_json(config_path, {"weeklySnapshot": {"enabled": False}})
-        background = schedule.run_background(home=self.home, now=START)
-        self.assertEqual((background["state"], background["updates"]["state"]), ("disabled", "checked"))
-
-        update.set_auto(False, home=self.home)
-        save_json(config_path, enabled)
+        config = self.directory / "update-config.json"
+        settings = self.directory / "update-status.json"
+        retry = self.directory / "update-notifications" / "retry.json"
+        save_json(config, {"enabled": True})
+        catalog = self.check()
+        histories = read_json(settings, {})
+        for history in histories.values():
+            for key in ("last_attempt", "last_success"):
+                history[key]["trigger"] = "auto"
+        save_json(settings, histories)
+        save_json(retry, {"id": "outstanding-notification", "at": 0, "state": "unavailable"})
+        before = {path: path.read_bytes() for path in (config, settings, retry)}
         self.discover.reset_mock()
-        background = schedule.run_background(home=self.home, now=START)
-        self.assertEqual((background["state"], background["updates"]["state"]), ("waiting", "disabled"))
+        self.query.reset_mock()
+
         week = START + timedelta(days=7)
-        background = schedule.run_background(home=self.home, now=week)
-        self.assertEqual((background["state"], background["updates"]["state"]), ("saved", "disabled"))
-        self.discover.assert_not_called()
-
-        update.set_auto(True, home=self.home)
-        save_json(config_path, {"weeklySnapshot": {"enabled": "invalid"}})
-        background = schedule.run_background(home=self.home, now=week)
-        self.assertEqual((background["state"], background["updates"]["state"]), ("unavailable", "checked"))
-        self.assertIn("周快照配置", background["message"])
-
-        save_json(config_path, enabled)
-        self.query.side_effect = OSError("受控后台故障")
-        background = schedule.run_background(home=self.home, now=week + timedelta(days=7))
-        self.assertEqual((background["state"], background["updates"]["state"]), ("saved", "unavailable"))
-        self.assertEqual(background["updates"]["message"], "受控后台故障")
-        save_json(self.directory / "update-config.json", [])
-        background = schedule.run_background(home=self.home, now=week + timedelta(days=7))
-        self.assertEqual((background["state"], background["updates"]["state"]), ("exists", "unavailable"))
-        self.assertIn("布尔值", background["updates"]["message"])
-        with redirect_stdout(StringIO()) as output:
-            self.assertEqual(schedule.main(["run", "--home", str(self.home)]), 0)
-        self.assertEqual(json.loads(output.getvalue())["updates"]["state"], "unavailable")
-        profile.unlink()
         with patch.object(schedule, "launchctl") as launchctl:
             background = schedule.run_background(home=self.home, now=week)
-        self.assertEqual(background, {
-            "state": "unregistered", "daily": {"state": "unregistered"}, "updates": {"state": "unregistered"},
-        })
+            self.assertEqual(background["state"], "saved")
+            self.assertIn("daily", background)
+            self.assertNotIn("updates", background)
+            self.assertNotIn("update_notification", background)
+            profile.unlink()
+            background = schedule.run_background(home=self.home, now=week)
+        self.assertEqual(background, {"state": "unregistered", "daily": {"state": "unregistered"}})
         launchctl.assert_called_once_with("bootout", f"{schedule.target()}/{schedule.job_label(self.home)}")
         self.assertFalse((self.directory / "schedule.json").exists())
-        self.assertTrue((self.directory / "update-status.json").exists())
-        self.assertEqual(self.query.call_count, 3)
+        self.assertEqual({path: path.read_bytes() for path in before}, before)
+        self.discover.assert_not_called()
+        self.query.assert_not_called()
+
+        # An obsolete settings file does not interfere with manual status reads.
+        config.write_text("{broken", encoding="utf-8")
+        status = self.status()
+        self.assertFalse(status["auto_enabled"])
+        self.assertEqual([row["target"] for row in status["installations"]],
+                         [row["target"] for row in catalog["installations"]])
+        self.assertTrue(all(row["last_attempt"]["trigger"] == "auto" for row in status["installations"]))
 
     def test_unreadable_weekly_registration_uses_default_update_inventory(self):
         self.launcher_profile()
         path = self.directory / "schedule.json"
-        for index, corrupted in enumerate(("[]", '{"profiles":null}', "{broken")):
+        for corrupted in ("[]", '{"profiles":null}', "{broken"):
             with self.subTest(corrupted=corrupted):
                 path.write_text(corrupted, encoding="utf-8")
-                background = schedule.run_background(home=self.home, now=START + timedelta(days=index))
-                self.assertEqual((background["state"], background["updates"]["state"]), ("unavailable", "checked"))
+                receipt = self.check()
+                self.assertEqual(receipt["state"], "checked")
                 self.discover.assert_called_with(self.home, config_paths={}, environ=None)
 
     def test_explicit_home_ignores_unregistered_inherited_cache(self):
@@ -389,7 +345,7 @@ class UpdateScheduleTests(unittest.TestCase):
         with patch.dict(os.environ, {"HOME": str(self.home), "XDG_CACHE_HOME": str(cache),
                                      "XDG_CONFIG_HOME": str(self.home / ".config")}):
             isolated, = self.status()["installations"]
-            foreground, = update.status(now=START)["installations"]
+            foreground, = update.status()["installations"]
         self.assertIsNone(isolated["installed_version"])
         self.assertEqual(foreground["installed_version"], "0.2.1")
 
@@ -497,7 +453,7 @@ class UpdateScheduleTests(unittest.TestCase):
             launchctl.assert_called_once_with("print", f"{schedule.target()}/{schedule.job_label(self.home)}")
         self.assertEqual((self.plist.read_bytes(), (self.directory / "schedule.json").read_bytes()), before)
 
-    def test_existing_launch_agent_upgrades_and_its_actual_command_persists_status(self):
+    def test_existing_launch_agent_upgrades_and_runs_without_importing_update_service(self):
         profile = self.launcher_profile()
         state_path = self.directory / "schedule.json"
         state = read_json(state_path, {})
@@ -524,7 +480,8 @@ class UpdateScheduleTests(unittest.TestCase):
                                  "registered")
         self.assertEqual(read_json(state_path, {})["opencodeCacheHome"], str(cache))
         self.assertTrue(read_json(state_path, {})["runtime"]["dailySnapshots"])
-        self.assertTrue(read_json(state_path, {})["runtime"]["updateNotifications"])
+        self.assertNotIn("updateCheck", read_json(state_path, {})["runtime"])
+        self.assertNotIn("updateNotifications", read_json(state_path, {})["runtime"])
         launch_agent = plistlib.loads(self.plist.read_bytes())
         self.assertEqual(launch_agent["Label"], old_label)
         self.assertTrue(launch_agent["RunAtLoad"])
@@ -535,15 +492,27 @@ class UpdateScheduleTests(unittest.TestCase):
         self.assertEqual({path.name for path in runtime.iterdir()}, set(schedule.RUNTIME_FILES))
 
         env = {"HOME": str(self.home), "PATH": os.defpath, "XDG_CACHE_HOME": str(self.home / "unrelated-cache")}
-        background = json.loads(subprocess.check_output(args, env=env, cwd=self.home, timeout=15))
-        self.assertEqual((background["state"], background["updates"]["state"]), ("saved", "checked"))
-        self.assertEqual(background["update_notification"], {"state": "idle"})
+        execution = subprocess.run(
+            args, env={**env, "PYTHONPROFILEIMPORTTIME": "1"}, cwd=self.home,
+            capture_output=True, text=True, check=True, timeout=15,
+        )
+        background = json.loads(execution.stdout)
+        self.assertEqual(background["state"], "saved")
+        self.assertNotIn("updates", background)
+        self.assertNotIn("update_notification", background)
+        imported = {line.rsplit("|", 1)[-1].strip() for line in execution.stderr.splitlines()
+                    if line.startswith("import time:")}
+        self.assertTrue({"worklog_update", "worklog_update_sources", "worklog_update_native"}.isdisjoint(imported))
+        self.assertIn("worklog_weekly", imported)
+        self.assertFalse((self.directory / "update-status.json").exists())
         self.assertEqual(len(load_snapshots(self.directory)), 1)
+
         saved = json.loads(subprocess.check_output(
-            [sys.executable, "-B", str(runtime / "worklog_update.py"), "status", "--home", str(self.home)],
+            [sys.executable, "-B", str(runtime / "worklog_update.py"), "check", "--trigger", "manual",
+             "--home", str(self.home)],
             env=env, cwd=self.home, timeout=15,
         ))
-        self.assertEqual(saved["installations"], background["updates"]["installations"])
+        self.assertEqual(saved["state"], "checked")
         dsh, opencode = saved["installations"]
         self.assertEqual((dsh["installed_version"], dsh["status"]), ("1.2.3", "locked"))
         self.assertEqual(dsh["evidence"]["config_paths"], [str(profile)])
@@ -556,19 +525,20 @@ class UpdateScheduleTests(unittest.TestCase):
             env=env, cwd=self.home, timeout=15,
         ))
         self.assertEqual(other_host["installations"], saved["installations"])
-        self.assertEqual(json.loads(subprocess.check_output(
-            args, env=env, cwd=self.home, timeout=15,
-        ))["updates"]["state"], "waiting")
 
-    def overlapping_checks(self, trigger, now):
+    def overlapping_checks(self, now, *, first_installations=None):
         ctx = multiprocessing.get_context("spawn")
         entered, release, waiting = ctx.Event(), ctx.Event(), ctx.Event()
         output = ctx.Queue()
         self.addCleanup(output.close)
-        first = ctx.Process(target=process_check,
-                            args=(self.home, trigger, self.installations, now, entered, release, None, output))
+        first = ctx.Process(
+            target=process_check, args=(
+                self.home, self.installations if first_installations is None else first_installations,
+                now, entered, release, None, output,
+            ),
+        )
         second = ctx.Process(target=process_check,
-                             args=(self.home, "manual", self.installations, now, None, None, waiting, output))
+                             args=(self.home, self.installations, now, None, None, waiting, output))
         started = []
         try:
             first.start()
@@ -578,7 +548,7 @@ class UpdateScheduleTests(unittest.TestCase):
             started.append(second)
             self.assertTrue(waiting.wait(10))
             # The read API is usable while the first process is still querying.
-            self.assertEqual(self.status(now)["installations"][1]["status"], "update_available")
+            self.assertEqual(self.status()["installations"][1]["status"], "update_available")
             release.set()
             received = {trigger: (calls, receipt) for trigger, calls, receipt in
                         [output.get(timeout=10), output.get(timeout=10)]}
@@ -594,21 +564,20 @@ class UpdateScheduleTests(unittest.TestCase):
 
     def test_cross_process_overlaps_share_failure_and_only_query_remaining_rows(self):
         self.check()
-        now = START + timedelta(hours=24)
-        self.installations[0] = row("codex", fingerprint="codex-reinstalled")
-        self.check(now - timedelta(seconds=1))
-        (calls, auto_receipt), (manual_calls, manual_receipt) = self.overlapping_checks("auto", now)
+        now = START + timedelta(seconds=1)
+        (calls, first_receipt), (manual_calls, manual_receipt) = self.overlapping_checks(
+            now, first_installations=self.installations[1:],
+        )
         self.assertEqual(calls, ["dsh"])
         self.assertEqual(manual_calls, ["codex"])
         self.assertEqual(manual_receipt["reused_installation_ids"], ["dsh"])
-        self.assertEqual(manual_receipt["installations"][1], auto_receipt["installations"][1])
+        self.assertEqual(manual_receipt["installations"][1], first_receipt["installations"][0])
         self.assertEqual(manual_receipt["installations"][1]["status"], "failed")
-        self.assertEqual(self.status(now)["installations"], manual_receipt["installations"])
+        self.assertEqual(self.status()["installations"], manual_receipt["installations"])
 
-    def test_cross_process_manual_checks_share_every_result_with_auto_disabled(self):
+    def test_cross_process_manual_checks_share_every_result(self):
         self.check()
-        update.set_auto(False, home=self.home)
-        (first_calls, first), (second_calls, second) = self.overlapping_checks("manual", START)
+        (first_calls, first), (second_calls, second) = self.overlapping_checks(START)
         self.assertEqual(first_calls, ["codex", "dsh"])
         self.assertEqual(second_calls, [])
         self.assertEqual(second["state"], "reused")

@@ -4,9 +4,14 @@
 
 workLog 把和 Agent 聊天时确认的工作整理成任务、待办和进展。你可以让 Agent 保存已确认的事项，在有新结果时更新对应任务，再从另一个聊天读回进度和下一步。
 
-**当前正式版** [workLog v1.1.0](https://github.com/floohubAI/worklog/releases/tag/v1.1.0)。首次安装、全量升级和故障重装使用同一交付包。 [安装与升级说明](UPGRADE.md)
+**当前正式版** [workLog v1.1.1](https://github.com/floohubAI/worklog/releases/tag/v1.1.1)。首次安装、全量升级和故障重装使用同一交付包。 [安装与升级说明](UPGRADE.md)
 
-## v1.1.0 新功能
+## v1.1.1 更新
+
+- **手动检查更新**。在 Dashboard 或项目侧栏打开「版本与升级」，点页内「检查版本」查询各组件的安装渠道。自动更新检查和 macOS 更新通知已移除。
+- **后台继续维护报表和记忆**。60 秒调度继续为日报、周报和记忆整理检查到期状态。发起升级请求后，仍由用户确认软件升级范围。
+
+## v1.1.0 的记忆整理功能
 
 - **选择记忆整理后台**。在 Dashboard 的「记忆设置」或独立 CLI 的 `memory-configure` 中选择 Codex、DeepSeek Harness（DSH）或 OpenCode，以及对应的模型和推理强度。模型和推理强度可以跟随 Agent 默认值，CLI 可用 `memory-settings` 回读。
 - **先测试，再保存**。Dashboard 可以用固定示例测试当前选择。保存的设置从下一轮整理生效，已经开始的一轮继续使用原设置。
@@ -27,7 +32,6 @@ workLog 把和 Agent 聊天时确认的工作整理成任务、待办和进展�
 - **在 Dashboard 查看最近七天的日报**。日报和周报并列，共用任务页的项目筛选。日报沿用周报的统计口径，按天显示新增、推进、完成和会话记录。两个报表各有独立的设置页，可调整生成时间和时区。 [查看日报和周报](docs/user-guide.md#查看周报和配置快照)
 - **从任务历史打开资料**。在 Dashboard 和项目侧栏点开原文中的网页或本机文件，也可以从「资料汇总」直接打开并跳回每条来源。文件移动或保存的相对路径缺少基准时，可以复制原路径。 [查看任务资料](docs/user-guide.md#打开任务历史中的资料)
 - **在普通聊天中自动记录工作成果**。功能默认关闭。你明确授权后，同一 macOS 用户可在已绑定目录中的 Codex、DeepSeek Harness 或 OpenCode 聊天里，把新进展、具体待办和实际阻塞保存到对应的开放任务。授权可撤销，整项任务完成仍需单独确认。 [设置和撤销授权](docs/user-guide.md#在普通聊天中自动记录工作成果)
-- **在 macOS 上检查和安装更新**。已发布版本可从 Dashboard 或项目侧栏检查各组件版本，并在更新详情查看安装范围。后台可按系统权限发出更新提醒。 [v0.10.3 更新指南](https://github.com/floohubAI/worklog/blob/v0.10.3/docs/user-guide.md#6-检查更新与升级)
 - **继续使用已有项目**。v0.10.3 CLI 支持 schema 4 和 5。新版 GUI 要求项目升级到 schema 5，并使用同批 CLI／Skill。公开只读协议沿用 2.0。
 
 ## 上一版的主要功能
@@ -48,7 +52,7 @@ workLog 把和 Agent 聊天时确认的工作整理成任务、待办和进展�
 
 ## 安装
 
-下载 [v1.1.0 统一交付 ZIP](https://github.com/floohubAI/worklog/releases/download/v1.1.0/worklog-v1.1.0.zip) 和 [SHA-256 校验文件](https://github.com/floohubAI/worklog/releases/download/v1.1.0/SHA256SUMS)，校验后按[安装、升级和重装指南](UPGRADE.md)操作。仅安装通用 CLI／Skill 时，在解压目录运行 `bash install-cli.sh`。独立安装 Agy 可下载[配套 ZIP](https://github.com/floohubAI/worklog/releases/download/v1.1.0/worklog-agy-1.1.0-local.zip)。
+下载 [v1.1.1 统一交付 ZIP](https://github.com/floohubAI/worklog/releases/download/v1.1.1/worklog-v1.1.1.zip) 和 [SHA-256 校验文件](https://github.com/floohubAI/worklog/releases/download/v1.1.1/SHA256SUMS)，校验后按[安装、升级和重装指南](UPGRADE.md)操作。仅安装通用 CLI／Skill 时，在解压目录运行 `bash install-cli.sh`。独立安装 Agy 可下载[配套 ZIP](https://github.com/floohubAI/worklog/releases/download/v1.1.1/worklog-agy-1.1.1-local.zip)。
 
 ### 旧版安装入口
 

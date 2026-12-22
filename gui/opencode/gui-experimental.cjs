@@ -28,7 +28,7 @@ const tools = new Set([
   "read_worklog_codex_handoff", "read_worklog_task_sections", "read_worklog_history", "access_worklog_material",
   "read_worklog_completion_options", "read_worklog_blocker_options", "mutate_worklog_task", "worklog_panel_select",
   "check_worklog_update",
-  "read_worklog_update_status", updateCheckTool, "set_worklog_update_auto",
+  "read_worklog_update_status", updateCheckTool,
   "read_worklog_memory_settings", "save_worklog_memory_settings",
   "read_worklog_global_overview", "read_worklog_project_overview",
 ]);

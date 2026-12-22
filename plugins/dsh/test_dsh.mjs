@@ -90,6 +90,17 @@ test("DSH 固定面板目录，并为切换或关闭撤销原视图", async t =>
   assert.equal(a.html, "project");
   assert.equal(dashboard.runtime.reason, "public_missing");
   const tool = (binding, name, args = {}) => call("tool", { binding, name, arguments: args });
+  for (const view of [a, dashboard]) {
+    const name = "run_worklog_update_check";
+    const args = { trigger: "manual" };
+    assert.ok(view.worklogTools.includes("read_worklog_update_status"));
+    assert.ok(view.worklogTools.includes(name));
+    assert.ok(!view.worklogTools.includes("set_worklog_update_auto"));
+    assert.equal((await tool(view.binding, "set_worklog_update_auto", { enabled: true })).structuredContent.code,
+      "invalid_input");
+    assert.deepEqual((await tool(view.binding, name, args)).structuredContent.payload.arguments, args);
+    assert.equal(processes.at(-1).timeout, 120_000);
+  }
   const unbound = (await tool(unresolved.binding, "open_worklog_codex_panel")).structuredContent;
   assert.equal(unbound.payload.directory, null);
   const save = { command: "task-set-priority", request: { priority: "p1" } };

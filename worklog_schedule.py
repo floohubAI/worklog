@@ -255,8 +255,7 @@ def register_schedule(client, profile=None, *, home=None, preserve_unloaded=Fals
                 if result.returncode:
                     return {"state": "unavailable", "message": "无法登记周快照的 macOS 后台任务。请重新打开 Dashboard 重试。"}
             if replace:
-                state["runtime"] = {"version": version, "digest": digest,
-                                    "updateCheck": True, "updateNotifications": True, "dailySnapshots": True}
+                state["runtime"] = {"version": version, "digest": digest, "dailySnapshots": True}
                 save_json(state_path, state)
         return {"state": "registered"}
     except SCHEDULE_ERRORS as error:
@@ -317,8 +316,7 @@ def refresh_installed_schedule(home, skill, expected_files):
                 replace_runtime_file(entry, launcher.encode("utf-8"))
             if launchctl("print", reference).returncode:
                 raise ValueError("刷新后无法确认 workLog 后台任务仍已加载。")
-            state["runtime"] = {"version": version, "digest": digest, "updateCheck": True,
-                                "updateNotifications": True, "dailySnapshots": True}
+            state["runtime"] = {"version": version, "digest": digest, "dailySnapshots": True}
             save_json(state_path, state)
         return {"state": "refreshed", "loaded": True, "nextRun": "scheduled",
                 "entry": str(entry), "runtime": str(runtime), "digest": digest, "version": version}
@@ -447,28 +445,14 @@ def run_background(*, home=None, now=None, include_memory_status=False):
         weekly = {"state": "unavailable", "message": str(error)}
 
     daily = {"state": "unregistered"}
-    updates = {"state": "unregistered"}
     if weekly["state"] != "unregistered":
         try:
             daily = run_daily_scheduled(home=home, now=now)
         except SCHEDULE_ERRORS as error:
             daily = {"state": "unavailable", "message": str(error)}
-        try:
-            from worklog_update import check
-
-            updates = check("auto", home=home, clock=None if now is None else lambda: now)
-        except (*SCHEDULE_ERRORS, ImportError) as error:
-            updates = {"state": "unavailable", "message": str(error)}
-    result = {**weekly, "daily": daily, "updates": updates}
+    result = {**weekly, "daily": daily}
     if include_memory_status and memory is not None and weekly["state"] != "unregistered":
         result["memory"] = memory
-    if updates["state"] in {"checked", "waiting", "reused"}:
-        try:
-            from worklog_update_native import notify
-
-            result["update_notification"] = notify(updates, home=home)
-        except (*SCHEDULE_ERRORS, ImportError) as error:
-            result["update_notification"] = {"state": "unavailable", "message": str(error)}
     return result
 
 

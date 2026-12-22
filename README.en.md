@@ -4,9 +4,14 @@
 
 workLog turns information scattered across your chats with an agent into tasks, to-dos, and progress records you can track. Discuss the work as usual, then ask workLog to pull the agreed action items from the current chat and save them. As work progresses, ask your agent to update the records. This saves time you would spend creating tasks one by one, tracking progress by hand, and repeating context.
 
-**Current stable release** [workLog v1.1.0](https://github.com/floohubAI/worklog/releases/tag/v1.1.0). The same package supports initial installation, full upgrades, and repair. [Installation and upgrade guide (Chinese)](UPGRADE.md)
+**Current stable release** [workLog v1.1.1](https://github.com/floohubAI/worklog/releases/tag/v1.1.1). The same package supports initial installation, full upgrades, and repair. [Installation and upgrade guide (Chinese)](UPGRADE.md)
 
-## What's new in v1.1.0
+## What's new in v1.1.1
+
+- **Check for updates manually.** Open **Versions and upgrades** in the Dashboard or project sidebar, then select **Check version** to query the configured channels. Automatic update checks and macOS update notifications have been removed.
+- **Scheduled reports and memory maintenance continue.** The 60-second job still checks whether daily reports, weekly reports, and memory maintenance are due. Upgrades still require the user to confirm the full scope.
+
+## Memory maintenance added in v1.1.0
 
 - **Choose a memory backend.** Select Codex, DeepSeek Harness (DSH), or OpenCode in Dashboard Memory Settings or with the standalone CLI command `memory-configure`. Choose a model and reasoning effort from the agent's local configuration or follow its defaults. Read back your settings with `memory-settings`.
 - **Test before saving.** The Dashboard tests the current selection with a fixed sample. Saved changes take effect on the next run. A run already in progress keeps its original settings.
@@ -27,7 +32,6 @@ workLog turns information scattered across your chats with an agent into tasks, 
 - **Read seven days of daily reports in the Dashboard.** Daily and Weekly sit beside each other and share the project selection with Tasks. Daily reports use the same metrics as weekly reports: tasks created, advanced, completed, and chat records. Each report has its own schedule and time zone settings. [Daily and weekly reports (Chinese)](docs/user-guide.md#查看周报和配置快照)
 - **Open materials from task history.** Open a web link or a local file from the original record in the Dashboard or Project Sidebar. The Materials section also lets you open an item or jump to each source record. Copy the original path if a file moved or a relative path has no base directory. [Open task materials (Chinese)](docs/user-guide.md#打开任务历史中的资料)
 - **Record work from ordinary chats.** Automatic recording is off by default. Once you explicitly authorize a project, Codex, DeepSeek Harness, and OpenCode chats in a bound directory under the same macOS account can save new progress, concrete to-dos, and actual blockers to the relevant open task. You can revoke access at any time. Completing a task still requires separate confirmation. [Set up or revoke access (Chinese)](docs/user-guide.md#在普通聊天中自动记录工作成果)
-- **Check for and install updates on macOS.** In the published release, check component versions in the Dashboard or Project Sidebar and open the update details to review the installation scope. Background checks can send a system notification if you allow it. [v0.10.3 update guide (Chinese)](https://github.com/floohubAI/worklog/blob/v0.10.3/docs/user-guide.md#6-检查更新与升级)
 - **Keep using existing projects.** The v0.10.3 CLI supports schemas 4 and 5. The new GUI requires schema 5 and the matching CLI/Skill release. The public read-only protocol remains 2.0.
 
 ## Highlights from the previous release
@@ -48,7 +52,7 @@ This patch restores the task title and project line on **Needs attention** cards
 
 ## Installation
 
-Download the [v1.1.0 unified release ZIP](https://github.com/floohubAI/worklog/releases/download/v1.1.0/worklog-v1.1.0.zip), verify it against [SHA256SUMS](https://github.com/floohubAI/worklog/releases/download/v1.1.0/SHA256SUMS), and follow the [installation, upgrade, and repair guide (Chinese)](UPGRADE.md). To install just the shared CLI and Skill, run `bash install-cli.sh` from the extracted directory. For a standalone Antigravity installation, download the [matching Agy ZIP](https://github.com/floohubAI/worklog/releases/download/v1.1.0/worklog-agy-1.1.0-local.zip).
+Download the [v1.1.1 unified release ZIP](https://github.com/floohubAI/worklog/releases/download/v1.1.1/worklog-v1.1.1.zip), verify it against [SHA256SUMS](https://github.com/floohubAI/worklog/releases/download/v1.1.1/SHA256SUMS), and follow the [installation, upgrade, and repair guide (Chinese)](UPGRADE.md). To install just the shared CLI and Skill, run `bash install-cli.sh` from the extracted directory. For a standalone Antigravity installation, download the [matching Agy ZIP](https://github.com/floohubAI/worklog/releases/download/v1.1.1/worklog-agy-1.1.1-local.zip).
 
 ### Legacy installation options
 

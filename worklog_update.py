@@ -2,7 +2,7 @@
 
 import argparse
 from contextlib import contextmanager
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 import fcntl
 import json
 import os
@@ -14,10 +14,7 @@ from worklog_schedule import SCHEDULE_ERRORS, paths, read_registration
 from worklog_update_sources import discover_installations, query_updates
 from worklog_store import WorklogError
 from worklog_update_guard import blocked, business_write
-from worklog_weekly import parse_time, read_json, save_json, timestamp
-
-CHECK_INTERVAL = timedelta(hours=24)
-RETRY_INTERVAL = timedelta(minutes=30)
+from worklog_weekly import read_json, save_json, timestamp
 
 
 def utc_now():
@@ -35,14 +32,6 @@ def check_lock(directory):
 
 def update_directory(home):
     return paths(Path.home() if home is None else Path(home))[0]
-
-
-def auto_enabled(directory):
-    settings = read_json(directory / "update-config.json", {})
-    enabled = settings.get("enabled", True) if isinstance(settings, dict) else None
-    if type(enabled) is not bool:
-        raise ValueError("更新检查开关必须为布尔值。")
-    return enabled
 
 
 def inventory(home, directory, *, opencode_inventory=None):
@@ -75,15 +64,8 @@ def history_for(installation, histories):
     return history if history.get("fingerprint") == installation["fingerprint"] else {}
 
 
-def next_check(history, now):
-    attempt = history.get("last_attempt")
-    if attempt is None:
-        return now
-    interval = RETRY_INTERVAL if attempt["status"] == "failed" else CHECK_INTERVAL
-    return parse_time(attempt["at"]) + interval
-
-
-def snapshot(installations, histories, enabled, now):
+def snapshot(installations, histories):
+    # Keep the retired scheduling fields readable by older UI and CLI clients.
     rows = []
     for installation in installations:
         history = history_for(installation, histories)
@@ -98,25 +80,17 @@ def snapshot(installations, histories, enabled, now):
             "last_attempt": attempt,
             "last_success": success,
             "last_failure": history.get("last_failure"),
-            "next_auto_check_at": timestamp(next_check(history, now)) if enabled else None,
+            "next_auto_check_at": None,
         })
-    return {"auto_enabled": enabled, "installations": rows}
+    return {"auto_enabled": False, "installations": rows}
 
 
-def status(*, home=None, now=None):
+def status(*, home=None):
     """Return current local inventory and the most recently saved results."""
     directory = update_directory(home)
     installations = inventory(home, directory)
     histories = read_histories(directory / "update-status.json")
-    return {"state": "ready", **snapshot(installations, histories, auto_enabled(directory), now or utc_now())}
-
-
-def set_auto(enabled, *, home=None):
-    if type(enabled) is not bool:
-        raise ValueError("更新检查开关必须为布尔值。")
-    with business_write(home):
-        save_json(update_directory(home) / "update-config.json", {"enabled": enabled})
-    return {"state": "ready", "auto_enabled": enabled}
+    return {"state": "ready", **snapshot(installations, histories)}
 
 
 def disabled_check():
@@ -125,27 +99,23 @@ def disabled_check():
 
 
 def check(trigger, *, home=None, clock=None):
-    """Check due or manually requested installations in one shared batch."""
-    if blocked(update_directory(home)):
-        return {**status(home=home), "state": "not_changed"}
-    if trigger not in ("auto", "manual"):
-        raise ValueError("更新检查触发方式必须为 auto 或 manual。")
-    clock = utc_now if clock is None else clock
-    directory = update_directory(home)
-    status_path = directory / "update-status.json"
-    if trigger == "auto" and not auto_enabled(directory):
+    """Check manually requested installations in one shared batch."""
+    if trigger == "auto":
         return disabled_check()
+    if trigger != "manual":
+        raise ValueError("更新检查只支持手动触发。")
+    directory = update_directory(home)
+    if blocked(directory):
+        return {**status(home=home), "state": "not_changed"}
+    clock = utc_now if clock is None else clock
+    status_path = directory / "update-status.json"
 
     # Compare attempts before and after acquiring the lock. A manual request
     # may still have work to do if the other checker only queried some rows.
     observed = read_histories(status_path)
     with check_lock(directory):
-        enabled = auto_enabled(directory)
-        if trigger == "auto" and not enabled:
-            return disabled_check()
         histories = read_histories(status_path)
         installations = inventory(home, directory)
-        now = clock()
         selected = []
         reused = []
         for row in installations:
@@ -153,7 +123,7 @@ def check(trigger, *, home=None, clock=None):
             previous = history_for(row, observed)
             if history.get("last_attempt") != previous.get("last_attempt"):
                 reused.append(row["installation_id"])
-            elif trigger == "manual" or next_check(history, now) <= now:
+            else:
                 selected.append(row)
 
         checked = []
@@ -161,8 +131,7 @@ def check(trigger, *, home=None, clock=None):
             results = query_updates(selected)
             installations = inventory(home, directory)
             fingerprints = {row["installation_id"]: row["fingerprint"] for row in installations}
-            now = clock()
-            completed = timestamp(now)
+            completed = timestamp(clock())
             for result in results:
                 identity = result["installation_id"]
                 checked.append(identity)
@@ -189,7 +158,7 @@ def check(trigger, *, home=None, clock=None):
 
         state = "checked" if checked else "reused" if reused else "waiting"
         return {
-            "state": state, **snapshot(installations, histories, auto_enabled(directory), now),
+            "state": state, **snapshot(installations, histories),
             "checked_installation_ids": checked, "reused_installation_ids": reused,
         }
 
@@ -207,8 +176,10 @@ def main(argv=None):
             result = status(home=args.home)
         elif args.command == "check":
             result = check(args.trigger, home=args.home)
+        elif args.setting == "off":
+            result = disabled_check()
         else:
-            result = set_auto(args.setting == "on", home=args.home)
+            raise ValueError("自动检查更新已停用，请手动检查更新。")
     except SCHEDULE_ERRORS as error:
         result = {"state": "unavailable", "message": str(error)}
     print(json.dumps(result, ensure_ascii=False))

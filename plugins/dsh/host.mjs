@@ -19,7 +19,7 @@ const reportTools = new Set(["read_worklog_report_settings", "save_worklog_repor
 const toolNames = new Set([
   "open_worklog_dashboard", "open_worklog_codex_panel", "read_worklog_codex_handoff",
   "read_worklog_task_sections", "read_worklog_history", "access_worklog_material", "check_worklog_update",
-  "read_worklog_update_status", updateCheckTool, "set_worklog_update_auto",
+  "read_worklog_update_status", updateCheckTool,
   "read_worklog_completion_options", "read_worklog_blocker_options", "mutate_worklog_task",
   "worklog_panel_select", ...reportTools,
   "read_worklog_memory_settings", "save_worklog_memory_settings", memoryTestTool,

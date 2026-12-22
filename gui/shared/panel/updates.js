@@ -3,8 +3,6 @@
   const updatesView = byId("updates-view");
   const backFromUpdates = byId("return-from-updates");
   const runUpdateCheck = byId("run-update-check");
-  const updateAuto = byId("update-auto");
-  const updateAutoControl = byId("update-auto-control");
   const updateFeedback = byId("update-feedback");
   const prepareUpgradeRequest = byId("prepare-upgrade-request");
   const upgradeRequest = byId("upgrade-request");
@@ -28,15 +26,12 @@
   const updateTools = {
     status: "read_worklog_update_status",
     check: "run_worklog_update_check",
-    auto: "set_worklog_update_auto",
   };
   const legacyUpdateTool = "check_worklog_update";
   const updateNames = { product: "workLog 产品", codex: "Codex GUI", cli: "CLI／Skill", dsh: "DSH", opencode: "OpenCode" };
   let updateMode = "";
   let updateRevision = 0;
   let updateBusy = false;
-  let updateAutoEnabled = null;
-  let pendingUpdateAuto = null;
   let updateRows = null;
   let updateMessage = "";
   let updateLookupFailed = false;
@@ -81,11 +76,11 @@
     const pending = rows.some(row => row.status === "pending");
     const latestSuccess = Math.max(0, ...rows.map(row => Date.parse(row.last_success_at) || 0));
     const tone = ready ? "available" : failed ? "failed" : "quiet";
-    const label = ready ? "更新" : "检查版本";
+    const label = "版本与升级";
     checkUpdates.dataset.tone = tone;
     checkUpdates.querySelector("span").textContent = t(label);
     checkUpdates.querySelector("use").setAttribute("href", ready ? "#icon-version-update" : "#icon-version-check");
-    checkUpdates.setAttribute("aria-label", t(failed && !ready ? "检查版本，上次检查失败" : label));
+    checkUpdates.setAttribute("aria-label", t(failed && !ready ? "版本与升级，上次检查失败" : label));
     runUpdateCheck.disabled = updateBusy;
     byId("update-summary").dataset.tone = tone;
     const summarySymbol = {available: "version-update", failed: "blocked", quiet: "version-check"}[tone];
@@ -96,8 +91,6 @@
     const time = byId("update-summary-time");
     time.hidden = !latestSuccess;
     time.textContent = latestSuccess ? t("上次成功检查 {time}").replace("{time}", formatTime(new Date(latestSuccess).toISOString())) : "";
-    updateAuto.checked = (pendingUpdateAuto ?? updateAutoEnabled) === true;
-    updateAuto.disabled = updateBusy || updateAutoEnabled === null;
     const feedback = updateMessage || (ready && failed ? "部分组件的最近一次检查失败。" : "");
     updateFeedback.textContent = t(feedback);
     updateFeedback.hidden = !feedback;
@@ -109,17 +102,15 @@
   }
 
   function acceptUpdateResult(result) {
-    if (typeof result.auto_enabled === "boolean") updateAutoEnabled = result.auto_enabled;
-    if (result.state !== "disabled" && Array.isArray(result.installations)) updateRows = result.installations;
+    if (Array.isArray(result.installations)) updateRows = result.installations;
   }
 
-  async function checkForUpdates(trigger, revision) {
+  async function checkForUpdates(revision) {
     updateMessage = "正在检查更新…";
     renderUpdateStatus();
     const legacy = updateMode === "legacy";
     const result = legacy ? await callTool(legacyUpdateTool, {component: "cli"}, 25_000)
-      : await callTool(updateTools.check, { trigger }, 125_000);
-    // Automatic results may arrive after a user has checked or changed the setting.
+      : await callTool(updateTools.check, { trigger: "manual" }, 125_000);
     if (revision !== updateRevision) return;
     updateLookupFailed = result.state === "unavailable";
     if (legacy && result.state === "ready") {
@@ -130,14 +121,14 @@
       }];
     } else acceptUpdateResult(result);
     updateBusy = false;
-    const failed = result.state !== "disabled" && updateRows?.filter(row => row.status === "failed").length;
+    const failed = updateRows?.filter(row => row.status === "failed").length;
     updateMessage = result.state === "unavailable" ? result.message || "检查更新失败，请重试。"
       : failed ? (failed === updateRows.length ? "所有组件的最近一次检查失败。" : "部分组件的最近一次检查失败。")
-        : trigger === "manual" ? "已检查更新。" : "";
+        : "已检查更新。";
     renderUpdateStatus();
   }
 
-  async function readUpdateStatus(revision, checkDue = false) {
+  async function readUpdateStatus(revision) {
     // A refresh during a user action may read the cache but must not supersede that action.
     if (revision !== null) {
       updateMessage = "正在读取更新状态…";
@@ -150,16 +141,12 @@
     updateBusy = false;
     updateMessage = result.state === "unavailable" ? result.message || "无法读取更新状态，请重试。" : "";
     renderUpdateStatus();
-    if (checkDue && result.state === "ready" && updateAutoEnabled
-        && updateRows?.some(row => Date.parse(row.next_auto_check_at) <= Date.now())) {
-      void checkForUpdates("auto", revision);
-    }
   }
 
   function runManualUpdateCheck() {
     if (!updateMode || updateBusy) return;
     updateBusy = true;
-    void checkForUpdates("manual", ++updateRevision);
+    void checkForUpdates(++updateRevision);
   }
 
   function returnFromUpdates() {
@@ -209,7 +196,6 @@
       updatesView.scrollTop = 0;
       byId("update-heading").focus({ preventScroll: true });
       void readUpdateMemoryReadiness();
-      if (!availableUpdates()) runManualUpdateCheck();
     });
     backFromUpdates.addEventListener("click", returnFromUpdates);
     runUpdateCheck.addEventListener("click", () => {
@@ -228,29 +214,8 @@
         upgradeRequestFeedback.textContent = t("已选中提示词，请手动复制。");
       }
     });
-
-    updateAuto.addEventListener("change", async () => {
-      if (updateMode !== "shared" || updateBusy) return;
-      const enabled = updateAuto.checked;
-      const revision = ++updateRevision;
-      updateBusy = true;
-      pendingUpdateAuto = enabled;
-      updateMessage = "正在保存自动检查设置…";
-      renderUpdateStatus();
-      const result = await callTool(updateTools.auto, { enabled });
-      if (revision !== updateRevision) return;
-      pendingUpdateAuto = null;
-      if (result.state === "ready") {
-        acceptUpdateResult(result);
-        await readUpdateStatus(revision, true);
-      } else {
-        acceptUpdateResult(result);
-        updateBusy = false;
-        updateMessage = result.message || "无法保存自动检查设置，请重试。";
-        renderUpdateStatus();
-      }
-    });
   }
+
   function configureUpdates() {
     const tools = Array.isArray(localeSource.worklogTools) ? localeSource.worklogTools : [];
     const sharedUpdates = document.documentElement.dataset.updateTools === "true"
@@ -258,18 +223,15 @@
     const mode = sharedUpdates ? "shared" : tools.includes(legacyUpdateTool) ? "legacy" : "";
     checkUpdates.hidden = !mode;
     if (!mode) returnFromUpdates();
-    updateAutoControl.hidden = mode !== "shared";
-    byId("update-settings").hidden = mode !== "shared";
     if (mode !== updateMode) {
       updateMode = mode;
       updateRevision += 1;
       updateBusy = false;
-      pendingUpdateAuto = updateAutoEnabled = null;
       updateRows = null;
       updateMessage = "";
       updateLookupFailed = false;
       showUpgradeRequest(false);
-      if (mode === "shared") void readUpdateStatus(updateRevision, true);
+      if (mode === "shared") void readUpdateStatus(updateRevision);
       else renderUpdateStatus();
     } else if (mode) {
       renderUpdateStatus();

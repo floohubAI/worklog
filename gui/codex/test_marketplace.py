@@ -148,6 +148,9 @@ with closing(connect(database, "rw")) as db, db:
                 inventory = request("mcpServerStatus/list", {"threadId": thread}, 3)["data"]
                 mcp = next(item for item in inventory if item.get("pluginId") == PLUGIN)
                 self.assertIn("open_worklog_dashboard", mcp["tools"], mcp)
+                self.assertIn("read_worklog_update_status", mcp["tools"], mcp)
+                self.assertIn("run_worklog_update_check", mcp["tools"], mcp)
+                self.assertNotIn("set_worklog_update_auto", mcp["tools"], mcp)
                 self.assertEqual(mcp["serverInfo"]["version"], version)
                 for surface, name in (("project", "panel"), ("dashboard", "dashboard")):
                     result = request("mcpServer/resource/read", {"threadId": thread, "server": mcp["name"],
@@ -173,11 +176,7 @@ with closing(connect(database, "rw")) as db, db:
                 skill_version = json.loads(version_manifest.read_text(encoding="utf-8"))["version"]
                 self.assertIn(skill_version, [item["installed_version"] for item in update_status["installations"]
                                               if item["component"] == "cli"])
-                self.assertFalse(call("set_worklog_update_auto", 31, {"enabled": False}, frame=side_frame)["auto_enabled"])
-                self.assertEqual(call("run_worklog_update_check", 32, {"trigger": "auto"}, frame=side_frame)["state"], "disabled")
-                saved_settings = call("read_worklog_update_status", 33, frame=side_frame)
-                self.assertFalse(saved_settings["auto_enabled"])
-                self.assertTrue(call("set_worklog_update_auto", 34, {"enabled": True}, frame=side_frame)["auto_enabled"])
+                self.assertNotIn("auto_enabled", update_status)
                 group, = dashboard["projects"]
                 task, = sidebar["tasks"]
                 self.assertEqual(group["tasks"][0]["id"], task["id"])

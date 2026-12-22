@@ -39,8 +39,8 @@
 | Dashboard 与项目侧栏 | [共享页面](../gui/shared/panel/) · [project_panel.py](../gui/shared/project_panel.py) | 页面负责交互和筛选，Python 组装卡片、详情与跨项目统计。 |
 | 面板工具与写入 | [Codex 服务](../gui/codex/worklog-panel/server.py) · [其他宿主桥接](../gui/shared/panel_bridge.py) | 两条路径共用 [工具分发](../gui/shared/panel_tools.py) 和 [任务操作](../gui/shared/task_actions.py)。写入取得项目锁后复核原视图的项目、数据库及失效状态。切换或关闭可先撤销视图。 |
 | 宿主专有接入 | [Codex](../gui/codex/) · [OpenCode](../gui/opencode/) · [DSH](../plugins/dsh/) · [Agy](../gui/agy/) | 先查宿主如何提供会话、工作区和界面入口。 |
-| 日报、周报与后台任务 | [日报](../worklog_daily.py) · [周报](../worklog_weekly.py) · [调度](../worklog_schedule.py) | 日报复用周报模块的项目统计。后台调度也触发更新检查。 |
+| 日报、周报与后台任务 | [日报](../worklog_daily.py) · [周报](../worklog_weekly.py) · [调度](../worklog_schedule.py) | 日报复用周报模块的项目统计。共用的 60 秒后台调度检查日报、周报和记忆整理是否到期。 |
 | 打包配置与交付 | [打包入口](../scripts/worklog_delivery.py) · [两套配置](../scripts/delivery/) · [公共运行文件](../worklog_runtime_files.py) | 公共 CLI／Skill 每批只构建一次。四端和公共组件使用同一批次。宿主打包处理格式和特有依赖，安装清单固定各组件的渠道、版本、源码及文件摘要。第三版清单纳入 Agy，并保留来自同一载荷的独立 ZIP。安装器继续读取第二版清单。新 DSH 包不限定宿主版本，旧清单的 DSH 版本声明仍可读取。 |
 | 初装、全量升级、重装 | [独立安装器](../scripts/install-worklog.py) · [清单读取](../worklog_install_manifest.py) · [宿主配置](../worklog_host_config.py) | 先核对原生登记和选择范围，再核验资源。OpenCode 使用固定版本 npm 登记的旧包可以升级到清单指定的 Git 提交。DSH 链接只能指向同一 profile 的原生虚拟目录。安装互斥和业务写入保护共用 [原锁文件](../worklog_update_guard.py)，后台按原加载状态刷新。Agy 的确认范围、批次、目标配置和启用状态先持久化，使用官方 CLI 回读后才完成登记。 |
-| 软件版本与通知 | [更新检查](../worklog_update.py) · [系统通知](../worklog_update_native.py) · [Panel 更新入口](../gui/shared/panel/updates.js) | 软件升级由独立安装程序执行。Panel 可生成和复制聊天请求。产品版本与组件版本可以不同。 |
+| 软件版本与升级 | [手动更新检查](../worklog_update.py) · [Panel 版本与升级入口](../gui/shared/panel/updates.js) | 版本页读取本机安装和检查历史，用户点击页内按钮时查询安装渠道。Panel 可生成和复制聊天请求，升级由独立安装程序执行。产品版本与组件版本可以不同。 |
 | 项目库备份、升级、恢复 | [CLI](../worklog.py) · [数据库保护](../worklog_upgrade.py) | 使用 `project-migrations` 和 `migrate-project`。逐项目确认，复核身份、数据代次和恢复版本，先验证备份。独立恢复仍要求明确授权。 |

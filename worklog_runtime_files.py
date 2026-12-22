@@ -21,7 +21,6 @@ SCHEDULE_FILES = (
     "worklog_summaries.py",
     "worklog_update.py",
     "worklog_update_guard.py",
-    "worklog_update_native.py",
     "worklog_update_sources.py",
     "worklog_weekly.py",
 )

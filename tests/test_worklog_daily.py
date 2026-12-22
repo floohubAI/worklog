@@ -225,12 +225,10 @@ class DailyTests(unittest.TestCase):
         # A loop in a registered path raises RuntimeError from Path.resolve on Python 3.9.
         (self.home / "missing").symlink_to("missing")
         weekly.save_json(self.config, {"weeklySnapshot": old_weekly})
-        with patch.object(schedule, "installed_states", return_value=[True]), patch(
-            "worklog_update.check", return_value={"state": "disabled"},
-        ) as update_check:
+        with patch.object(schedule, "installed_states", return_value=[True]):
             background = schedule.run_background(home=self.home, now=now)
             self.assertEqual(background, {
-                "state": "disabled", "daily": {"state": "saved", "saved": 7}, "updates": {"state": "disabled"},
+                "state": "disabled", "daily": {"state": "saved", "saved": 7},
             })
             self.assertEqual(self.view(now)["latest"]["missingProjects"][0]["id"], "missing")
             weekly.save_json(self.config, {"weeklySnapshot": {"enabled": "invalid"}})
@@ -244,8 +242,6 @@ class DailyTests(unittest.TestCase):
             background = schedule.run_background(home=self.home, now=now + timedelta(days=2))
             self.assertEqual(background["state"], "waiting")
             self.assertEqual(background["daily"]["state"], "unavailable")
-            self.assertEqual(background["updates"]["state"], "disabled")
-        self.assertEqual(update_check.call_count, 3)
 
     def test_unreadable_snapshot_and_linked_report_config_can_recover(self):
         target = self.home / "shared-report-settings.json"

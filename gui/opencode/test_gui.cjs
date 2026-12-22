@@ -230,8 +230,7 @@ test("Dashboard iframe 的设置请求携带主进程签发的绑定", async () 
 
 test("两个面板公开相同的更新工具，聊天切换仍使用原面板", async () => {
   const operations = [
-    ["read_worklog_update_status", {}], ["run_worklog_update_check", { trigger: "auto" }],
-    ["run_worklog_update_check", { trigger: "manual" }], ["set_worklog_update_auto", { enabled: false }],
+    ["read_worklog_update_status", {}], ["run_worklog_update_check", { trigger: "manual" }],
   ];
   for (const surface of ["dashboard", "project"]) {
     const host = setup();
@@ -248,6 +247,7 @@ test("两个面板公开相同的更新工具，聊天切换仍使用原面板",
     }
     host.send(frame, initialize);
     const tools = frame.contentWindow.messages[0].result.hostContext.worklogTools;
+    assert.ok(!tools.includes("set_worklog_update_auto"));
     for (const [index, [name, args]] of operations.entries()) {
       assert.ok(tools.includes(name));
       host.send(frame, { id: index + 2, method: "tools/call", params: { name, arguments: args } });
@@ -285,7 +285,6 @@ test("更新检查及合成测试各自使用较长的 Python 调用时限", asy
     (request, { timeout }) => observed.push([request.name, timeout]));
   const { hostViewId } = JSON.parse(await backend.load(opening("dashboard")));
   for (const [name, args] of [
-    ["run_worklog_update_check", { trigger: "auto" }],
     ["run_worklog_update_check", { trigger: "manual" }],
     ["test_worklog_memory_backend", { selection: { backend: "codex", model: null } }],
     ["read_worklog_update_status", {}], ["open_worklog_dashboard", {}], ["check_worklog_update", { component: "cli" }],
@@ -293,7 +292,7 @@ test("更新检查及合成测试各自使用较长的 Python 调用时限", asy
     await backend.call(JSON.stringify({ surface: "dashboard", hostViewId, name, arguments: args }));
   }
   assert.deepEqual(observed, [
-    ["run_worklog_update_check", 120_000], ["run_worklog_update_check", 120_000],
+    ["run_worklog_update_check", 120_000],
     ["test_worklog_memory_backend", 330_000], ["read_worklog_update_status", 30_000], ["open_worklog_dashboard", 30_000], ["check_worklog_update", 30_000],
   ]);
 });

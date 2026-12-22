@@ -301,9 +301,7 @@ class ProjectPanelTests(unittest.TestCase):
                 read.assert_not_called()
 
     def test_shared_update_tools_are_app_only_and_global_or_thread_bound(self):
-        status, check, setting = (
-            "read_worklog_update_status", "run_worklog_update_check", "set_worklog_update_auto",
-        )
+        status, check = "read_worklog_update_status", "run_worklog_update_check"
         global_panel, thread_panel = {}, {}
         thread = {"threadId": "chat-a"}
         global_frame = self.open_frame(global_panel, surface="dashboard", thread=None)
@@ -320,26 +318,26 @@ class ProjectPanelTests(unittest.TestCase):
         toc = respond({"id": 1, "method": "tools/list"}, global_panel)["result"]["tools"]
         advertised = {tool["name"]: tool for tool in toc}
         self.assertNotIn("open_worklog_update_detail", advertised)
-        for name in (status, check, setting, "check_worklog_update"):
+        self.assertNotIn("set_worklog_update_auto", advertised)
+        self.assertEqual(advertised[check]["inputSchema"]["properties"]["trigger"]["enum"], ["manual"])
+        for name in (status, check, "check_worklog_update"):
             self.assertEqual(advertised[name]["_meta"]["ui"]["visibility"], ["app"])
             self.assertFalse(advertised[name]["inputSchema"]["additionalProperties"])
-        snapshot = {"state": "ready", "auto_enabled": False, "installations": [{
+        snapshot = {"state": "ready", "installations": [{
             "installation_id": "dsh:fixture", "component": "dsh", "installed_version": "1.0.0",
             "fingerprint": "private", "evidence": {"installed_path": "/synthetic/private"},
             "target": {"version": "2.0.0", "asset_url": "https://example.invalid/private"},
             "status": "failed", "message": "查询安装渠道失败（HTTP 503）。",
             "last_success": {"at": "2026-12-01T00:00:00Z", "status": "update_available", "id": "private"},
-            "next_auto_check_at": "2026-12-02T00:30:00Z",
         }]}
         with patch("panel_tools.worklog_update.status", return_value=snapshot) as read, \
                 patch("panel_tools.worklog_update.check", side_effect=[
                     {**snapshot, "state": "checked"}, OSError("Cannot read /synthetic/private"),
-                ]) as run, patch("panel_tools.worklog_update.set_auto",
-                                 return_value={"state": "ready", "auto_enabled": True}) as save:
+                ]) as run:
             global_status = call(global_panel, status, {})
             self.assertEqual(call(thread_panel, status, {}, thread), global_status)
             self.assertEqual(call(global_panel, check, {"trigger": "manual"})["state"], "checked")
-            failed = call(thread_panel, check, {"trigger": "auto"}, thread)
+            failed = call(thread_panel, check, {"trigger": "manual"}, thread)
             self.assertEqual(failed["code"], "update_unavailable")
             self.assertEqual(failed["installations"], global_status["installations"])
             self.assertNotIn("private", json.dumps(failed))
@@ -348,24 +346,23 @@ class ProjectPanelTests(unittest.TestCase):
                 "installation_id": "dsh:fixture", "component": "dsh", "installed_version": "1.0.0",
                 "target_version": "2.0.0", "status": "failed", "message": "查询安装渠道失败（HTTP 503）。",
                 "last_success_at": "2026-12-01T00:00:00Z", "last_success_status": "update_available",
-                "next_auto_check_at": "2026-12-02T00:30:00Z",
             })
-            self.assertTrue(call(thread_panel, setting, {"enabled": True}, thread)["auto_enabled"])
-            for name, args in ((status, {"path": "/synthetic"}), (check, {"trigger": "auto", "home": "/synthetic"}),
-                               (setting, {"enabled": 1}), (setting, {"enabled": "true"})):
+            for name, args in ((status, {"path": "/synthetic"}), (check, {"trigger": "auto"}),
+                               ("set_worklog_update_auto", {"enabled": True})):
                 self.assertEqual(call(global_panel, name, args)["code"], -32602)
             self.assertEqual(read.call_count, 3)
-            self.assertEqual([args.args for args in run.call_args_list], [("manual",), ("auto",)])
-            save.assert_called_once_with(True)
+            self.assertEqual([args.args for args in run.call_args_list], [("manual",), ("manual",)])
 
     def test_stdio_delivers_status_and_tasks_while_both_check_workers_wait(self):
-        entered = {trigger: Event() for trigger in ("auto", "manual")}
+        started = [Event(), Event()]
+        entered = iter(started)
         sent = {request_id: Event() for request_id in (3, 4)}
         release = Event()
-        snapshot = {"state": "ready", "auto_enabled": True, "installations": []}
+        snapshot = {"state": "ready", "installations": []}
 
         def suspended_check(trigger):
-            entered[trigger].set()
+            self.assertEqual(trigger, "manual")
+            next(entered).set()
             self.assertTrue(release.wait(10), "test did not release the suspended query")
             return {**snapshot, "state": "checked"}
 
@@ -379,9 +376,9 @@ class ProjectPanelTests(unittest.TestCase):
         def requests():
             try:
                 yield request(0, "worklog_panel_open", {"surface": "project"})
-                yield request(1, "run_worklog_update_check", {"trigger": "auto"})
+                yield request(1, "run_worklog_update_check", {"trigger": "manual"})
                 yield request(2, "run_worklog_update_check", {"trigger": "manual"})
-                for event in entered.values():
+                for event in started:
                     self.assertTrue(event.wait(5), "check workers did not enter controlled calls")
                 yield request(3, "read_worklog_update_status", {})
                 yield request(4, "open_worklog_codex_panel", {})

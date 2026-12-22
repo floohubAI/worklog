@@ -141,7 +141,6 @@ async function withRealPanel(executablePath, run) {
     const write = (project, command, fields) => cli(project, [command], {
       ...project.identity, operation_id: randomUUID(), ...fields,
     }).result;
-    python([join(scripts, "worklog_update.py"), "set-auto", "off", "--home", home]);
     const lockTrace = {active:false, path:join(home, "project-lock-attempt")};
     const handlers = backend(home, env, lockTrace);
     async function holdProjectLock(project) {

@@ -50,7 +50,7 @@
     <button type="button" id="refresh" class="text-button" aria-label="刷新任务列表" disabled>
       <svg class="icon" aria-hidden="true"><use href="#icon-refresh"/></svg>刷新
     </button>
-    <button type="button" id="check-updates" class="text-button" aria-controls="updates-view" hidden><svg class="icon" aria-hidden="true"><use href="#icon-version-check"/></svg><span>检查版本</span></button>
+    <button type="button" id="check-updates" class="text-button" aria-controls="updates-view" hidden><svg class="icon" aria-hidden="true"><use href="#icon-version-check"/></svg><span>版本与升级</span></button>
   </div>
 </header>
 <section id="updates-view" aria-labelledby="update-heading" hidden>
@@ -92,15 +92,6 @@
     <p class="meta" role="status"></p>
     <ul></ul>
   </section>
-  <details class="secondary-disclosure" id="update-settings" hidden>
-    <summary><svg class="icon" aria-hidden="true"><use href="#icon-memory-settings"/></svg><span>更新设置</span><svg class="icon secondary-chevron" aria-hidden="true"><use href="#icon-chevron"/></svg></summary>
-    <div class="secondary-disclosure-body">
-      <label id="update-auto-control" class="preference-row">
-        <span>自动检查更新</span>
-        <span class="preference-switch"><input type="checkbox" id="update-auto" role="switch" disabled><span aria-hidden="true"></span></span>
-      </label>
-    </div>
-  </details>
 </section>
 <main id="workspace">
   <p id="refresh-status" class="meta" role="status"></p>

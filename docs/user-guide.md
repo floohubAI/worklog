@@ -4,7 +4,7 @@ workLog 在项目里保存任务、待办、进展和交接记录。你可以在
 
 已发布版本包括 **CLI／Skill v0.10.3**、**Codex GUI 0.7.3**、**DSH 插件 0.5.0** 和 **OpenCode GUI 0.5.0**。Agy 0.1.3 的安装与卸载见专门的[安装说明](../gui/agy/INSTALL.md)。对应的 GUI 使用 schema 5，CLI 同时支持 schema 4 和 5。公开只读协议沿用 2.0。统一安装和新版面板更新步骤只适用于包含清单和统一安装程序的交付包。
 
-当前正式版为 [v1.1.0](https://github.com/floohubAI/worklog/releases/tag/v1.1.0)。安装新版或从旧版升级，请下载[统一交付 ZIP](https://github.com/floohubAI/worklog/releases/download/v1.1.0/worklog-v1.1.0.zip)和 [SHA-256 校验文件](https://github.com/floohubAI/worklog/releases/download/v1.1.0/SHA256SUMS)，并使用[统一安装、升级和重装指南](../UPGRADE.md)。本页的组件安装命令适用于上文所列旧版本。
+当前正式版为 [v1.1.1](https://github.com/floohubAI/worklog/releases/tag/v1.1.1)。安装新版或从旧版升级，请下载[统一交付 ZIP](https://github.com/floohubAI/worklog/releases/download/v1.1.1/worklog-v1.1.1.zip)和 [SHA-256 校验文件](https://github.com/floohubAI/worklog/releases/download/v1.1.1/SHA256SUMS)，并使用[统一安装、升级和重装指南](../UPGRADE.md)。本页的组件安装命令适用于上文所列旧版本。
 
 ## 1. 安装
 
@@ -271,9 +271,9 @@ python3 -B "$CLI" projects list
 
 下列界面适用于采用统一安装入口的版本。已发布版的更新方式可查 [v0.10.3 指南](https://github.com/floohubAI/worklog/blob/v0.10.3/docs/user-guide.md#6-检查更新与升级)。
 
-1. 在 Dashboard 或项目侧栏点「检查版本」。在「已安装版本」中查看当前版本、目标版本、状态和上次成功检查时间。
-2. 点「发起升级请求」，复制完整指令到加载了 workLog Skill 的聊天中。Agent 会核对目标发布说明和全量安装范围，说明需要退出的宿主，等你明确确认。退出宿主后可在独立终端运行目标包的安装程序。
-3. 在「更新设置」中可切换「自动检查更新」，两处面板和 macOS 后台共用该开关。macOS 会按通知设置显示新版提醒。收到提醒后可在任一已安装面板查看版本并发起升级请求。系统权限或专注模式可能隐藏提醒，面板仍显示保存的检查结果。 [macOS 通知机制](https://developer.apple.com/library/archive/documentation/LanguagesUtilities/Conceptual/MacAutomationScriptingGuide/DisplayNotifications.html)
+1. 在 Dashboard 或项目侧栏点「版本与升级」。页面读取本机安装和已有的检查结果。
+2. 点页内「检查版本」查询各组件的安装渠道，再在「已安装版本」中查看当前版本、目标版本、状态和上次成功检查时间。
+3. 点「发起升级请求」，复制完整指令到加载了 workLog Skill 的聊天中。Agent 会核对目标发布说明和全量安装范围，说明需要退出的宿主，等你明确确认。退出宿主后可在独立终端运行目标包的安装程序。
 
 ### 从聊天或终端检查并手动升级
 

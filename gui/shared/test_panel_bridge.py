@@ -543,48 +543,39 @@ print(json.dumps(call(json.load(sys.stdin))))
                     self.assertEqual(self.bridge(client, surface, "access_worklog_material", args, project)["code"],
                                      "material_invalid_action")
 
-    def test_packaged_update_tools_share_settings_and_strict_arguments_across_clients_and_surfaces(self):
-        status, check, setting = (
-            "read_worklog_update_status", "run_worklog_update_check", "set_worklog_update_auto",
-        )
-        detail = "open_worklog_update_detail"
+    def test_packaged_update_tools_share_manual_results_across_clients_and_surfaces(self):
+        status, check = "read_worklog_update_status", "run_worklog_update_check"
         # A local CLI without Skill metadata is discovered as an unknown channel.
         # Manual checks can classify it without querying a live release.
         (self.scripts.parent / "SKILL.md").unlink()
         initial = self.ready(self.bridge("dsh", "dashboard", status, {}))
-        self.assertTrue(initial["auto_enabled"])
         row, = initial["installations"]
         self.assertEqual((row["component"], row["status"]), ("cli", "pending"))
         version = json.loads((self.scripts / "release-version.json").read_text())["version"]
         self.assertEqual(row["installed_version"], version)
-        self.assertIsNotNone(row["next_auto_check_at"])
+        self.assertNotIn("auto_enabled", initial)
+        self.assertNotIn("next_auto_check_at", row)
         self.assertNotIn("evidence", row)
         self.assertNotIn(str(self.home), json.dumps(initial))
-
-        self.assertFalse(self.ready(self.bridge("dsh", "project", setting, {"enabled": False}, self.a))["auto_enabled"])
-        self.assertEqual(self.bridge("opencode", "dashboard", check, {"trigger": "auto"})["state"], "disabled")
-        manual = self.bridge("opencode", "project", check, {"trigger": "manual"}, self.b)
-        self.assertEqual((manual["state"], manual["auto_enabled"]), ("checked", False))
-        checked, = manual["installations"]
-        self.assertEqual((checked["installation_id"], checked["status"]), (row["installation_id"], "manual"))
-        self.assertIsNotNone(checked["last_success_at"])
-        self.assertEqual(checked["last_success_status"], "manual")
-        self.assertIsNone(checked["next_auto_check_at"])
-        self.assertEqual(self.ready(self.bridge("dsh", "dashboard", status, {}))["installations"], [checked])
 
         for client, surface, project in (("dsh", "project", self.a), ("opencode", "dashboard", None)):
             for name, args in (
                 (status, None), (status, {"directory": str(self.home)}), (check, {}), (check, {"trigger": "weekly"}),
-                (check, {"trigger": "manual", "path": str(self.home)}), (setting, {"enabled": 1}),
-                (setting, {"enabled": "false"}), (setting, {"enabled": True, "projectId": "local"}),
-                (detail, {}),
+                (check, {"trigger": "auto"}), (check, {"trigger": "manual", "path": str(self.home)}),
+                ("set_worklog_update_auto", {"enabled": True}), ("open_worklog_update_detail", {}),
             ):
                 with self.subTest(client=client, surface=surface, name=name, args=args):
                     self.assertEqual(self.bridge(client, surface, name, args, project)["code"], "invalid_input")
-        self.assertTrue(self.ready(self.bridge("opencode", "dashboard", setting, {"enabled": True}))["auto_enabled"])
-        after = self.ready(self.bridge("dsh", "project", status, {}, self.a))
-        self.assertTrue(after["auto_enabled"])
-        self.assertEqual(after["installations"][0]["last_success_at"], checked["last_success_at"])
+        self.assertEqual(self.ready(self.bridge("dsh", "dashboard", status, {})), initial)
+
+        manual = self.bridge("opencode", "project", check, {"trigger": "manual"}, self.b)
+        self.assertEqual(manual["state"], "checked")
+        checked, = manual["installations"]
+        self.assertEqual((checked["installation_id"], checked["status"]), (row["installation_id"], "manual"))
+        self.assertIsNotNone(checked["last_success_at"])
+        self.assertEqual(checked["last_success_status"], "manual")
+        self.assertEqual(self.ready(self.bridge("dsh", "dashboard", status, {}))["installations"], [checked])
+
 
 if __name__ == "__main__":
     unittest.main()

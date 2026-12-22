@@ -71,11 +71,7 @@ UPDATE_STATUS = app_tool(
 )
 UPDATE_CHECK = app_tool(
     "run_worklog_update_check", "检查 workLog 更新", "通过本机共用检查服务检查更新。",
-    {"trigger": {"type": "string", "enum": ["auto", "manual"]}}, open_world=True, write=True,
-)
-UPDATE_AUTO = app_tool(
-    "set_worklog_update_auto", "设置 workLog 自动检查更新", "设置本机共用的更新检查开关。",
-    {"enabled": {"type": "boolean"}}, write=True,
+    {"trigger": {"type": "string", "enum": ["manual"]}}, open_world=True, write=True,
 )
 REPORT_GROUP = {"type": "string", "enum": list(REPORT_DEFAULTS)}
 REPORT_READ = app_tool(
@@ -144,7 +140,7 @@ TASK_TOOLS = {tool["name"]: tool for tool in (HANDOFF, SECTIONS, HISTORY, MATERI
 for task_tool in TASK_TOOLS.values():
     task_tool["inputSchema"]["properties"]["taskViewId"] = IDENTIFIER
 
-UPDATE_TOOLS = {tool["name"]: tool for tool in (UPDATE_STATUS, UPDATE_CHECK, UPDATE_AUTO)}
+UPDATE_TOOLS = {tool["name"]: tool for tool in (UPDATE_STATUS, UPDATE_CHECK)}
 
 
 def memory_panel_readiness():
@@ -284,15 +280,12 @@ def update_panel_snapshot(result):
             "message": message,
             "last_success_at": success.get("at"),
             "last_success_status": success.get("status"),
-            "next_auto_check_at": row["next_auto_check_at"],
         })
-    return {"state": result["state"], "auto_enabled": result["auto_enabled"], "installations": rows}
+    return {"state": result["state"], "installations": rows}
 
 
 def run_update_tool(tool, arguments):
     try:
-        if tool is UPDATE_AUTO:
-            return worklog_update.set_auto(arguments["enabled"])
         result = worklog_update.check(arguments["trigger"]) if tool is UPDATE_CHECK else worklog_update.status()
         return update_panel_snapshot(result)
     except SCHEDULE_ERRORS:
@@ -300,7 +293,6 @@ def run_update_tool(tool, arguments):
         messages = {
             UPDATE_STATUS["name"]: "无法读取更新状态，请重试。",
             UPDATE_CHECK["name"]: "检查更新失败，请重试。",
-            UPDATE_AUTO["name"]: "无法保存自动检查设置，请重试。",
         }
         current = {}
         if tool is UPDATE_CHECK:
