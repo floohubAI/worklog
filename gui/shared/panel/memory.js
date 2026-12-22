@@ -105,9 +105,12 @@
   }
 
   function projectOverviewButton(project) {
-    const action = button(t("项目概览"));
-    action.classList.add("project-overview-action");
+    const label = t("项目概览");
+    const action = button("", "icon-button project-overview-action");
+    action.setAttribute("aria-label", label);
+    action.title = label;
     action.setAttribute("aria-haspopup", "dialog");
+    action.append(icon("memory-overview"));
     action.addEventListener("click", () => openMemoryOverview(project));
     return action;
   }

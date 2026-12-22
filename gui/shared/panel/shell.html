@@ -35,15 +35,17 @@
   <symbol id="icon-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></symbol>
   <symbol id="icon-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
   <symbol id="icon-resume" viewBox="0 0 24 24"><path d="M7 17 17 7M7 7h10v10"/></symbol>
+  <symbol id="icon-memory-overview" viewBox="0 0 24 24"><path d="M12 6.2C9.3 4.2 5.7 4 2.2 5.1v13.3c3.5-1.1 7.1-.9 9.8 1.1 2.7-2 6.3-2.2 9.8-1.1V5.1C18.3 4 14.7 4.2 12 6.2Z"/><path d="M12 6.2v13.3M5.4 8.9q1.9-.3 3.6.4m-3.6 3q1.9-.3 3.6.4"/></symbol>
+  <symbol id="icon-memory-settings" viewBox="0 0 24 24"><path d="M4 6h5m4 0h7M4 12h10m4 0h2M4 18h3m4 0h9M9 4v4m9 2v4m-7 2v4"/></symbol>
 </svg>
 <header class="project-header">
   <span class="wordmark">workLog</span>
   <span id="project-name" tabindex="-1" hidden></span>
   <label id="sidebar-project-picker" hidden><span>项目</span> <select id="sidebar-project" aria-label="选择项目"></select></label>
   <div class="header-actions" id="workspace-actions">
-    <button type="button" id="open-project-overview" class="text-button" aria-haspopup="dialog" hidden>项目概览</button>
-    <button type="button" id="open-global-overview" class="text-button" aria-haspopup="dialog" hidden>全局概览</button>
-    <button type="button" id="open-memory-settings" class="text-button" aria-haspopup="dialog">记忆设置</button>
+    <button type="button" id="open-project-overview" class="icon-button" aria-haspopup="dialog" aria-label="项目概览" title="项目概览" hidden><svg class="icon" aria-hidden="true"><use href="#icon-memory-overview"/></svg></button>
+    <button type="button" id="open-global-overview" class="icon-button" aria-haspopup="dialog" aria-label="全局概览" title="全局概览" hidden><svg class="icon" aria-hidden="true"><use href="#icon-memory-overview"/></svg></button>
+    <button type="button" id="open-memory-settings" class="icon-button" aria-haspopup="dialog" aria-label="记忆设置" title="记忆设置"><svg class="icon" aria-hidden="true"><use href="#icon-memory-settings"/></svg></button>
     <button type="button" id="refresh" class="text-button" aria-label="刷新任务列表" disabled>
       <svg class="icon" aria-hidden="true"><use href="#icon-refresh"/></svg>刷新
     </button>
@@ -305,7 +307,7 @@
   <p id="memory-overview-time" class="meta" hidden></p>
   <div id="memory-overview-body" class="memory-overview-body" hidden></div>
   <div class="modal-actions">
-    <button id="memory-overview-settings" type="button" class="action-button">记忆设置</button>
+    <button id="memory-overview-settings" type="button" class="icon-button" aria-haspopup="dialog" aria-label="记忆设置" title="记忆设置"><svg class="icon" aria-hidden="true"><use href="#icon-memory-settings"/></svg></button>
     <button id="memory-overview-close" type="button" class="action-button">关闭</button>
   </div>
 </dialog>

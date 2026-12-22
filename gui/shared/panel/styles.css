@@ -68,7 +68,7 @@
     max-width: min(32ch, 45%);
   }
   #sidebar-project { max-width: 100%; }
-  .header-actions { margin-inline-start: auto; display: flex; gap: 7px; flex-wrap: wrap; }
+  .header-actions { margin-inline-start: auto; display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
   [data-surface="project"] #project-picker { display: none; }
   main { padding: 12px var(--gutter); }
   [data-surface="dashboard"] main { max-width: 1060px; margin-inline: auto; }
@@ -508,6 +508,7 @@
   .dashboard-table th { text-align: left; font-weight: 550; }
   .dashboard-table th:not(:first-child), .dashboard-table td { text-align: right; }
   .dashboard-table button { text-align: inherit; padding: 3px 5px; }
+  .dashboard-table .project-overview-action { padding: 0; vertical-align: middle; }
   .dashboard-table td button { font-variant-numeric: tabular-nums; min-width: 2.5ch; }
   .dashboard-table .dashboard-unavailable { text-align: left; font-size: 12px; }
   .dashboard-table .dashboard-total th, .dashboard-table .dashboard-total td { border-bottom: 0; font-weight: 650; }

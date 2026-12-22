@@ -53,12 +53,23 @@ const overview = frame => frame.locator("#memory-overview");
 const waitText = (element, value, options) => element.getByText(value, {exact: true}).waitFor(options);
 const sha = path => createHash("sha256").update(readFileSync(path)).digest("hex");
 
+async function assertMemoryIcon(button, label, symbol) {
+  await button.waitFor();
+  assert.equal((await button.textContent()).trim(), "");
+  assert.equal(await button.getAttribute("aria-label"), label);
+  assert.equal(await button.getAttribute("title"), label);
+  assert.equal(await button.locator('svg[aria-hidden="true"] use').getAttribute("href"), "#icon-" + symbol);
+}
+
 withRealPanel(chromium, async h => {
   const [alpha, beta] = h.projects;
   for (const project of h.projects) h.write(project, "task-create", {title: "Bound project sample"});
   const {frame: board} = await h.open("dashboard");
+  await assertMemoryIcon(board.locator("#open-global-overview"), "全局概览", "memory-overview");
+  await assertMemoryIcon(board.locator("#open-memory-settings"), "记忆设置", "memory-settings");
   await board.locator("#open-global-overview").click();
   await waitText(overview(board), "尚未启用 Codex CLI 后台");
+  await assertMemoryIcon(board.locator("#memory-overview-settings"), "记忆设置", "memory-settings");
   await board.locator("#memory-overview-close").click();
 
   seed(h, alpha, beta);
@@ -68,6 +79,9 @@ withRealPanel(chromium, async h => {
   await board.locator("#refresh:enabled").waitFor();
   const {page: sidebarPage, frame: side} = await h.open("project");
   const alphaRow = board.locator("#dashboard-project-rows tr").filter({hasText: alpha.path});
+  await assertMemoryIcon(alphaRow.locator(".project-overview-action"), "项目概览", "memory-overview");
+  await assertMemoryIcon(side.locator("#open-project-overview"), "项目概览", "memory-overview");
+  await assertMemoryIcon(side.locator("#open-memory-settings"), "记忆设置", "memory-settings");
   await alphaRow.getByRole("button", {name: "项目概览", exact: true}).click();
   await waitText(overview(board), "Alpha verified themes");
   await waitText(overview(board), "首次整理 · 根据任务标题归纳");
