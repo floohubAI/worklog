@@ -53,6 +53,8 @@
     const empty = allProjects.length === 0;
     workbench.hidden = workbench.hidden || empty;
     emptyWorklog.hidden = !empty || Boolean(report);
+    if (tab !== dashboardTabs[0] || (empty && overviewRow)) closeMemoryOverview();
+    syncGlobalOverviewButton();
     if (tab === dashboardTabs[0] && !empty) renderWorkbench();
     else if (tab === dashboardTabs[1]) {
       renderList(targetTask);
@@ -93,11 +95,12 @@
     const rows = allProjects.map(project => {
       const row = element("tr");
       const name = element("th");
+      const label = element("span", "", "dashboard-project-label");
       name.scope = "row";
+      name.append(label);
       row.append(name);
       if (project.state !== "ready") {
-        name.textContent = projectLabel(project);
-        name.append(projectOverviewButton(project));
+        label.append(element("span", projectLabel(project)), projectOverviewButton(project));
         const note = element("td", panelMessage(project) || "—", "dashboard-unavailable meta");
         note.colSpan = statistics.length;
         row.append(note);
@@ -105,7 +108,7 @@
       }
       const link = button(projectLabel(project));
       link.addEventListener("click", () => openDashboardProject(project, "active"));
-      name.append(link, projectOverviewButton(project));
+      label.append(link, projectOverviewButton(project));
       const counts = project.counts || Object.fromEntries(statistics.map(([key]) => [
         key, [...project.tasks, ...(project.archivedCompleted || [])].filter(task => dashboardCategory(task) === key).length,
       ]));
@@ -121,7 +124,9 @@
       }
       return row;
     });
+    const triggerHadFocus = overviewTarget?.trigger === document.activeElement;
     byId("dashboard-project-rows").replaceChildren(...rows);
+    restoreWorkbenchOverview(rows, triggerHadFocus);
     const footer = element("tr", "", "dashboard-total");
     const all = element("th", t("所有项目合计"));
     all.scope = "row";

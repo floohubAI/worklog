@@ -1,5 +1,6 @@
 """Shared workLog panel tool definitions and dispatch."""
 
+from pathlib import Path
 import re
 
 import worklog_update
@@ -100,6 +101,10 @@ MEMORY_PROJECT = app_tool(
     "read_worklog_project_overview", "读取项目概览", "读取当前视图已核实的项目概览。", {}, project=True,
 )
 MEMORY_TOOLS = {tool["name"]: tool for tool in (MEMORY_SETTINGS, MEMORY_SAVE, MEMORY_GLOBAL, MEMORY_PROJECT)}
+MEMORY_FAILURE_CODES = {
+    "memory_auth_failed", "memory_backend_timeout", "memory_context_too_large",
+    "memory_backend_config", "memory_capacity_exceeded",
+}
 
 
 def valid_arguments(tool, arguments):
@@ -127,6 +132,22 @@ for task_tool in TASK_TOOLS.values():
     task_tool["inputSchema"]["properties"]["taskViewId"] = IDENTIFIER
 
 UPDATE_TOOLS = {tool["name"]: tool for tool in (UPDATE_STATUS, UPDATE_CHECK, UPDATE_AUTO)}
+
+
+def memory_panel_readiness():
+    from worklog_memory import memory_projects
+
+    try:
+        projects = memory_projects()
+    except READ_ERRORS:
+        return None
+    return {
+        "ready": sum(project["status"] == "ready" for project in projects),
+        "skipped": [
+            {"name": project["name"] or Path(project["path"]).name, "status": project["status"]}
+            for project in projects if project["status"] != "ready"
+        ],
+    }
 
 
 def run_memory_tool(tool, arguments, source):
@@ -162,20 +183,28 @@ def run_memory_tool(tool, arguments, source):
     except WorklogError as error:
         raise PanelError(str(error), error.code) from None
 
-    read_panel_view(source)
     if tool in (MEMORY_SETTINGS, MEMORY_SAVE):
         fields = ("enabled", "confirmed", "interval_hours", "status", "reason", "backend",
                   "backend_available", "automatic_schedule", "next_check_at")
-        return {"state": "ready", "settings": {key: settings.get(key) for key in fields}}
+        data = {"state": "ready", "settings": {key: settings.get(key) for key in fields}}
+        if tool is MEMORY_SETTINGS:
+            data["readiness"] = memory_panel_readiness()
+        read_panel_view(source)
+        return data
 
+    read_panel_view(source)
     status = memory.get("status", "missing") if settings["enabled"] else "disabled"
     last = settings.get("last_run") or {}
     outcome = next((item for item in last.get("projects", ()) if item["project_id"] == project["project_id"]), {}) \
         if project else last.get("global") or {}
     failure = outcome.get("status") == "failed"
+    reason = outcome.get("reason") if failure else None
+    code = reason.get("code") if isinstance(reason, dict) else None
     return {
         "state": "ready", "project": project, "memoryStatus": status,
         "backendStatus": settings["status"], "failed": failure,
+        "backendReason": settings.get("reason"),
+        "failureCode": code if isinstance(code, str) and code in MEMORY_FAILURE_CODES else None,
         "kind": memory.get("kind") if status == "available" else None,
         "overview": overview if status == "available" else None,
         "updatedAt": memory.get("updated_at") if status == "available" else None,

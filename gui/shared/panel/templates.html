@@ -151,11 +151,13 @@
 </template>
 <template id="update-template">
   <section class="update-component">
-    <h2 class="update-name"></h2>
+    <header class="update-component-heading">
+      <h2 class="update-name"></h2>
+      <p class="update-status"></p>
+    </header>
     <dl>
       <div><dt>当前使用版本</dt><dd class="installed-version"></dd></div>
       <div><dt>目标版本</dt><dd class="target-version"></dd></div>
-      <div><dt>更新状态</dt><dd class="update-status"></dd></div>
       <div><dt>最近一次成功检查</dt><dd><time class="update-success"></time></dd></div>
       <div class="update-previous" hidden><dt>上次成功结果</dt><dd></dd></div>
     </dl>

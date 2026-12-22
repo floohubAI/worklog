@@ -1,7 +1,9 @@
   function showUnavailable(result) {
+    closeMemoryOverview();
     tasksView.hidden = true;
     hideReportSettings();
     dashboardNav.hidden = workbench.hidden = true;
+    if (dashboard) syncGlobalOverviewButton();
     for (const kind of reportTabs.values()) byId("dashboard-" + kind).hidden = true;
     if (!dashboard) projectName.hidden = true;
     retryProject.hidden = dashboard;
@@ -89,6 +91,7 @@
       }
       projectOptions(projectFilter, allProjects, t("全部项目"), listState.project);
     } else {
+      if (overviewTarget && !sameOverviewProject(overviewTarget.project, result)) closeMemoryOverview();
       projectName.textContent = result.path ? result.projectName + " · " + result.path : result.projectName;
       projectName.title = result.path || "";
       projectName.hidden = false;

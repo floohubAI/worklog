@@ -41,9 +41,11 @@
   let updateMessage = "";
   let updateLookupFailed = false;
   let updateReturn = null;
+  let updateMemoryRequest = 0;
 
   function createUpdateRow(installation) {
     const row = updateTemplate.content.firstElementChild.cloneNode(true);
+    row.dataset.updateStatus = installation.status;
     const find = (selector) => row.querySelector(selector);
     find(".update-name").textContent = t(updateNames[installation.component] || installation.component);
     find(".installed-version").textContent = installation.installed_version || t("无法确认版本");
@@ -86,6 +88,8 @@
     checkUpdates.setAttribute("aria-label", t(failed && !ready ? "检查版本，上次检查失败" : label));
     runUpdateCheck.disabled = updateBusy;
     byId("update-summary").dataset.tone = tone;
+    const summarySymbol = {available: "version-update", failed: "blocked", quiet: "version-check"}[tone];
+    byId("update-summary-icon").setAttribute("href", "#icon-" + summarySymbol);
     byId("update-summary-label").textContent = ready ? t("{count} 项可更新").replace("{count}", ready)
       : t(failed ? "检查失败" : needsReview ? "部分安装需要核对" : pending ? "等待首次检查"
         : rows.length ? "暂无可更新项" : updateRows ? "未识别到安装" : "尚未成功检查");
@@ -164,11 +168,25 @@
     updateReturn = null;
     showUpgradeRequest(false);
     updatesView.hidden = true;
+    updateMemoryRequest += 1;
     workspace.hidden = workspaceActions.hidden = false;
     workspace.scrollTop = workspaceY;
     taskListViewport.scrollTop = taskListY;
     window.scrollTo(0, windowY);
     if (!checkUpdates.hidden) checkUpdates.focus({ preventScroll: true });
+  }
+
+  async function readUpdateMemoryReadiness() {
+    const section = byId("update-memory-readiness");
+    section.hidden = true;
+    if (updateMode !== "shared") return;
+    const request = ++updateMemoryRequest;
+    showMemoryReadiness(section, null, t("正在核对登记项目…"));
+    const result = await callTool("read_worklog_memory_settings", {});
+    if (request !== updateMemoryRequest || updatesView.hidden) return;
+    // Earlier bridges do not attach project readiness to the settings response.
+    if ("readiness" in result || result.state !== "ready") showMemoryReadiness(section, result.readiness);
+    else section.hidden = true;
   }
 
   function showUpgradeRequest(show) {
@@ -184,15 +202,20 @@
   function bindUpdates() {
     checkUpdates.addEventListener("click", () => {
       if (!updateMode || updateReturn) return;
+      closeMemoryOverview();
       updateReturn = { windowY: window.scrollY, workspaceY: workspace.scrollTop, taskListY: taskListViewport.scrollTop };
       workspace.hidden = workspaceActions.hidden = true;
       updatesView.hidden = false;
       updatesView.scrollTop = 0;
       byId("update-heading").focus({ preventScroll: true });
+      void readUpdateMemoryReadiness();
       if (!availableUpdates()) runManualUpdateCheck();
     });
     backFromUpdates.addEventListener("click", returnFromUpdates);
-    runUpdateCheck.addEventListener("click", runManualUpdateCheck);
+    runUpdateCheck.addEventListener("click", () => {
+      runManualUpdateCheck();
+      void readUpdateMemoryReadiness();
+    });
 
     prepareUpgradeRequest.addEventListener("click", () => showUpgradeRequest(upgradeRequest.hidden));
     byId("copy-upgrade-request").addEventListener("click", async () => {
