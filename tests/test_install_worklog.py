@@ -1,13 +1,15 @@
 """Regressions for the standalone, manifest-driven installer."""
 
+from contextlib import redirect_stdout
 from hashlib import sha256
 from importlib.util import module_from_spec, spec_from_file_location
+from io import StringIO
 import json
 from pathlib import Path
 import plistlib
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 from zipfile import ZipFile
 
 from worklog_install_manifest import archive_files
@@ -25,6 +27,11 @@ class UnifiedInstallerTests(unittest.TestCase):
         self.addCleanup(sandbox.cleanup)
         self.home = Path(sandbox.name).resolve()
         self.manifest = self.home / "delivery.json"
+
+    def run_installer(self, *args):
+        with redirect_stdout(StringIO()) as output:
+            status = installer.main(["--manifest", str(self.manifest), *args])
+        return status, json.loads(output.getvalue())
 
     def test_dsh_detects_desktop_without_version_limits_on_new_delivery(self):
         app = self.home / "DeepSeek Harness.app/Contents"
@@ -52,11 +59,92 @@ class UnifiedInstallerTests(unittest.TestCase):
                          "incompatible")
 
     def test_denied_or_partial_upgrade_never_opens_manifest_or_changes_profile(self):
-        for scope in ([], ["--confirm", "--host", "opencode"], ["--confirm", "--host", "dsh"]):
+        for scope in ([], ["--confirm", "--host", "opencode"], ["--confirm", "--host", "dsh"],
+                      ["--confirmed-scan", str(self.home / "scan.json")]):
             with self.subTest(scope=scope), patch.object(installer, "read_manifest") as reader:
                 self.assertEqual(installer.main(["--manifest", str(self.manifest), "--mode", "upgrade", *scope]), 1)
                 reader.assert_not_called()
         self.assertEqual(list(self.home.iterdir()), [])
+
+    def test_upgrade_rechecks_the_confirmed_scope_in_the_installation_gate(self):
+        self.manifest.touch()
+        checked = self.home / "scan.json"
+        manifest = {"profile": "release", "productVersion": "v1.1.2",
+                    "components": {"opencode": {"source": "source"}, "skill": {}}}
+        host = {"detected": "desktop", "app": "/Applications/OpenCode.app", "cli": "/usr/local/bin/opencode"}
+        hosts = {"codex": {"detected": "missing"}, "dsh": {"detected": "missing"}, "opencode": host}
+        original = (self.home / "opencode.json", "plugin", "source", "source")
+        changed_path = (self.home / "opencode.jsonc", *original[1:])
+
+        def held_gate(*_):
+            with self.assertRaises(BlockingIOError), installation(self.home):
+                self.fail("another installation entered the gate")
+            raise installer.InstallError("宿主仍在运行")
+
+        with (patch.object(installer.Path, "home", return_value=self.home),
+              patch.object(installer, "read_manifest", return_value=manifest) as delivery,
+              patch.object(installer, "scan", return_value=hosts),
+              patch.object(installer, "dsh_inventory", return_value=(None, None)),
+              patch.object(installer, "opencode_inventory", return_value=original) as inventory,
+              patch.object(installer, "require_closed", side_effect=held_gate) as closed,
+              patch.object(installer, "stage_payload") as staging):
+            status, scan = self.run_installer("--scan")
+            self.assertEqual(status, 0, scan)
+            self.assertEqual(scan["upgradeScope"]["hosts"]["opencode"]["profile"], str(original[0]))
+            self.assertGreaterEqual(scan["timings"]["totalSeconds"], 0)
+            self.assertFalse(installer.directory(self.home).exists())
+            checked.write_text(json.dumps(scan))
+            args = ("--mode", "upgrade", "--confirm", "--confirmed-scan", str(checked))
+
+            for recorded, target in ((changed_path, manifest), (None, manifest),
+                                     (original, {**manifest, "productVersion": "v1.1.3"})):
+                with self.subTest(recorded=recorded, target=target):
+                    inventory.return_value = recorded
+                    delivery.return_value = target
+                    status, rejected = self.run_installer(*args)
+                    self.assertEqual(status, 1)
+                    self.assertIn("重新扫描并确认", rejected["delivery"]["message"])
+                    self.assertEqual(rejected["timings"]["phases"][-1]["phase"], "核对已安装组件")
+                    closed.assert_not_called()
+
+            inventory.return_value, delivery.return_value = original, manifest
+            for confirmation in (args, args[:3]):
+                status, rejected = self.run_installer(*confirmation)
+                self.assertEqual(status, 1)
+                self.assertEqual(rejected["delivery"]["message"], "宿主仍在运行")
+                self.assertEqual("--confirmed-scan" in rejected["delivery"]["reinstall"], "--confirmed-scan" in confirmation)
+            self.assertEqual(closed.call_count, 2)
+            staging.assert_not_called()
+            closed.side_effect = None
+            installed = {"state": "installed", "version": "v1.1.2"}
+            with (patch.object(installer.Installer, "install_skill", return_value=installed),
+                  patch.object(installer.Installer, "install_opencode", side_effect=installer.InstallError("原生安装失败"))):
+                status, rejected = self.run_installer(*args)
+            self.assertEqual(status, 1)
+            self.assertEqual(rejected.get("skill"), installed, rejected)
+            self.assertEqual(rejected["delivery"]["phase"], "安装并核验 opencode")
+            self.assertEqual(rejected["hosts"]["opencode"]["state"], "failed")
+        self.assertFalse((self.home / ".agents/skills/worklog").exists())
+
+    def test_codex_limits_local_inventory_to_the_local_catalogue_when_supported(self):
+        config = self.home / ".codex/config.toml"
+        config.parent.mkdir()
+        config.touch()
+        with patch.object(installer, "scan", return_value={}):
+            setup = installer.Installer(self.home, self.manifest, {"components": {}}, {})
+        base = ("codex", "plugin", "list", "--json")
+        local = (*base, "--disable", "remote_plugin")
+        marketplace = ("codex", "plugin", "marketplace", "list", "--json")
+        unavailable = installer.InstallError("error: unexpected argument '--disable' found")
+        for prior, expected in (([], [call(*local), call(*marketplace)]),
+                                ([unavailable], [call(*local), call(*base), call(*marketplace)])):
+            with patch.object(setup, "native", side_effect=[*prior, '{"installed":[]}', '{"marketplaces":[]}']) as native:
+                self.assertEqual(setup.codex_inventory(), (None, None, None))
+                self.assertEqual(native.call_args_list, expected)
+        with (patch.object(setup, "native", side_effect=installer.InstallError("native registry unreadable")) as native,
+              self.assertRaisesRegex(installer.InstallError, "registry unreadable")):
+            setup.codex_inventory()
+        native.assert_called_once_with(*local)
 
     def test_agy_damaged_manifest_requires_same_batch_receipt_and_native_registration(self):
         profile = self.home / ".gemini"
@@ -159,6 +247,65 @@ class UnifiedInstallerTests(unittest.TestCase):
         installer.replace_opencode_selector(config, "worklog-opencode-gui@0.5.2", "replacement")
         self.assertEqual(config.read_bytes(),
                          original.replace(b'["worklog-opencode-gui@0.5.2",', b'["replacement",'))
+
+    def test_opencode_matches_known_cache_spellings_only_for_the_exact_target(self):
+        revision = "a" * 40
+        ref = f"#{revision}::path:gui/opencode"
+        target = f"git+https://github.com/floohubAI/worklog.git{ref}"
+        dependency = f"github:floohubAI/worklog{ref}"
+        resolved = f"git+ssh://git@github.com/floohubAI/worklog.git{ref}"
+        expected = {"version": "1.1.2", "revision": revision}
+        package = installer.OPENCODE_PACKAGE
+
+        def cached(index, root, source, version):
+            cache = self.home / f".cache/opencode/npm/git-{index}/key"
+            installed = cache / "node_modules" / package
+            installed.mkdir(parents=True, exist_ok=True)
+            (cache / "package-lock.json").write_text(json.dumps({"packages": {
+                "": {"dependencies": {package: root}},
+                f"node_modules/{package}": {"resolved": source, "version": version},
+            }}))
+            return installed
+
+        for index, (root, source, version) in enumerate((
+                (None, resolved, "1.1.2"),
+                (dependency.replace("github:floohubAI", "github:another"), resolved, "1.1.2"),
+                (dependency.replace(revision, "b" * 40), resolved, "1.1.2"),
+                (dependency, resolved.replace("worklog.git", "worklog-other.git"), "1.1.2"),
+                (dependency, resolved.replace(revision, "b" * 40), "1.1.2"),
+                (dependency, resolved.replace("gui/opencode", "other"), "1.1.2"),
+                (dependency, resolved, "1.1.1"),
+        )):
+            cached(index, root, source, version)
+        self.assertIsNone(installer.opencode_package(self.home, {}, target, expected))
+        with self.assertRaisesRegex(installer.InstallError, "安装来源"):
+            installer.git_selector(resolved)
+        target_dir = cached(8, dependency, resolved, "1.1.2")
+        self.assertEqual(installer.opencode_package(self.home, {}, target, expected), target_dir)
+
+        config = self.home / ".config/opencode/opencode.jsonc"
+        config.parent.mkdir(parents=True)
+        old = target.replace(revision, "b" * 40)
+        original = json.dumps({"plugin": [[old, {"keep": True}]]})
+        config.write_text(original)
+        previous = installer.opencode_inventory(self.home, {})
+        files = {"package.json": b'{"name":"worklog-opencode-gui","version":"1.1.2"}'}
+        entry = {**expected, "files": installer.digests(files)}
+        with patch.object(installer, "scan", return_value={}):
+            setup = installer.Installer(self.home, self.manifest, {"components": {"opencode": entry}}, {})
+        with TemporaryDirectory(dir=self.home) as scratch, patch.object(setup, "native"):
+            with self.assertRaisesRegex(ValueError, "文件清单或摘要"):
+                setup.install_opencode((None, files, target), previous, Path(scratch))
+        self.assertEqual(config.read_text(), original)
+        (target_dir / "package.json").write_bytes(files["package.json"])
+        with TemporaryDirectory(dir=self.home) as scratch, patch.object(setup, "native") as native:
+            self.assertEqual(setup.install_opencode((None, files, target), previous, Path(scratch))["state"], "installed")
+            native.assert_called_once()
+        self.assertEqual(config.read_text(), original.replace(old, target))
+
+        cached(9, resolved, dependency, "1.1.2")
+        with self.assertRaisesRegex(installer.InstallError, "无法唯一"):
+            installer.opencode_package(self.home, {}, target, expected)
 
     def test_public_software_swap_refuses_nested_project(self):
         skill = self.home / "skills/worklog"

@@ -15,6 +15,7 @@ import subprocess
 import sys
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 from tarfile import TarError
+from time import monotonic
 from zipfile import BadZipFile
 from urllib.parse import unquote, urlsplit
 from urllib.request import urlopen
@@ -223,6 +224,16 @@ def git_selector(selector):
     else:
         raise InstallError(f"无法核对 OpenCode 安装来源 {repo}。")
     return repo, revision
+
+
+def opencode_cache_selector(selector):
+    if not isinstance(selector, str):
+        raise InstallError("OpenCode 缓存缺少 Git 选择器。")
+    repo, separator, reference = selector.partition("#")
+    # npm can record the official GitHub source using its SSH spelling.
+    if repo.lower().removesuffix(".git") == "git+ssh://git@github.com/floohubai/worklog":
+        selector = f"git+{REPOSITORY}{separator}{reference}"
+    return git_selector(selector)
 
 
 def git_payload(root, entry, scratch, env, lock_fds):
@@ -531,16 +542,18 @@ def opencode_inventory(home, env, *, target_source=None):
 
 def opencode_package(home, env, selector, entry):
     cache = safe_path(Path(env.get("XDG_CACHE_HOME", home / ".cache")) / "opencode/npm")
-    desired_origin, desired_commit = git_selector(selector)
+    desired = git_selector(selector)
+    if desired[1] != entry["revision"] or not COMMIT.fullmatch(desired[1]):
+        raise InstallError("OpenCode 缓存查询必须使用交付清单指定的固定提交。")
     packages = []
     for lock in cache.glob("git-*/*/package-lock.json"):
         root = lock.parent / "node_modules" / OPENCODE_PACKAGE
         try:
             rows = read_json(safe_path(lock))["packages"]
-            if rows[""]["dependencies"].get(OPENCODE_PACKAGE) != selector:
+            if opencode_cache_selector(rows[""]["dependencies"][OPENCODE_PACKAGE]) != desired:
                 continue
             package = rows[f"node_modules/{OPENCODE_PACKAGE}"]
-            if git_selector(package["resolved"]) == (desired_origin, desired_commit) and package["version"] == entry["version"]:
+            if opencode_cache_selector(package["resolved"]) == desired and package["version"] == entry["version"]:
                 packages.append(safe_path(root))
         except (ValueError, OSError, KeyError, TypeError, InstallError):
             continue
@@ -627,7 +640,20 @@ class Installer:
                                  "batch": manifest["deliveryBatch"], "source": self.components["agy"]["source"],
                                  "manifestSha256": digest(json_bytes(manifest))}
         self.stage = "核对现有安装"
+        self.stage_started = monotonic()
+        self.completed_stages = []
+        self.skill_result = None
         self.lock_fds = ()
+
+    def mark_stage(self, phase):
+        now = monotonic()
+        self.completed_stages.append({"phase": self.stage, "elapsedSeconds": round(now - self.stage_started, 3)})
+        self.stage = phase
+        self.stage_started = now
+
+    def stage_timings(self):
+        return [*self.completed_stages,
+                {"phase": self.stage, "elapsedSeconds": round(monotonic() - self.stage_started, 3)}]
 
     def native(self, host, *args, env=None, cwd=None):
         executable = self.hosts[host].get("cli")
@@ -641,7 +667,17 @@ class Installer:
             if (config.parent / "plugins/cache/worklog-codex/worklog-codex").exists():
                 raise InstallError("Codex 的实际 workLog 文件仍在，但原配置已丢失。请先核对原有接入范围。")
             return None, None, None
-        plugins = json.loads(self.native("codex", "plugin", "list", "--json"))["installed"]
+        try:
+            listing = self.native("codex", "plugin", "list", "--json", "--disable", "remote_plugin")
+        except InstallError as error:
+            if not re.search(
+                    r"(?:unexpected|unknown|unrecognized) (?:argument|option) ['\"]?--disable\b"
+                    r"|(?:unknown|unrecognized|unsupported) feature(?: flag)?[: ]+['\"]?remote_plugin\b",
+                    str(error), re.IGNORECASE):
+                raise
+            # Older supported CLIs may not have the process-local catalogue flag.
+            listing = self.native("codex", "plugin", "list", "--json")
+        plugins = json.loads(listing)["installed"]
         selected = [item for item in plugins if item["pluginId"] in {CODEX_PLUGIN, CODEX_LEGACY}]
         markets = json.loads(self.native("codex", "plugin", "marketplace", "list", "--json"))["marketplaces"]
         selected_markets = [item for item in markets if item["name"] == CODEX_MARKET]
@@ -757,6 +793,20 @@ class Installer:
             if active:
                 self.hosts["agy"].update(version=active.get("version"), enabled=active["enabled"])
         return inventory
+
+    def upgrade_scope(self, inventory):
+        profiles = {"codex": self.codex_config, "dsh": self.dsh_profile}
+        if inventory["opencode"] is not None:
+            profiles["opencode"] = inventory["opencode"][0]
+        if "agy" in self.hosts:
+            profiles["agy"] = self.agy_identity["profile"]
+        return {
+            "manifestSha256": digest(json_bytes(self.manifest)),
+            "home": str(self.home),
+            "skill": str(self.skill),
+            "hosts": {host: {"profile": str(profiles[host]), "app": row.get("app"), "cli": row.get("cli")}
+                      for host, row in self.hosts.items() if row["installed"]},
+        }
 
     def install_skill(self, files):
         entry = self.components["skill"]
@@ -962,11 +1012,13 @@ class Installer:
         package = opencode_package(self.home, self.env, selector, entry)
         return package is not None and matches(package, entry["files"])
 
-    def execute(self, mode, requested, confirm, scratch):
+    def execute(self, mode, requested, confirm, scratch, *, confirmed_scope=None):
         if mode != "install" and (requested or not confirm):
             raise InstallError("请确认升级或重装全部已安装组件。部分授权时不会执行。")
-        self.stage = "核对已安装组件"
+        self.mark_stage("核对已安装组件")
         current = self.inventory()
+        if confirmed_scope is not None and self.upgrade_scope(current) != confirmed_scope:
+            raise InstallError("目标交付、当前用户配置或已安装范围与已确认的扫描结果不一致。请重新扫描并确认。")
         existing = {host for host, result in self.hosts.items() if result["installed"]}
         targets = set(requested) if mode == "install" else existing
         if targets - self.hosts.keys():
@@ -997,18 +1049,18 @@ class Installer:
 
         payload = {}
         for name in ("skill", *[host for host in HOSTS if host in targets]):
-            self.stage = "校验 " + name + " 交付资源"
+            self.mark_stage("校验 " + name + " 交付资源")
             payload[name] = stage_payload(name, self.root, self.components[name], self.manifest, scratch / name,
                                           self.env, self.lock_fds)
-        self.stage = "复核安装范围和宿主退出"
+        self.mark_stage("复核安装范围和宿主退出")
         if self.inventory() != current:
             raise InstallError("交付校验期间宿主登记发生变化，请重新核对安装范围。")
         require_closed(existing | targets, self.home, self.env, scratch)
         if "agy" in targets:
-            self.stage = "记录 Agy 安装范围"
+            self.mark_stage("记录 Agy 安装范围")
             self.record_agy_scope(current["agy"], targets)
-        self.stage = "切换公共 CLI／Skill"
-        skill = self.install_skill(payload["skill"])
+        self.mark_stage("切换公共 CLI／Skill")
+        self.skill_result = self.install_skill(payload["skill"])
         results = {}
         for host, action in (("codex", self.install_codex), ("dsh", self.install_dsh),
                              ("opencode", self.install_opencode), ("agy", self.install_agy)):
@@ -1017,7 +1069,7 @@ class Installer:
             if host not in targets:
                 self.hosts[host]["state"] = "skipped"
                 continue
-            self.stage = "安装并核验 " + host
+            self.mark_stage("安装并核验 " + host)
             require_closed({host}, self.home, self.env, scratch)
             args = (scratch,) if host in {"codex", "opencode"} else ()
             try:
@@ -1031,7 +1083,7 @@ class Installer:
             if host == "agy":
                 self.hosts[host].update(registered=True, pendingRecovery=False)
             results[host] = result
-        return skill, results
+        return self.skill_result, results
 
 
 @contextmanager
@@ -1059,14 +1111,23 @@ def main(argv=None):
     parser.add_argument("--host", action="append", choices=HOSTS, default=[])
     parser.add_argument("--agy", type=Path, help="官方 Antigravity CLI 的可执行绝对路径。")
     parser.add_argument("--confirm", action="store_true", help="已明确同意变更全部已安装组件。")
+    parser.add_argument("--confirmed-scan", type=Path, help="用户已确认范围的同批 --scan JSON 输出。")
     args = parser.parse_args(argv)
-    if args.scan and (args.host or args.confirm):
+    if args.scan and (args.host or args.confirm or args.confirmed_scan):
         parser.error("扫描不接收安装范围或安装确认。")
+    if args.mode == "install" and args.confirmed_scan:
+        parser.error("--confirmed-scan 仅用于全量升级或重装。")
 
+    started = monotonic()
     installer = None
     try:
         if args.mode in {"upgrade", "reinstall"} and (not args.confirm or args.host):
             raise InstallError("请确认升级或重装全部已安装组件。部分授权时不会执行。")
+        confirmed_scope = None
+        if args.confirmed_scan:
+            confirmed_scope = read_json(args.confirmed_scan).get("upgradeScope")
+            if not isinstance(confirmed_scope, dict):
+                raise InstallError("无法读取已确认的升级范围。请重新执行 --scan 并确认。")
         manifest = args.manifest.resolve(strict=True)
         home = (args.delivery_home or Path.home()).resolve(strict=True)
         # A local package is intended for isolated tests, including when no home flag is passed.
@@ -1074,9 +1135,10 @@ def main(argv=None):
         env = installer_environment(home, args.delivery_home is not None or delivery["profile"] == "local-test")
         installer = Installer(home, manifest, delivery, env, agy_cli=args.agy)
         if args.scan:
-            installer.inventory()
+            current = installer.inventory()
             output = {"delivery": {"state": "checked", "version": installer.manifest["productVersion"]},
-                      "hosts": installer.hosts, "skill": {"installed": installer.skill.exists()}}
+                      "hosts": installer.hosts, "skill": {"installed": installer.skill.exists()},
+                      "upgradeScope": installer.upgrade_scope(current)}
         else:
             with installation(home) as install_fd:
                 installer.lock_fds = (install_fd,)
@@ -1089,8 +1151,9 @@ def main(argv=None):
                     with software_folder_gate(installer.skill.parent, ".worklog-install.lock") as skill_fd, \
                             change_gate(scratch_root) as write_fd:
                         installer.lock_fds = (install_fd, skill_fd, write_fd)
-                        skill, results = installer.execute(args.mode, args.host, args.confirm, Path(staging))
-                        installer.stage = "核验后台运行文件"
+                        skill, results = installer.execute(args.mode, args.host, args.confirm, Path(staging),
+                                                           confirmed_scope=confirmed_scope)
+                        installer.mark_stage("核验后台运行文件")
                         schedule = installer.schedule(args.mode, results) if args.mode != "install" else None
                     installer.lock_fds = (install_fd,)
                     if args.mode == "install":
@@ -1107,12 +1170,16 @@ def main(argv=None):
                                      if args.mode == "install" else ["--mode", "reinstall", "--confirm"]),
                                    *([] if args.delivery_home is None else ["--delivery-home", str(args.delivery_home)]),
                                    *([] if args.agy is None else ["--agy", str(args.agy)]),
+                                   *([] if args.confirmed_scan is None else
+                                     ["--confirmed-scan", str(args.confirmed_scan.absolute())]),
                                ]},
                   "hosts": installer.hosts if installer else {}}
-        print(json.dumps(output, ensure_ascii=False, indent=2))
-        return 1
+        if installer and installer.skill_result is not None:
+            output["skill"] = installer.skill_result
+    output["timings"] = {"totalSeconds": round(monotonic() - started, 3),
+                         "phases": installer.stage_timings() if installer else []}
     print(json.dumps(output, ensure_ascii=False, indent=2))
-    return 0
+    return int(output["delivery"]["state"] == "failed")
 
 
 if __name__ == "__main__":

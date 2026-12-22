@@ -1,6 +1,6 @@
 # workLog 安装、升级和重装
 
-从 [workLog v1.1.1 正式发布页](https://github.com/floohubAI/worklog/releases/tag/v1.1.1)取得[统一交付 ZIP](https://github.com/floohubAI/worklog/releases/download/v1.1.1/worklog-v1.1.1.zip)和 [SHA-256 校验文件](https://github.com/floohubAI/worklog/releases/download/v1.1.1/SHA256SUMS)，校验后解压。本指南也适用于包含 `delivery.json` 和 `install-worklog.pyz` 的开发候选包。维护 CLI／Skill v0.10.3 请使用[旧版安装指南](https://github.com/floohubAI/worklog/blob/v0.10.3/docs/user-guide.md#1-安装)。
+从 [workLog v1.1.2 正式发布页](https://github.com/floohubAI/worklog/releases/tag/v1.1.2)取得[统一交付 ZIP](https://github.com/floohubAI/worklog/releases/download/v1.1.2/worklog-v1.1.2.zip)和 [SHA-256 校验文件](https://github.com/floohubAI/worklog/releases/download/v1.1.2/SHA256SUMS)，校验后解压。本指南也适用于包含 `delivery.json` 和 `install-worklog.pyz` 的开发候选包。维护 CLI／Skill v0.10.3 请使用[旧版安装指南](https://github.com/floohubAI/worklog/blob/v0.10.3/docs/user-guide.md#1-安装)。
 
 统一入口支持初次安装、全量升级和故障重装。Codex 和 OpenCode 使用公共 CLI／Skill 目录，DeepSeek Harness（DSH）保留随包副本，统一入口按同一交付清单管理 Agy，同时提供配套独立 ZIP。
 
@@ -9,10 +9,10 @@
 从同一目标版本的完整交付包取得安装程序、清单、校验文件和升级说明。先核对校验文件和清单中的产品版本、源码提交、各组件来源和版本，再在包目录内执行只读扫描。正式交付的产品更新按产品版本检查，CLI／Skill 仍显示自己的组件版本。本地候选使用固定交付批次。
 
 ```sh
-python3 install-worklog.pyz --manifest delivery.json --scan
+python3 install-worklog.pyz --manifest delivery.json --scan > upgrade-scan.json
 ```
 
-如果你是 Agent，请先读取目标包的升级说明和实际清单。扫描已装 Agy 时需要独立的官方 `agy` CLI，可在同一命令追加 `--agy /绝对路径/agy`。Antigravity Desktop 本身不提供该命令。说明产品版本、各组件变化、使用影响、需升级的全部已装组件、需要退出的宿主和重开后的检查方法。让用户一次确认整个软件升级范围。版本检查、复制请求和发送请求只用于准备升级。用户只同意一部分或范围有变化时，停止执行本次升级。
+如果你是 Agent，请先读取目标包的升级说明、实际清单和 `upgrade-scan.json`。扫描已装 Agy 时需要独立的官方 `agy` CLI，可在扫描和执行命令中都追加 `--agy /绝对路径/agy`。Antigravity Desktop 本身不提供该命令。说明产品版本、各组件变化、使用影响、需升级的全部已装组件、需要退出的宿主和重开后的检查方法。让用户一次确认整个软件升级范围。版本检查、复制请求、发送请求和扫描只用于准备升级。用户只同意一部分或范围有变化时，停止执行本次升级。
 
 ## 执行已确认的操作
 
@@ -25,16 +25,18 @@ python3 install-worklog.pyz --manifest delivery.json --mode install --host codex
 确认全量升级后，由用户在宿主外的终端运行以下命令。只有公共 Skill 和已安装的受支持插件进入升级范围。
 
 ```sh
-python3 install-worklog.pyz --manifest delivery.json --mode upgrade --confirm
+python3 install-worklog.pyz --manifest delivery.json --mode upgrade --confirm --confirmed-scan upgrade-scan.json
 ```
 
-如果软件文件损坏、安装中断或仍在使用旧版软件，从目标包整体重装，即使目标版本和当前显示版本相同。
+`--confirmed-scan` 让安装器在写入前复核扫描时的清单、用户配置和已安装范围。扫描和执行请沿用同一工作目录和宿主配置。复核发现变化时，请重新扫描并确认范围。原有仅用 `--confirm` 的终端命令继续可用，执行时仍需明确确认全量范围。
+
+如果软件文件损坏、安装中断或仍在使用旧版软件，从目标包整体重装，即使目标版本和当前显示版本相同。如果上一条升级命令使用了 `--confirmed-scan`，重装时沿用同一份已确认扫描结果。
 
 ```sh
-python3 install-worklog.pyz --manifest delivery.json --mode reinstall --confirm
+python3 install-worklog.pyz --manifest delivery.json --mode reinstall --confirm --confirmed-scan upgrade-scan.json
 ```
 
-执行失败时记录组件、错误信息及使用的目标清单。解决报出的阻碍后，从目标包整体重装。遇到来源冲突或范围不明时，先核对实际登记再继续。软件操作保留项目库、项目登记、备份、用户配置、后台设置、业务回执和报表历史。
+执行结果以 JSON 返回组件状态、各阶段及总耗时。执行失败时记录组件、失败阶段、错误信息及使用的目标清单。解决报出的阻碍后，从目标包整体重装。遇到来源冲突或范围不明时，先核对实际登记再继续。软件操作保留项目库、项目登记、备份、用户配置、后台设置、业务回执和报表历史。
 
 安装结果说明软件文件和宿主登记的状态。需要重开的宿主请先启动，然后在实际 Dashboard 或侧栏核对面板加载。在新聊天中调用 workLog Skill 的 `release-version`，核对实际加载的 CLI／Skill。统一升级会核对旧独立版 Agy 的登记并保留原启用状态。如果 Agy 已移除旧插件后中断，请使用原目标清单、原用户配置和原确认范围执行同批重装。安装器以官方 Agy CLI 回读的版本、安装路径、启用状态和实际文件为准。存在独立 ZIP 安装中断时，请先用原独立包恢复。
 
