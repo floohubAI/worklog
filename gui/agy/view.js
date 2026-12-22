@@ -113,13 +113,18 @@
       }
       for (const project of data.projects) select.add(new Option(`${project.name} · ${project.path}`, project.id));
       chooser.hidden = data.projects.length === 0;
-      showStatus(data.projects.length ? "尚未识别当前项目。" : "尚无已登记的 workLog 项目。");
+      select.value = data.suggestedProjectId || "";
+      if (select.value) {
+        await selectProject();
+      } else {
+        showStatus(data.projects.length ? "尚未识别当前项目。" : "尚无已登记的 workLog 项目。");
+      }
     } catch (error) {
       if (current === generation) showStatus(error.message);
     }
   }
 
-  select.addEventListener("change", async () => {
+  async function selectProject() {
     if (!view || closed || !sidebar) return;
     if (!select.value) return begin();
     clearFrame();
@@ -141,7 +146,8 @@
         showStatus(error.message);
       }
     }
-  });
+  }
+  select.addEventListener("change", selectProject);
 
   async function handlePanel(message) {
     const { id, method, params } = message;

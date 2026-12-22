@@ -14,7 +14,7 @@ import sys
 from threading import Lock
 from uuid import uuid4
 
-from session import mcp_conversation
+from session import mcp_conversation, workspace_directories
 
 HERE = Path(__file__).resolve().parent
 SKILL = Path.home() / ".agents/skills/worklog"
@@ -152,6 +152,21 @@ def close_view(key, conversation):
     return {"state": "ready"}
 
 
+def suggested_project(conversation, choices):
+    from project_panel import READ_ERRORS, locate_project
+
+    ready = {(choice["path"], choice["id"]) for choice in choices}
+    matches = set()
+    for directory in workspace_directories(conversation):
+        try:
+            root, project_id = locate_project(directory)
+        except READ_ERRORS:
+            continue
+        if (str(root), project_id) in ready:
+            matches.add(project_id)
+    return next(iter(matches)) if len(matches) == 1 else None
+
+
 def operate(name, args, conversation):
     if name not in ENTRIES and name not in HELPERS:
         raise ValueError
@@ -174,13 +189,15 @@ def operate(name, args, conversation):
             return response(opened)
         view = View(args["surface"], conversation, panel_id=panel_id)
         views[key] = view
-        choices = []
+        data = {"state": "ready", "viewId": key, "projects": []}
         if view.surface == "project":
-            # Agy does not supply a reliably bound workspace in the MCP request.
-            # The project choice substitutes for the retired conversation hook.
             choices = [{"id": p["id"], "name": p["projectName"], "path": p["path"]}
                        for p in view_dashboard()["projects"] if p["state"] == "ready"]
-        return response({"state": "ready", "viewId": key, "projects": choices})
+            data["projects"] = choices
+            project_id = suggested_project(conversation, choices)
+            if project_id is not None:
+                data["suggestedProjectId"] = project_id
+        return response(data)
     key = args["viewId"]
     view = views.get(key)
     if view is None or view.conversation != conversation:

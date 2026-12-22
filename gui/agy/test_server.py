@@ -106,6 +106,50 @@ class AgyServerTest(unittest.TestCase):
         self.assertEqual(self.tool("worklog_agy_call", session=session, **read)["state"], "ready")
         self.assertEqual(self.cli("task-get", "T001")["result"]["priority"], "p1")
 
+    def test_sidebar_suggests_the_unique_project_from_the_latest_agy_workspace(self):
+        beta = self.home / "乙 项目"
+        beta.mkdir()
+        beta_id = self.cli("init", data={"name": "Beta"}, project=beta)["project_id"]
+        alpha_subdir = self.project / "subdirectory"
+        alpha_subdir.mkdir()
+        native = self.home / ".gemini/antigravity/conversation_summaries.db"
+        native.parent.mkdir(parents=True)
+        db = sqlite3.connect(native)
+        self.addCleanup(db.close)
+        db.execute("PRAGMA journal_mode = WAL")
+        db.execute("CREATE TABLE conversation_summaries (conversation_id TEXT PRIMARY KEY, "
+                   "project_id TEXT, workspace_uris TEXT)")
+        db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        alpha_session, beta_session, ambiguous, missing, remote, malformed = [str(uuid4()) for _ in range(6)]
+        for session, uris in (
+            (alpha_session, [self.project.as_uri(), alpha_subdir.as_uri()]),
+            (beta_session, [beta.as_uri()]),
+            (ambiguous, [self.project.as_uri(), beta.as_uri()]),
+            (missing, [(self.project / "removed").as_uri()]),
+            (remote, [beta.as_uri().replace("file://", "file://other-host"),
+                      beta.as_uri().replace("file://", "file:///")]),
+            (malformed, {"path": beta.as_uri()}),
+        ):
+            db.execute("INSERT INTO conversation_summaries VALUES (?, ?, ?)",
+                       (session, str(uuid4()), json.dumps(uris)))
+        db.commit()
+
+        for session, project_id in ((alpha_session, self.keys["project_id"]), (beta_session, beta_id),
+                                    (alpha_session, self.keys["project_id"])):
+            opened = self.tool("worklog_agy_view", surface="project", session=session)
+            self.assertEqual(opened.get("suggestedProjectId"), project_id)
+            loaded = self.select(opened["viewId"], project=project_id, session=session)
+            self.assertEqual(loaded["id"], project_id)
+            self.tool("worklog_agy_close", viewId=opened["viewId"], session=session)
+
+        for session in (None, ambiguous, missing, remote, malformed, str(uuid4())):
+            with self.subTest(session=session):
+                opened = self.tool("worklog_agy_view", surface="project", session=session)
+                self.assertNotIn("suggestedProjectId", opened)
+                self.assertEqual({p["id"] for p in opened["projects"]}, {self.keys["project_id"], beta_id})
+        self.assertNotIn("suggestedProjectId", self.tool("worklog_agy_view", surface="dashboard",
+                                                        session=alpha_session))
+
     def test_close_revokes_panel_while_save_waits_for_database_lock(self):
         view = self.tool("worklog_agy_view", surface="project")["viewId"]
         selected = self.select(view)
