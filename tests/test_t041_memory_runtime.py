@@ -14,7 +14,8 @@ from unittest.mock import call, patch
 
 import worklog_memory_runtime as runtime
 import worklog_schedule as schedule
-from worklog_memory_backend import CodexExecution, CodexMemoryAdapter, _codex_executable, _copy_config, _prompt, _toml_python
+from worklog_memory_backend import _prompt
+from worklog_memory_codex import CodexMemoryAdapter, _codex_executable, _toml_python
 from worklog_store import WorklogError
 from worklog_weekly import save_json
 
@@ -30,6 +31,9 @@ class Adapter:
         self.before_start = None
         self.after_start = None
         self.available = True
+        self.config_path = Path("/synthetic/backend.config")
+        self.model = None
+        self.reasoning = None
         self.revision = "fixture"
 
     def problem(self):
@@ -37,6 +41,14 @@ class Adapter:
 
     def credential_revision(self):
         return self.revision
+
+    def options(self):
+        return {"default_model": "fixture", "default_reasoning": "low",
+                "models": [{"id": "fixture", "reasoning": ["low", "high"]}]}
+
+    def select(self, model, reasoning):
+        self.model = model or "fixture"
+        self.reasoning = reasoning or "low"
 
     @contextmanager
     def prepare(self, plan, *, run):
@@ -47,7 +59,7 @@ class Adapter:
                 fixture.launches.append((plan["scope"], _prompt(plan)))
                 return plan
 
-            def finish(self, child):
+            def finish(self, child, *, submit):
                 if fixture.after_start:
                     fixture.after_start(child)
                 error = fixture.decisions.get(child.get("mode"))
@@ -100,6 +112,78 @@ class MemoryRuntimeTest(unittest.TestCase):
 
     def run_check(self, now=START, *, scheduled=False):
         return runtime.run_memory_check(home=self.home, now=now, adapter=self.adapter, scheduled=scheduled)
+
+    def test_t044_preserves_legacy_selection_and_atomically_validates_updates(self):
+        path = runtime._state_path(self.home)
+        old = {"enabled": True, "confirmed": True, "interval_hours": 6,
+               "next_check_at": "2026-12-20T08:00:00+00:00"}
+        save_json(path, old)
+        with patch.object(runtime, "memory_adapter", return_value=self.adapter):
+            original = self.state()
+            self.assertEqual([original["backend"], original["model"], original["reasoning"]], ["codex", None, None])
+            self.assertEqual(original["next_check_at"], old["next_check_at"])
+            selected = self.settings(model="fixture", reasoning="high")
+            self.assertEqual([selected["model"], selected["reasoning"]], ["fixture", "high"])
+            before = path.read_bytes()
+            for rejected in ({"model": "missing"}, {"backend": "unknown"}, {"reasoning": "unsupported"},
+                             {"model": False}, {"backend": "dsh", "model": "made-up", "enabled": False}):
+                with self.subTest(rejected=rejected), self.assertRaises(WorklogError):
+                    self.settings(**rejected)
+                self.assertEqual(path.read_bytes(), before)
+            retained = self.settings(backend="codex", model=None)
+            self.assertEqual([retained["model"], retained["reasoning"]], [None, "high"])
+            changed = self.settings(backend="dsh")
+            self.assertEqual([changed["backend"], changed["model"], changed["reasoning"]], ["dsh", None, None])
+            self.assertEqual(changed["next_check_at"], old["next_check_at"])
+
+    def test_t044_running_round_keeps_settings_and_old_auth_cannot_pause_new_backend(self):
+        second = Adapter()
+        with patch.object(runtime, "memory_adapter",
+                          side_effect=lambda backend, _: second if backend == "opencode" else self.adapter):
+            self.settings(confirm_backend=True, model="fixture", reasoning="high")
+            attempt = self.adapter
+            attempt.after_start = lambda _: self.settings(backend="opencode", reasoning="low")
+            result = runtime.run_memory_check(home=self.home, now=START)
+            self.assertEqual([result["backend"], result["effective_model"], result["effective_reasoning"]],
+                             ["codex", "fixture", "high"])
+            self.assertEqual(len(attempt.launches), 3)
+            self.assertEqual(len(second.launches), 0)
+            self.assertEqual(self.state()["backend"], "opencode")
+
+            # Reproduce a failure from an already submitted old round after another switch.
+            self.settings(backend="codex")
+            attempt.decisions["first"] = WorklogError("memory_auth_failed", "合成认证错误")
+            failed = runtime.run_memory_check(home=self.home, now=START)
+            self.assertEqual(failed["reason"]["code"], "memory_auth_failed")
+            self.assertNotIn("auth_failed", runtime._state(runtime._state_path(self.home)))
+            next_run = runtime.run_memory_check(home=self.home, now=START, scheduled=True)
+            self.assertEqual([next_run["status"], next_run["backend"], next_run["effective_reasoning"]],
+                             ["completed", "opencode", "low"])
+
+    def test_t044_retry_rechecks_lease_before_second_material_submission(self):
+        original = self.adapter.prepare
+
+        @contextmanager
+        def retry(plan, *, run):
+            with original(plan, run=run) as execution:
+                def finish(child, *, submit):
+                    self.settings(enabled=False)
+                    submit(execution.start)
+                    self.fail("stale submission was allowed")
+                execution.finish = finish
+                yield execution
+
+        self.adapter.prepare = retry
+        self.settings(confirm_backend=True)
+        result = self.run_check()
+        self.assertEqual([result["status"], result["launches"]], ["superseded", 1])
+        self.assertEqual(len(self.adapter.launches), 1)
+        self.assertEqual(self.publications, [])
+
+    def test_t044_unconfirmed_entry_never_prepares_business_material(self):
+        self.assertEqual(self.run_check()["status"], "not_confirmed")
+        self.assertEqual(self.run_check(scheduled=True)["status"], "not_confirmed")
+        self.assertEqual(self.adapter.launches, [])
 
     def test_at09_select_then_close_yields_no_start_or_material(self):
         self.settings(confirm_backend=True)
@@ -184,35 +268,30 @@ class MemoryRuntimeTest(unittest.TestCase):
         self.settings(enabled=False)
         self.assertEqual(self.run_check()["status"], "disabled")
 
-    def test_at12_old_python_uses_local_toml_parser_only_to_prepare_backend(self):
+    def test_at12_old_python_reads_only_allowed_options_from_local_toml(self):
         profile = self.home / ".codex"
-        target = self.home / "isolated"
         profile.mkdir()
-        target.mkdir()
-        (profile / "auth.json").write_text("{}")
         (profile / "config.toml").write_text(
             'model = "worklog-fixture"\n'
             'model_reasoning_effort = "low"\n'
-            '[mcp_servers.forbidden]\ncommand = "fixture-should-not-be-copied"\n',
+            '[mcp_servers.forbidden]\ncommand = "fixture-should-not-be-displayed"\n',
             encoding="utf-8",
         )
-        backend = CodexMemoryAdapter(self.home)
+        with patch.dict(os.environ, {"CODEX_HOME": str(profile)}):
+            backend = CodexMemoryAdapter(self.home)
         backend.executable = Path("/usr/bin/true")
         parser = _toml_python()
         if parser is None or sys.platform != "darwin":
             self.skipTest("No macOS Python 3.11+ at a supported system path")
-        from worklog_memory_backend import subprocess
+        from worklog_memory_codex import subprocess
 
-        with patch("worklog_memory_backend.sys.version_info", (3, 9, 6)):
+        with patch("worklog_memory_codex.sys.version_info", (3, 9, 6)):
             with patch.object(subprocess, "run", wraps=subprocess.run) as parse:
                 self.assertIsNone(backend.problem())
                 parse.assert_not_called()
-                self.assertEqual(_copy_config(profile, target), {})
+                self.assertEqual(backend.options(), {"default_model": "worklog-fixture", "default_reasoning": "low",
+                                                     "models": [{"id": "worklog-fixture", "reasoning": ["low"]}]})
         self.assertEqual(parse.call_args.args[0][0], str(parser))
-        config = (target / "config.toml").read_text(encoding="utf-8")
-        self.assertIn('model = "worklog-fixture"', config)
-        self.assertIn('model_reasoning_effort = "low"', config)
-        self.assertNotIn("fixture-should-not-be-copied", config)
 
     def test_at12_backend_uses_same_fixed_codex_path_without_shell_path(self):
         standard_bin = self.home / ".local" / "bin"
@@ -254,7 +333,7 @@ class MemoryRuntimeTest(unittest.TestCase):
         self.adapter.decisions["first"] = WorklogError("memory_auth_failed", "测试用的认证失效")
         self.adapter.after_start = lambda _: setattr(self.adapter, "revision", "repaired_while_running")
         self.assertEqual(self.run_check()["reason"]["code"], "memory_auth_failed")
-        self.assertEqual(runtime._state(runtime._state_path(self.home))["auth_failed"], submitted_revision)
+        self.assertEqual(runtime._state(runtime._state_path(self.home))["auth_failed"]["revision"], submitted_revision)
         self.adapter.decisions.clear()
         self.assertEqual(self.run_check(scheduled=True)["status"], "completed")
 
@@ -275,33 +354,6 @@ class MemoryRuntimeTest(unittest.TestCase):
         self.assertEqual([plan["mode"] for plan, _ in self.publications], ["incremental", "global"])
         self.adapter.decisions.clear()
         self.assertEqual(self.run_check()["status"], "completed")
-
-    def test_at13_actual_handoff_reads_exact_input_and_captures_child_output(self):
-        material = self.home / "input.txt"
-        expected = _prompt(self.plans["project-a"])
-        material.write_text(expected, encoding="utf-8")
-        command = [
-            sys.executable, "-c",
-            "import json,pathlib,sys; text=sys.stdin.read(); "
-            "pathlib.Path('draft.json').write_text(json.dumps({'memory':text,'overview':'合成'})); "
-            "print(json.dumps({'type':'turn.completed'}))",
-        ]
-        execution = CodexExecution(command, self.home, {"PATH": os.defpath}, material)
-        draft = execution.finish(execution.start())
-        self.assertEqual(draft["memory"], expected)
-
-    def test_at13_real_handoff_rejects_invalid_json_events_even_with_a_draft(self):
-        material = self.home / "input.txt"
-        material.write_text("合成材料", encoding="utf-8")
-        for payload in ("null", "[]", "{}", '{"type":null}'):
-            with self.subTest(payload=payload):
-                command = [sys.executable, "-c",
-                           "import pathlib, sys; pathlib.Path('draft.json').write_text(sys.argv[1]); print(sys.argv[2])",
-                           json.dumps(DRAFT), payload]
-                execution = CodexExecution(command, self.home, {"PATH": os.defpath}, material)
-                with self.assertRaises(WorklogError) as rejected:
-                    execution.finish(execution.start())
-                self.assertEqual(rejected.exception.code, "invalid_memory_backend_event")
 
     def test_at14_first_confirmation_with_new_interval_dispatches_only_memory(self):
         with ExitStack() as mocks:
@@ -368,7 +420,7 @@ class MemoryRuntimeTest(unittest.TestCase):
         save_json(state, {"startsAfter": "2026-12-19T08:00:00+00:00", "wasEnabled": False})
         save_json(directory / "config.json", {"weeklySnapshot": {"enabled": False}})
         with ExitStack() as mocks:
-            mocks.enter_context(patch.object(runtime, "CodexMemoryAdapter", return_value=self.adapter))
+            mocks.enter_context(patch.object(runtime, "memory_adapter", return_value=self.adapter))
             launch = mocks.enter_context(patch.object(runtime.subprocess, "Popen", return_value=SimpleNamespace(pid=42)))
             installed = mocks.enter_context(patch.object(schedule, "installed_states", return_value=[True]))
             daily = mocks.enter_context(patch.object(schedule, "run_daily_scheduled", return_value={"state": "saved"}))

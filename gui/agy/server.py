@@ -268,7 +268,7 @@ def main():
         with output_lock:
             print(json.dumps(reply, ensure_ascii=False), flush=True)
 
-    with ThreadPoolExecutor(max_workers=4) as writes:
+    with ThreadPoolExecutor(max_workers=4) as writes, ThreadPoolExecutor(max_workers=2) as memory_tests:
         for line in sys.stdin:
             try:
                 request = json.loads(line)
@@ -280,10 +280,12 @@ def main():
                 continue
             params = request.get("params")
             args = params.get("arguments") if isinstance(params, dict) else None
-            if (request.get("method") == "tools/call" and isinstance(args, dict)
-                    and params.get("name") == "worklog_agy_call"
-                    and args.get("name") == "mutate_worklog_task"):
+            action = (args.get("name") if request.get("method") == "tools/call" and isinstance(args, dict)
+                      and params.get("name") == "worklog_agy_call" else None)
+            if action == "mutate_worklog_task":
                 writes.submit(send, request)
+            elif action == "test_worklog_memory_backend":
+                memory_tests.submit(send, request)
             else:
                 send(request)
 

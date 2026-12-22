@@ -2,7 +2,8 @@
   "mcpServers": {
     "worklog": {
       "command": "python3",
-      "args": ["-B", "${PLUGIN_ROOT}/server.py"]
+      "args": ["-B", "${PLUGIN_ROOT}/server.py"],
+      "timeoutSeconds": 335
     }
   }
 }

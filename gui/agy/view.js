@@ -22,13 +22,13 @@
     window.parent.postMessage({ jsonrpc: "2.0", ...message }, "*");
   }
 
-  function request(method, params) {
+  function request(method, params, wait = 20000) {
     const current = ++id;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         pending.delete(current);
         reject(new Error("Agy 请求超时，请重新打开视图。"));
-      }, 20000);
+      }, wait);
       pending.set(current, message => {
         clearTimeout(timer);
         if (message.error) reject(new Error(message.error.message));
@@ -73,7 +73,7 @@
 
   let epoch = 0;
   let closed = false;
-  const call = (name, args) => request("tools/call", { name, arguments: args });
+  const call = (name, args, wait) => request("tools/call", { name, arguments: args }, wait);
   const closeView = viewId => viewId ? call("worklog_agy_close", { viewId }).catch(() => {}) : Promise.resolve();
 
   function invalidate() {
@@ -164,7 +164,8 @@
     const current = generation;
     let result;
     try {
-      result = await call("worklog_agy_call", { viewId: view, epoch, name, arguments: first ? {} : params.arguments });
+      const wait = name === "test_worklog_memory_backend" ? 340_000 : undefined;
+      result = await call("worklog_agy_call", { viewId: view, epoch, name, arguments: first ? {} : params.arguments }, wait);
     } catch (error) {
       result = { isError: true, structuredContent: { state: "unavailable", message: error.message } };
     }

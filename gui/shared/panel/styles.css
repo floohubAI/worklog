@@ -729,6 +729,9 @@
   .memory-preferences .preference-row { padding: 8px 11px; }
   .memory-preferences .preference-row + .preference-row { border-block-start: 1px solid var(--line); }
   #memory-interval { width: 4rem; flex: none; padding: 5px 6px; font-variant-numeric: tabular-nums; }
+  #memory-selection:not([hidden]) { display: grid; gap: 6px; }
+  #memory-options-status, #memory-test-status { overflow-wrap: anywhere; }
+  .memory-test-row { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
   #memory-confirmation {
     display: flex;
     align-items: flex-start;

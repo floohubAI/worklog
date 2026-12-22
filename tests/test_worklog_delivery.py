@@ -8,6 +8,7 @@ from zipfile import ZipFile
 
 from scripts import worklog_delivery as delivery
 from worklog_install_manifest import archive_files, digest, dsh_compatibility, read_manifest
+from worklog_schedule import runtime_payload
 
 
 spec = spec_from_file_location("worklog_install_cli", delivery.ROOT / "scripts/install-worklog.py")
@@ -44,6 +45,17 @@ class DeliveryEvidenceTests(unittest.TestCase):
                 self.assertEqual(digest(skill.read_bytes()), parts["skill"]["sha256"])
                 public_files = archive_files(skill, prefix="worklog/")
                 self.assertEqual(delivery.digests(public_files), parts["skill"]["files"])
+                with TemporaryDirectory() as installed:
+                    installed = Path(installed)
+                    for name, data in public_files.items():
+                        if name.startswith("scripts/"):
+                            path = installed / name.removeprefix("scripts/")
+                            path.write_bytes(data)
+                    _, _, schedule = runtime_payload(installed)
+                for name in ("worklog_memory_codex.py", "worklog_memory_dsh.py", "worklog_memory_dsh_profile.json",
+                             "worklog_memory_opencode.py"):
+                    self.assertEqual(digest(schedule[name]), parts["skill"]["files"][f"scripts/{name}"])
+
                 public_version = json.loads(public_files["scripts/release-version.json"])
                 self.assertEqual(public_version["productVersion"], "v0.90.45")
                 self.assertEqual(public_version["deliveryProfile"], profile)

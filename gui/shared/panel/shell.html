@@ -375,14 +375,27 @@
           <input type="number" id="memory-interval" min="1" max="24" step="1" aria-describedby="memory-interval-hint" required>
         </div>
       </div>
+      <div id="memory-selection" hidden>
+        <div class="memory-preferences">
+          <label class="preference-row"><span>后台 Agent</span><select id="memory-agent"></select></label>
+          <label class="preference-row"><span>模型</span><select id="memory-model"></select></label>
+          <label class="preference-row"><span>推理强度</span><select id="memory-reasoning"></select></label>
+        </div>
+        <p id="memory-options-status" class="meta" role="status" hidden></p>
+        <p class="meta">保存后，下一轮整理使用新设置。</p>
+        <div class="memory-test-row">
+          <button id="memory-test" type="button" class="action-button" aria-describedby="memory-test-status">用合成样本测试</button>
+          <p id="memory-test-status" class="meta" role="status" hidden></p>
+        </div>
+      </div>
       <details class="secondary-disclosure memory-scope">
         <summary><svg class="icon" aria-hidden="true"><use href="#icon-memory-overview"/></svg><span>整理范围与后台</span><svg class="icon secondary-chevron" aria-hidden="true"><use href="#icon-chevron"/></svg></summary>
         <div class="secondary-disclosure-body">
-          <p class="meta">后台沿用 Codex CLI 的默认登录、模型和配置。</p>
+          <p class="meta">后台使用所选 Agent 的原生登录和本机配置。</p>
           <p class="meta">整理范围为本机已登记且就绪的项目。首轮只发送任务标题，后续使用本轮变化和已有记忆。全局整理使用项目概览。关闭后仍可查原文。</p>
         </div>
       </details>
-      <label id="memory-confirmation"><input type="checkbox" id="memory-confirm"><span>确认首次启用 Codex CLI 后台</span></label>
+      <label id="memory-confirmation"><input type="checkbox" id="memory-confirm"><span>确认首次启用记忆整理后台</span></label>
     </form>
     <section id="memory-settings-readiness" class="secondary-card memory-readiness" aria-labelledby="memory-settings-readiness-title" hidden>
       <h3 id="memory-settings-readiness-title" class="secondary-section-title"><svg class="icon" aria-hidden="true"><use href="#icon-folder"/></svg><span>记忆项目就绪情况</span></h3>

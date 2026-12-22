@@ -14,6 +14,7 @@ const runtimeBatch = "worklog-schema5-v11";
 const batchError = "workLog 插件与 CLI／Skill 批次不匹配，请同步更新后重新打开。";
 const api = "/api/worklog-dsh";
 const updateCheckTool = "run_worklog_update_check";
+const memoryTestTool = "test_worklog_memory_backend";
 const reportTools = new Set(["read_worklog_report_settings", "save_worklog_report_settings"]);
 const toolNames = new Set([
   "open_worklog_dashboard", "open_worklog_codex_panel", "read_worklog_codex_handoff",
@@ -21,7 +22,7 @@ const toolNames = new Set([
   "read_worklog_update_status", updateCheckTool, "set_worklog_update_auto",
   "read_worklog_completion_options", "read_worklog_blocker_options", "mutate_worklog_task",
   "worklog_panel_select", ...reportTools,
-  "read_worklog_memory_settings", "save_worklog_memory_settings",
+  "read_worklog_memory_settings", "save_worklog_memory_settings", memoryTestTool,
   "read_worklog_global_overview", "read_worklog_project_overview",
 ]);
 const assetErrors = new Set(["shared_resources_unavailable", "shared_resources_incompatible"]);
@@ -193,7 +194,10 @@ export async function apply(ctx) {
     const { surface, directory, panelViewId } = target;
     const { result } = await runPython(skillRoot, "panel_bridge.py", [], {
       runtimeBatch, client: "dsh", surface, directory, panelViewId, name, arguments: args,
-    }, { timeout: name === updateCheckTool ? 120_000 : 30_000, commit: name === "mutate_worklog_task" });
+    }, {
+      timeout: name === memoryTestTool ? 330_000 : name === updateCheckTool ? 120_000 : 30_000,
+      commit: name === "mutate_worklog_task",
+    });
     return result;
   }
 
@@ -242,7 +246,7 @@ export async function apply(ctx) {
     const opened = await bridge(target, "worklog_panel_open");
     if (opened.structuredContent?.state !== "ready") return opened.structuredContent;
     views.set(viewId, target);
-    const worklogTools = [...toolNames].filter(name => surface === "dashboard" || !reportTools.has(name));
+    const worklogTools = [...toolNames].filter(name => surface === "dashboard" || (!reportTools.has(name) && name !== memoryTestTool));
     return { ...assets, binding: { viewId }, runtime, worklogTools };
   }, unavailable("shared_resources_unavailable", "无法加载 workLog 页面，请检查 Python 3 并重新安装插件。"));
 
@@ -260,6 +264,9 @@ export async function apply(ctx) {
     const key = body.binding?.viewId;
     const target = views.get(key);
     if (!target || target.switching || Object.keys(body.binding).length !== 1) return { content: [], structuredContent: stale() };
+    if (body.name === memoryTestTool && target.surface !== "dashboard") {
+      return { content: [], structuredContent: unavailable("dashboard_required", "请从 Dashboard 配置及测试记忆后台。") };
+    }
     if (reportTools.has(body.name) && target.surface !== "dashboard") {
       return { content: [], structuredContent: unavailable("dashboard_required", "请从 Dashboard 打开报表设置。") };
     }

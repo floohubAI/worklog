@@ -318,6 +318,7 @@ def install_plugin(payload, archive_id, version, codex_home, codex):
                 "command": sys.executable,
                 "args": ["-B", str(plugin_root / "server.py")],
                 "env": {"WORKLOG_CODEX_SESSION_HOME": str(codex_home)},
+                "tool_timeout_sec": 335,
             },
         },
     }, ensure_ascii=False, indent=2).encode()

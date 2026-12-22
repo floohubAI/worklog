@@ -139,6 +139,109 @@ class PanelBridgeTests(unittest.TestCase):
         self.assertEqual(self.submit({**create, "mode": "lookup"})["code"], "receipt_unavailable")
         self.assertEqual(database.read_bytes(), damaged)
 
+    def test_memory_probe_fixed_input_and_live_dashboard(self):
+        probe = "test_worklog_memory_backend"
+        window = self.new_view("opencode", "dashboard")
+        selection = {"backend": "codex", "model": None, "reasoning": None}
+        args = {"selection": selection}
+        save = {"settings": {"backend": "codex"}}
+        self.assertEqual(self.bridge("opencode", "project", probe, args, self.a)["code"], "dashboard_required")
+        self.assertEqual(self.bridge("opencode", "project", "save_worklog_memory_settings", save, self.a)["code"],
+                         "dashboard_required")
+        for invalid in ({"selection": {"backend": "codex", "material": "private sample"}},
+                        {"selection": {"model": None}}):
+            self.assertEqual(self.bridge("opencode", "dashboard", probe, invalid, view=window)["code"], "invalid_input")
+        self.assertEqual(self.bridge("dsh", "dashboard", probe, args, view=window)["code"], "stale_view")
+        self.env["OPENCODE_SESSION_ID"] = "synthetic-chat"
+        self.assertEqual(self.bridge("opencode", "dashboard", probe, args, view=window)["code"], "panel_required")
+        del self.env["OPENCODE_SESSION_ID"]
+
+        # Keep the backend model response pending while closing the actual view.
+        payload = """
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from threading import Event
+from unittest.mock import patch
+import json
+import sys
+
+sys.path.insert(0, sys.argv[1])
+from panel_bridge import call
+from panel_tools import MEMORY_TEST
+import worklog_memory_runtime as runtime
+
+view = {"runtimeBatch": sys.argv[2], "client": "opencode", "surface": "dashboard",
+        "panelViewId": sys.argv[3], "directory": None}
+selection = {"backend": "codex", "model": None, "reasoning": None}
+entered = Event()
+release = Event()
+requested = []
+hold = False
+
+class Execution:
+    def start(self):
+        requested.append("submitted")
+        return "synthetic"
+
+    def finish(self, child, *, submit):
+        assert child == "synthetic"
+        if hold:
+            entered.set()
+            assert release.wait(5)
+        return {"memory": "示例项目的测试核对", "overview": "已核对测试用例"}
+
+class Adapter:
+    model = "fixture-model"
+    reasoning = "low"
+
+    def problem(self):
+        return None
+
+    def select(self, model, reasoning):
+        assert model is None and reasoning is None
+
+    @contextmanager
+    def prepare(self, plan, *, run):
+        assert plan == {"scope": "project", "mode": "first", "material": {
+            "titles": ["检查示例项目的测试用例", "核对示例项目的交付说明"]}}
+        assert run == "synthetic"
+        yield Execution()
+
+def probe():
+    return call({**view, "name": MEMORY_TEST["name"],
+                 "arguments": {"selection": selection}})["structuredContent"]
+
+with patch.object(runtime, "memory_adapter", return_value=Adapter()):
+    passed = probe()
+    assert passed["diagnosis"]["status"] == "passed"
+    assert "memory" not in passed["diagnosis"]
+    hold = True
+    with ThreadPoolExecutor(max_workers=2) as worker:
+        paused = worker.submit(probe)
+        try:
+            assert entered.wait(5)
+            revoked = worker.submit(call, {**view, "name": "worklog_panel_close", "arguments": {}})
+            assert revoked.result(timeout=5)["structuredContent"]["state"] == "ready"
+        finally:
+            release.set()
+        assert paused.result(timeout=5)["code"] == "stale_view"
+    assert probe()["code"] == "stale_view"
+assert requested == ["submitted", "submitted"]
+"""
+        databases = [proj[0] / ".worklog/worklog.sqlite3" for proj in (self.a, self.b)]
+        shared = self.home / ".local/share/worklog"
+
+        def snapshots():
+            files = [*databases, shared / "memory-runtime.json", shared / "schedule.json",
+                     *sorted((shared / "memory").rglob("*"))]
+            return {path: path.read_bytes() if path.is_file() else None for path in files}
+
+        before = snapshots()
+        result = subprocess.run([sys.executable, "-B", "-c", payload, str(self.scripts), RUNTIME_BATCH, window],
+                                env=self.env, check=False, capture_output=True, text=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(snapshots(), before)
+
     def test_create_lookup_preserves_original_result_after_current_task_changes(self):
         create = self.dashboard_create()
         first = self.ready(self.submit(create))

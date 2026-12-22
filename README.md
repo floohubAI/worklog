@@ -4,7 +4,13 @@
 
 workLog 把和 Agent 聊天时确认的工作整理成任务、待办和进展。你可以让 Agent 保存已确认的事项，在有新结果时更新对应任务，再从另一个聊天读回进度和下一步。
 
-**当前正式版** [workLog v1.0.2](https://github.com/floohubAI/worklog/releases/tag/v1.0.2)。首次安装、全量升级和故障重装使用同一交付包。 [安装与升级说明](UPGRADE.md)
+**当前正式版** [workLog v1.1.0](https://github.com/floohubAI/worklog/releases/tag/v1.1.0)。首次安装、全量升级和故障重装使用同一交付包。 [安装与升级说明](UPGRADE.md)
+
+## v1.1.0 新功能
+
+- **选择记忆整理后台**。在 Dashboard 的「记忆设置」或独立 CLI 的 `memory-configure` 中选择 Codex、DeepSeek Harness（DSH）或 OpenCode，以及对应的模型和推理强度。模型和推理强度可以跟随 Agent 默认值，CLI 可用 `memory-settings` 回读。
+- **先测试，再保存**。Dashboard 可以用固定示例测试当前选择。保存的设置从下一轮整理生效，已经开始的一轮继续使用原设置。
+- **macOS 定时整理**。Dashboard 关闭后，已启用的后台仍可按计划整理项目记忆和全局概览。后台复用 Agent 自己的登录，关闭执行工具，草稿由 workLog 校验后写回。v1.0.2 升级时沿用已确认的设置和记忆进度。
 
 ## 项目特色
 
@@ -42,7 +48,7 @@ workLog 把和 Agent 聊天时确认的工作整理成任务、待办和进展�
 
 ## 安装
 
-下载 [v1.0.2 统一交付 ZIP](https://github.com/floohubAI/worklog/releases/download/v1.0.2/worklog-v1.0.2.zip) 和 [SHA-256 校验文件](https://github.com/floohubAI/worklog/releases/download/v1.0.2/SHA256SUMS)，校验后按[安装、升级和重装指南](UPGRADE.md)操作。仅安装通用 CLI／Skill 时，在解压目录运行 `bash install-cli.sh`。独立安装 Agy 可下载[配套 ZIP](https://github.com/floohubAI/worklog/releases/download/v1.0.2/worklog-agy-1.0.2-local.zip)。
+下载 [v1.1.0 统一交付 ZIP](https://github.com/floohubAI/worklog/releases/download/v1.1.0/worklog-v1.1.0.zip) 和 [SHA-256 校验文件](https://github.com/floohubAI/worklog/releases/download/v1.1.0/SHA256SUMS)，校验后按[安装、升级和重装指南](UPGRADE.md)操作。仅安装通用 CLI／Skill 时，在解压目录运行 `bash install-cli.sh`。独立安装 Agy 可下载[配套 ZIP](https://github.com/floohubAI/worklog/releases/download/v1.1.0/worklog-agy-1.1.0-local.zip)。
 
 ### 旧版安装入口
 

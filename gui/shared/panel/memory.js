@@ -24,14 +24,21 @@
   const memorySettingsReadiness = byId("memory-settings-readiness");
   const memoryNextCheck = byId("memory-next-check");
   const memorySave = byId("memory-settings-save");
+  const memorySelectionFields = byId("memory-selection");
+  const memoryAgent = byId("memory-agent");
+  const memoryModel = byId("memory-model");
+  const memoryReasoning = byId("memory-reasoning");
+  const memoryOptionsStatus = byId("memory-options-status");
+  const memoryTest = byId("memory-test");
+  const memoryTestStatus = byId("memory-test-status");
   const globalOverviewButton = byId("open-global-overview");
   const sidebarOverviewButton = byId("open-project-overview");
 
   const memoryBackendStatus = {
     disabled: "记忆已关闭",
-    not_confirmed: "尚未启用 Codex CLI 后台",
-    unavailable: "Codex CLI 后台不可用",
-    ready: "Codex CLI 后台已就绪",
+    not_confirmed: "尚未启用记忆整理后台",
+    unavailable: "记忆整理后台不可用",
+    ready: "记忆整理后台已就绪",
     running: "后台正在整理",
   };
   const memoryViewMessages = {
@@ -42,10 +49,10 @@
     upgrade_required: "请先备份项目并升级到 schema 5。",
   };
   const memoryFailureHints = {
-    memory_auth_failed: "请在原 Codex CLI 中重新登录。",
+    memory_auth_failed: "请重新登录所选 Agent。",
     memory_backend_timeout: "整理超时，请核对后台后重试。",
-    memory_context_too_large: "整理材料超出后台上下文容量，请核对默认模型。",
-    memory_backend_config: "请核对 Codex CLI 的默认配置。",
+    memory_context_too_large: "整理材料超出后台上下文容量，请核对所选模型。",
+    memory_backend_config: "请核对所选 Agent 的本机配置。",
     memory_capacity_exceeded: "整理结果超出存储容量。",
   };
   const memoryReadinessHints = {
@@ -75,6 +82,11 @@
   let settingsVersion = 0;
   let savedMemorySettings = null;
   let savingMemory = false;
+  let memoryOptions = null;
+  let optionsVersion = 0;
+  let testVersion = 0;
+
+  const backendNames = {codex: "Codex", dsh: "DeepSeek Harness (DSH)", opencode: "OpenCode"};
 
   function replaceMemoryText(node, value) {
     if (node.textContent !== value) node.textContent = value;
@@ -300,6 +312,77 @@
     setMemoryDetail(memorySettingsReason, reason);
   }
 
+  function readMemorySelection() {
+    return {backend: memoryAgent.value, model: memoryModel.value || null, reasoning: memoryReasoning.value || null};
+  }
+
+  function clearMemoryTest() {
+    testVersion++;
+    memoryTest.disabled = !memoryOptions || savingMemory;
+    setMemoryDetail(memoryTestStatus);
+  }
+
+  function fillMemoryOptions(select, options, current, defaultValue) {
+    const followDefault = t("跟随默认值");
+    const defaultOption = new Option(defaultValue ? followDefault + " (" + defaultValue + ")" : followDefault, "");
+    const entries = options.map(value => new Option(value, value));
+    if (current && !options.includes(current)) {
+      entries.push(new Option(t("{value}（原已保存）").replace("{value}", current), current));
+    }
+    select.replaceChildren(defaultOption, ...entries);
+    select.value = current || "";
+  }
+
+  function showReasoningOptions(current) {
+    const model = memoryModel.value || memoryOptions.default_model;
+    const found = memoryOptions.models.find(entry => entry.id === model);
+    fillMemoryOptions(memoryReasoning, found?.reasoning || [], current,
+      model === memoryOptions.default_model ? memoryOptions.default_reasoning : null);
+  }
+
+  async function loadMemoryOptions(selection) {
+    const version = ++optionsVersion;
+    const currentSettings = settingsVersion;
+    const currentView = viewEpoch;
+    memoryOptions = null;
+    clearMemoryTest();
+    memoryModel.disabled = memoryReasoning.disabled = true;
+    fillMemoryOptions(memoryModel, [], selection.model, null);
+    fillMemoryOptions(memoryReasoning, [], selection.reasoning, null);
+    setMemoryDetail(memoryOptionsStatus, t("正在读取所选 Agent 的本机配置…"));
+    const result = await callTool("read_worklog_memory_settings", {backend: selection.backend});
+    if (!memorySettings.open || settingsVersion !== currentSettings || viewEpoch !== currentView ||
+        version !== optionsVersion || memoryAgent.value !== selection.backend) return;
+    if (result.state !== "ready" || !result.options) {
+      setMemoryDetail(memoryOptionsStatus, result.message || t("无法读取所选后台的本机配置。"));
+      return;
+    }
+    memoryOptions = result.options;
+    const {models, default_model, available, reason, backend_config} = memoryOptions;
+    fillMemoryOptions(memoryModel, models.map(entry => entry.id), selection.model, default_model);
+    showReasoningOptions(selection.reasoning);
+    memoryModel.disabled = memoryReasoning.disabled = savingMemory;
+    setMemoryDetail(memoryOptionsStatus, !available && reason ? t(reason) : backend_config);
+    clearMemoryTest();
+  }
+
+  async function testMemoryFromPanel() {
+    if (!dashboard || !memoryOptions || memoryTest.disabled) return;
+    const selection = readMemorySelection();
+    const version = ++testVersion;
+    const currentSettings = settingsVersion;
+    const currentView = viewEpoch;
+    memoryTest.disabled = true;
+    setMemoryDetail(memoryTestStatus, t("正在测试当前选择…"));
+    const result = await callTool("test_worklog_memory_backend", {selection}, 345_000);
+    if (!memorySettings.open || settingsVersion !== currentSettings || viewEpoch !== currentView ||
+        version !== testVersion) return;
+    memoryTest.disabled = false;
+    const message = result.state === "ready" && result.diagnosis?.status === "passed"
+      ? t("合成草稿已通过校验。") : result.message || t("测试失败，请检查所选 Agent 的本机配置。");
+    setMemoryDetail(memoryTestStatus, message);
+  }
+
   function showMemorySettings(result) {
     savedMemorySettings = result.state === "ready" ? result.settings : null;
     memoryForm.hidden = memorySave.hidden = !savedMemorySettings;
@@ -329,12 +412,27 @@
     const version = ++settingsVersion;
     const currentView = viewEpoch;
     savedMemorySettings = null;
+    memoryOptions = null;
+    memorySelectionFields.hidden = true;
+    clearMemoryTest();
     memoryForm.hidden = memoryNextCheck.hidden = memorySettingsError.hidden = memorySave.hidden = true;
     memorySettingsRetry.hidden = memorySettingsReadiness.hidden = true;
     showMemorySettingsBackend("loading", t("正在读取记忆设置…"));
     if (!memorySettings.open) memorySettings.showModal();
     const result = await callTool("read_worklog_memory_settings", {});
-    if (version === settingsVersion && memorySettings.open && currentView === viewEpoch) showMemorySettings(result);
+    if (version !== settingsVersion || !memorySettings.open || currentView !== viewEpoch) return;
+    showMemorySettings(result);
+    if (!dashboard || !savedMemorySettings) return;
+    const {backend, model, reasoning, backends} = savedMemorySettings;
+    if (!Array.isArray(backends)) return;
+    memoryAgent.replaceChildren(...backends.map(({backend: value, available}) => {
+      const name = backendNames[value] || value;
+      return new Option(available ? name : t("{agent}（未就绪）").replace("{agent}", name), value);
+    }));
+    memoryAgent.value = backend;
+    memoryAgent.disabled = false;
+    memorySelectionFields.hidden = false;
+    void loadMemoryOptions({backend, model, reasoning});
   }
 
   function openMemorySettings() {
@@ -359,6 +457,13 @@
     if (enabled !== savedMemorySettings.enabled) values.enabled = enabled;
     if (intervalValid && hours !== savedMemorySettings.interval_hours) values.interval_hours = hours;
     if (!savedMemorySettings.confirmed && memoryConfirm.checked) values.confirm_backend = true;
+    if (dashboard && !memorySelectionFields.hidden) {
+      const selection = readMemorySelection();
+      const changedBackend = selection.backend !== savedMemorySettings.backend;
+      for (const [key, value] of Object.entries(selection)) {
+        if (changedBackend || value !== savedMemorySettings[key]) values[key] = value;
+      }
+    }
     if (!Object.keys(values).length) {
       memorySettings.close();
       return;
@@ -366,6 +471,8 @@
     const currentView = viewEpoch;
     const version = settingsVersion;
     savingMemory = memorySave.disabled = memorySettingsCancel.disabled = true;
+    memoryAgent.disabled = memoryModel.disabled = memoryReasoning.disabled = true;
+    clearMemoryTest();
     memorySave.textContent = t("正在保存记忆设置…");
     memorySettingsError.hidden = true;
     overviewApplied = ++overviewRequests;
@@ -379,6 +486,9 @@
       replaceMemoryText(memoryStatus, t("记忆已关闭"));
     }
     if (!memorySettings.open || version !== settingsVersion || currentView !== viewEpoch) return;
+    memoryAgent.disabled = false;
+    memoryModel.disabled = memoryReasoning.disabled = !memoryOptions;
+    clearMemoryTest();
     if (result.state === "ready") {
       showMemorySettings(result);
       memorySettings.close();
@@ -410,10 +520,26 @@
     });
     memoryBody.addEventListener("scroll", updateMemoryOverflow, {passive: true});
     new ResizeObserver(updateMemoryOverflow).observe(memoryBody);
+    memoryAgent.addEventListener("change", () => {
+      if (!savedMemorySettings.confirmed) memoryConfirm.checked = false;
+      void loadMemoryOptions({backend: memoryAgent.value, model: null, reasoning: null});
+    });
+    memoryModel.addEventListener("change", () => {
+      showReasoningOptions(null);
+      clearMemoryTest();
+    });
+    memoryReasoning.addEventListener("change", clearMemoryTest);
+    memoryTest.addEventListener("click", () => { void testMemoryFromPanel(); });
     memorySettingsRetry.addEventListener("click", () => { void loadMemorySettings(); });
     memorySettingsCancel.addEventListener("click", () => memorySettings.close());
     memorySettings.addEventListener("cancel", event => { if (savingMemory) event.preventDefault(); });
-    memorySettings.addEventListener("close", () => { if (!memorySettings.open) settingsVersion++; });
+    memorySettings.addEventListener("close", () => {
+      if (!memorySettings.open) {
+        settingsVersion++;
+        memoryOptions = null;
+        clearMemoryTest();
+      }
+    });
     const saveMemory = event => { void saveMemoryFromPanel(event); };
     // Some hosts sandbox the panel without allow-forms.
     memorySave.addEventListener("click", saveMemory);

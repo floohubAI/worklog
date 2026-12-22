@@ -4,7 +4,13 @@
 
 workLog turns information scattered across your chats with an agent into tasks, to-dos, and progress records you can track. Discuss the work as usual, then ask workLog to pull the agreed action items from the current chat and save them. As work progresses, ask your agent to update the records. This saves time you would spend creating tasks one by one, tracking progress by hand, and repeating context.
 
-**Current stable release** [workLog v1.0.2](https://github.com/floohubAI/worklog/releases/tag/v1.0.2). The same package supports initial installation, full upgrades, and repair. [Installation and upgrade guide (Chinese)](UPGRADE.md)
+**Current stable release** [workLog v1.1.0](https://github.com/floohubAI/worklog/releases/tag/v1.1.0). The same package supports initial installation, full upgrades, and repair. [Installation and upgrade guide (Chinese)](UPGRADE.md)
+
+## What's new in v1.1.0
+
+- **Choose a memory backend.** Select Codex, DeepSeek Harness (DSH), or OpenCode in Dashboard Memory Settings or with the standalone CLI command `memory-configure`. Choose a model and reasoning effort from the agent's local configuration or follow its defaults. Read back your settings with `memory-settings`.
+- **Test before saving.** The Dashboard tests the current selection with a fixed sample. Saved changes take effect on the next run. A run already in progress keeps its original settings.
+- **Run memory maintenance on a macOS schedule.** After setup, workLog can update project memories and the global overview with the Dashboard closed. Each backend uses its existing agent login with execution tools disabled. workLog validates the draft before saving it. Upgrading from v1.0.2 preserves existing confirmation and memory checkpoints.
 
 ## Highlights
 
@@ -42,7 +48,7 @@ This patch restores the task title and project line on **Needs attention** cards
 
 ## Installation
 
-Download the [v1.0.2 unified release ZIP](https://github.com/floohubAI/worklog/releases/download/v1.0.2/worklog-v1.0.2.zip), verify it against [SHA256SUMS](https://github.com/floohubAI/worklog/releases/download/v1.0.2/SHA256SUMS), and follow the [installation, upgrade, and repair guide (Chinese)](UPGRADE.md). To install just the shared CLI and Skill, run `bash install-cli.sh` from the extracted directory. For a standalone Antigravity installation, download the [matching Agy ZIP](https://github.com/floohubAI/worklog/releases/download/v1.0.2/worklog-agy-1.0.2-local.zip).
+Download the [v1.1.0 unified release ZIP](https://github.com/floohubAI/worklog/releases/download/v1.1.0/worklog-v1.1.0.zip), verify it against [SHA256SUMS](https://github.com/floohubAI/worklog/releases/download/v1.1.0/SHA256SUMS), and follow the [installation, upgrade, and repair guide (Chinese)](UPGRADE.md). To install just the shared CLI and Skill, run `bash install-cli.sh` from the extracted directory. For a standalone Antigravity installation, download the [matching Agy ZIP](https://github.com/floohubAI/worklog/releases/download/v1.1.0/worklog-agy-1.1.0-local.zip).
 
 ### Legacy installation options
 

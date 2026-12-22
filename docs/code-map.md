@@ -25,7 +25,8 @@
 
 | 要查的功能 | 从哪里读 | 复用时留意 |
 | --- | --- | --- |
-| 启用、后台与定时 | [运行和设置](../worklog_memory_runtime.py) · [Codex 后台](../worklog_memory_backend.py) | 用户级开关、首次确认、计划和运行身份共用持久状态。模型只接收当轮材料，等待与报表和前台保存独立。 |
+| 启用、后台与定时 | [运行和设置](../worklog_memory_runtime.py) · [后台分发与草稿解析](../worklog_memory_backend.py) · [调度](../worklog_schedule.py) | CLI 与 Dashboard 共用 `save_memory_settings()`。正式整理领用租约时固定后台及选项，每次提交前复核启用状态和租约。App-only 合成测试与正式整理共用适配器和草稿校验。 |
+| 后台适配 | [Codex](../worklog_memory_codex.py) · [DSH](../worklog_memory_dsh.py) · [OpenCode](../worklog_memory_opencode.py) | 各自从本机配置读取模型与推理强度，沿用 Agent 原生认证，只接收当轮材料。打包及已登记的调度使用同批运行文件。 |
 | 首轮、增量、发布和恢复 | [项目和全局存储](../worklog_memory.py) | 用登记判定就绪。任务变更与结构化记录分别维护检查点。项目和全局通过同一入口校验身份、运行、版本和证据后发布。 |
 | 原文与项目定位 | [CLI 分发](../worklog.py) · [记忆查询](../worklog_memory_query.py) | 聊天原文受实际工作目录绑定约束。定位只提供项目级线索。人工显式入口和聊天复用上下文组装，并沿用原文查证。 |
 | 全局汇总和保存容量 | [全局选材和计量](../worklog_memory_global.py) | 每个项目批次结束后检查一次全局。用于比较的概览 Hash 和正文实际采用的来源分开记录。 |

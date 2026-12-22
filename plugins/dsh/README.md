@@ -1,6 +1,6 @@
 # workLog for DeepSeek Harness
 
-workLog DSH 插件使用 DeepSeek Harness 桌面的 Dashboard、项目侧栏、会话与工作目录接口。请在安装后打开 Dashboard 和项目侧栏核对加载结果。包内附 workLog CLI／Skill 及共用任务面板。运行需要 Python 3.9 或更新版本，并能通过 `python3` 调用。
+workLog DSH 插件使用 DeepSeek Harness 桌面的 Dashboard、项目侧栏、会话与工作目录接口。v1.1.0 已在 DeepSeek Harness 0.3.0-rc.4 验证原生 Dashboard 和定时记忆整理。请在安装后打开 Dashboard 和项目侧栏核对加载结果。包内附 workLog CLI／Skill 及共用任务面板。运行需要 Python 3.9 或更新版本，并能通过 `python3` 调用。
 
 Dashboard「任务」页和项目侧栏的任务标签收在更新时间左侧的 `#` 中。点击即可查看、添加、移除或筛选标签。
 

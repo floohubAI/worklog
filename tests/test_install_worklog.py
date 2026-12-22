@@ -36,8 +36,8 @@ class UnifiedInstallerTests(unittest.TestCase):
             "codex": {"compatibility": {"minimum": "26.1120.50957"}},
             "opencode": {"compatibility": {"minimum": "2.4.2"}},
         }
-        for version, legacy in (("0.2.2-rc.5", "desktop"), ("0.3.0-rc.3", "desktop"), ("0.3.0", "incompatible"),
-                                ("0.1.0", "incompatible"), ("9.0.0", "incompatible"), ("", "incompatible")):
+        for version, legacy in (("0.2.2-rc.5", "desktop"), ("0.3.0-rc.3", "desktop"), ("0.3.0-rc.4", "incompatible"),
+                                ("0.3.0", "incompatible"), ("0.1.0", "incompatible"), ("9.0.0", "incompatible"), ("", "incompatible")):
             with self.subTest(version=version):
                 (app / "Info.plist").write_bytes(plistlib.dumps(
                     {"CFBundleIdentifier": "com.deepseek.dsh", "CFBundleShortVersionString": version},

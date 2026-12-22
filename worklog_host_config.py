@@ -66,17 +66,21 @@ def unique_config_keys(pairs):
     return values
 
 
-def opencode_registrations(path, *, include=None):
-    """Find workLog registrations in both supported configuration keys."""
-    try:
-        text = path.read_text(encoding="utf-8")
-    except FileNotFoundError:
-        return []
+def parse_opencode_config(text):
     text = JSON_COMMENTS.sub(lambda match: match[1] or "", text)
     text = JSON_TRAILING_COMMA.sub(lambda match: match[1] or "", text)
     config = json.loads(text, object_pairs_hook=unique_config_keys)
     if not isinstance(config, dict):
-        raise ValueError(f"Invalid OpenCode configuration: {path}")
+        raise ValueError("OpenCode configuration must be an object.")
+    return config
+
+
+def opencode_registrations(path, *, include=None):
+    """Find workLog registrations in both supported configuration keys."""
+    try:
+        config = parse_opencode_config(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return []
     found = []
     for key in ("plugin", "plugins"):
         specs = config.get(key, [])

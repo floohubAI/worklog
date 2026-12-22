@@ -98,7 +98,11 @@ def arguments(argv):
     followup.choices["apply"].add_argument("--write-instructions", action="store_true")
     followup.choices["apply"].add_argument("--enable", action="store_true")
     commands.add_parser("memory-settings", help="read the current user's memory settings")
-    commands.add_parser("memory-configure", help="save memory settings and confirm the background CLI").add_argument("--request-json")
+    memory_configure = commands.add_parser(
+        "memory-configure", help="save memory settings for Codex, DSH or OpenCode",
+        description="Set backend, model or reasoning. Use JSON null to follow the Agent default.",
+    )
+    memory_configure.add_argument("--request-json")
     commands.add_parser("memory-check", help="check for pending project and global memory updates")
     commands.add_parser("memory-context", help="read matching context in the explicitly selected project").add_argument("--request-json")
     commands.add_parser("release-version", help="read the installed CLI and Skill release version")

@@ -1,6 +1,6 @@
 const assert = require("node:assert/strict");
 const { createHash } = require("node:crypto");
-const { readFileSync, renameSync } = require("node:fs");
+const { mkdirSync, readFileSync, renameSync, writeFileSync } = require("node:fs");
 const { join } = require("node:path");
 const { withRealPanel } = require("./real_panel_harness.cjs");
 
@@ -73,7 +73,7 @@ withRealPanel(chromium, async h => {
   await globalTrigger.click();
   assert.equal(await globalTrigger.getAttribute("aria-expanded"), "true");
   await board.locator("#dashboard-progress-header + #memory-overview").waitFor();
-  await overview(board).getByText("尚未启用 Codex CLI 后台").waitFor();
+  await overview(board).getByText("尚未启用记忆整理后台").waitFor();
   await assertMemoryIcon(board.locator("#memory-overview-settings"), "记忆设置", "memory-settings");
   await globalTrigger.click();
   assert.equal(await overview(board).isVisible(), false);
@@ -137,7 +137,7 @@ withRealPanel(chromium, async h => {
     [{backendStatus: "ready", backendReason: null, failed: true}, "上次整理失败"],
     [{backendStatus: "unavailable", backendReason: "请在原 Codex CLI 中重新登录。",
       failed: true, failureCode: "memory_auth_failed"},
-      "上次整理失败 · 请在原 Codex CLI 中重新登录。"],
+      "上次整理失败 · 请重新登录所选 Agent。"],
   ]) {
     h.intercept(async (request, dispatch) => {
       const response = JSON.parse(await dispatch());
@@ -190,7 +190,7 @@ withRealPanel(chromium, async h => {
   await side.locator("#memory-overview-close").click();
 
   const {page: otherPage, frame: other} = await h.open("dashboard");
-  const {frame: staleSettings} = await h.open("dashboard");
+  const {page: stalePage, frame: staleSettings} = await h.open("dashboard");
   let failOnce = true;
   h.intercept(async (request, dispatch) => {
     if (request.name === "read_worklog_memory_settings" && failOnce) {
@@ -259,7 +259,101 @@ withRealPanel(chromium, async h => {
   assert.equal(await staleSettings.locator("#memory-confirmation").isVisible(), false);
   assert.equal(await staleSettings.locator("#memory-enabled").isChecked(), false);
   assert.equal(h.calls.filter(call => call.name === "save_worklog_memory_settings").length, 3);
-  console.log("PASS AT-15: same-name project identity, running, failure, unavailable source, settings cancellation and shutdown without project writes");
+  const profile = join(h.home, ".codex");
+  mkdirSync(profile, {recursive: true});
+  writeFileSync(join(profile, "config.toml"), 'model = "fixture-model"\nmodel_reasoning_effort = "low"\n');
+  writeFileSync(join(profile, "models_cache.json"), JSON.stringify({ models: [
+    {slug: "fixture-model", supported_reasoning_levels: [{effort: "low"}, {effort: "high"}]},
+    {slug: "other-model", supported_reasoning_levels: [{effort: "high"}]},
+  ]}));
+  await staleSettings.locator("#memory-settings-cancel").click();
+  await staleSettings.locator("#open-memory-settings").click();
+  const model = staleSettings.locator("#memory-model");
+  const reasoning = staleSettings.locator("#memory-reasoning");
+  const testButton = staleSettings.locator("#memory-test");
+  const testStatus = staleSettings.locator("#memory-test-status");
+  const tool = "test_worklog_memory_backend";
+  const memoryCLI = (command, input) => JSON.parse(h.python([join(h.scripts, "worklog.py"), command], input));
+  const runtimePath = join(h.home, ".local/share/worklog/memory-runtime.json");
+  const beforeProbe = sha(runtimePath);
+  await staleSettings.locator("#memory-model:enabled").waitFor();
+  assert.equal(await model.inputValue(), "");
+  assert.match(await model.locator('option[value=""]').textContent(), /fixture-model/);
+  await model.selectOption("fixture-model");
+  await reasoning.selectOption("high");
+
+  let received;
+  let release;
+  const waiting = new Promise(resolve => { received = resolve; });
+  const held = new Promise(resolve => { release = resolve; });
+  h.intercept(async (request, dispatch) => {
+    if (request.name !== tool) return dispatch();
+    received(request.arguments);
+    await held;
+    return JSON.stringify({structuredContent: {state: "ready", diagnosis: {status: "passed"}}});
+  });
+  await testButton.click();
+  assert.deepEqual(await waiting, {selection: {backend: "codex", model: "fixture-model", reasoning: "high"}});
+  await waitText(testStatus, "正在测试当前选择…");
+  await model.selectOption("other-model");
+  release();
+  await stalePage.waitForTimeout(100);
+  assert.equal(await testStatus.isVisible(), false);
+  assert.equal(await reasoning.inputValue(), "");
+  assert.equal(memoryCLI("memory-settings").result.model, null);
+
+  h.intercept(async (request, dispatch) => {
+    if (request.name !== tool) return dispatch();
+    return JSON.stringify({structuredContent: {state: "unavailable", message: "隔离测试：模型调用失败"}});
+  });
+  await testButton.click();
+  await waitText(testStatus, "隔离测试：模型调用失败");
+  h.intercept(async (request, dispatch) => {
+    if (request.name !== tool) return dispatch();
+    return JSON.stringify({structuredContent: {state: "ready", diagnosis: {status: "passed"}}});
+  });
+  await testButton.click();
+  await waitText(testStatus, "合成草稿已通过校验。");
+  h.intercept(null);
+  assert.equal(memoryCLI("memory-settings").result.model, null);
+  assert.equal(sha(runtimePath), beforeProbe);
+
+  let capturedClose;
+  let releaseClose;
+  const closeStarted = new Promise(resolve => { capturedClose = resolve; });
+  const closeWait = new Promise(resolve => { releaseClose = resolve; });
+  h.intercept(async (request, dispatch) => {
+    if (request.name !== tool) return dispatch();
+    capturedClose();
+    await closeWait;
+    return JSON.stringify({structuredContent: {state: "ready", diagnosis: {status: "passed"}}});
+  });
+  await testButton.click();
+  await closeStarted;
+  await staleSettings.locator("#memory-settings-cancel").click();
+  await staleSettings.locator("#open-memory-settings").click();
+  await staleSettings.locator("#memory-model:enabled").waitFor();
+  releaseClose();
+  h.intercept(null);
+  await stalePage.waitForTimeout(100);
+  assert.equal(await testStatus.isVisible(), false);
+  assert.equal(await model.inputValue(), "");
+
+  await model.selectOption("other-model");
+  await reasoning.selectOption("high");
+  await staleSettings.locator("#memory-settings-save").click();
+  await staleSettings.locator("#memory-settings").waitFor({state: "hidden"});
+  const saved = memoryCLI("memory-settings").result;
+  assert.equal(saved.model, "other-model");
+  assert.equal(saved.reasoning, "high");
+  memoryCLI("memory-configure", {model: null, reasoning: null});
+  await staleSettings.locator("#open-memory-settings").click();
+  await staleSettings.locator("#memory-model:enabled").waitFor();
+  assert.equal(await model.inputValue(), "");
+  assert.equal(await reasoning.inputValue(), "");
+  assert.deepEqual(databases.map(sha), before);
+
+  console.log("PASS AT-15: real panel settings, CLI cross-read, test responses, stale selection, and preserved project data");
 }).catch(error => {
   console.error(error);
   process.exitCode = 1;

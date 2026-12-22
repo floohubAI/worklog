@@ -22,6 +22,7 @@ async function compatibleSkill(skill) {
   }
 }
 const updateCheckTool = "run_worklog_update_check";
+const memoryTestTool = "test_worklog_memory_backend";
 const reportTools = new Set(["read_worklog_report_settings", "save_worklog_report_settings"]);
 const tools = new Set([
   "read_worklog_codex_handoff", "read_worklog_task_sections", "read_worklog_history", "access_worklog_material",
@@ -94,7 +95,7 @@ function python(script, args, request, { timeout = 30_000 } = {}) {
 }
 
 function allowedTool(surface, name, args) {
-  if (reportTools.has(name)) return surface === "dashboard";
+  if (reportTools.has(name) || name === memoryTestTool) return surface === "dashboard";
   if (name === "worklog_panel_select") return surface === "project";
   return name === entryTool[surface] || (tools.has(name)
     && (name !== "check_worklog_update" || args.component === "cli"));
@@ -120,7 +121,7 @@ function main(ctx) {
   const bridge = (target, name, args = {}) => python(script("panel_bridge"), [], {
     runtimeBatch, client: "opencode", surface: target.surface, directory: target.directory,
     panelViewId: target.panelViewId, name, arguments: args,
-  }, { timeout: name === updateCheckTool ? 120_000 : undefined });
+  }, { timeout: name === memoryTestTool ? 330_000 : name === updateCheckTool ? 120_000 : undefined });
   ctx.provide(contract(ctx), {
     load: async (payload) => {
       const { surface, sessionId, directory } = JSON.parse(payload);
@@ -209,7 +210,7 @@ function panelView(ctx, bridge, surface, currentSession) {
     client: "opencode", theme: ctx.appearance.mode(), locale: ctx.locale.locale(),
     systemLocale: navigator.languages[0] || navigator.language,
     config, supportsContinue: false, updateComponents: ["cli"],
-    worklogTools: surface === "dashboard" ? [...tools, ...reportTools] : [...tools],
+    worklogTools: surface === "dashboard" ? [...tools, ...reportTools, memoryTestTool] : [...tools],
   });
   const session = sessionBinding(currentSession?.());
   createEffect(() => {
@@ -264,6 +265,10 @@ function panelView(ctx, bridge, surface, currentSession) {
       }
       const name = params?.name;
       const args = params?.arguments === undefined ? {} : params.arguments;
+      if (method === "tools/call" && name === memoryTestTool && surface !== "dashboard") {
+        toFrame({ id, result: resultError("dashboard_required", "请从 Dashboard 配置及测试记忆后台。") });
+        return;
+      }
       if (method === "tools/call" && reportTools.has(name) && surface !== "dashboard") {
         toFrame({ id, result: resultError("dashboard_required", "请从 Dashboard 打开报表设置。") });
         return;

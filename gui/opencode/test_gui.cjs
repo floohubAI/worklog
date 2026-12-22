@@ -279,7 +279,7 @@ test("两个面板公开相同的更新工具，聊天切换仍使用原面板",
   }
 });
 
-test("只有共用检查领取较长的 Python 调用时限", async () => {
+test("更新检查及合成测试各自使用较长的 Python 调用时限", async () => {
   const observed = [];
   const { backend } = setup({ html: "<head></head>", config: { version: 2 } },
     (request, { timeout }) => observed.push([request.name, timeout]));
@@ -287,13 +287,14 @@ test("只有共用检查领取较长的 Python 调用时限", async () => {
   for (const [name, args] of [
     ["run_worklog_update_check", { trigger: "auto" }],
     ["run_worklog_update_check", { trigger: "manual" }],
+    ["test_worklog_memory_backend", { selection: { backend: "codex", model: null } }],
     ["read_worklog_update_status", {}], ["open_worklog_dashboard", {}], ["check_worklog_update", { component: "cli" }],
   ]) {
     await backend.call(JSON.stringify({ surface: "dashboard", hostViewId, name, arguments: args }));
   }
   assert.deepEqual(observed, [
     ["run_worklog_update_check", 120_000], ["run_worklog_update_check", 120_000],
-    ["read_worklog_update_status", 30_000], ["open_worklog_dashboard", 30_000], ["check_worklog_update", 30_000],
+    ["test_worklog_memory_backend", 330_000], ["read_worklog_update_status", 30_000], ["open_worklog_dashboard", 30_000], ["check_worklog_update", 30_000],
   ]);
 });
 

@@ -1,5 +1,6 @@
 """Shared workLog panel tool definitions and dispatch."""
 
+from contextlib import contextmanager
 from pathlib import Path
 import re
 
@@ -90,6 +91,18 @@ REPORT_TOOLS = {tool["name"]: tool for tool in (REPORT_READ, REPORT_SAVE)}
 MEMORY_SETTINGS = app_tool(
     "read_worklog_memory_settings", "读取记忆设置", "读取当前用户的共享记忆设置。", {},
 )
+MEMORY_SETTINGS["inputSchema"]["properties"]["backend"] = IDENTIFIER
+MEMORY_SELECTION = {
+    "type": "object",
+    "required": ["backend"],
+    "properties": {key: {"type": ["string", "null"] if key != "backend" else "string", "minLength": 1}
+                   for key in ("backend", "model", "reasoning")},
+    "additionalProperties": False,
+}
+MEMORY_TEST = app_tool(
+    "test_worklog_memory_backend", "测试记忆后台", "使用 workLog 固定的合成材料测试所选后台。",
+    {"selection": MEMORY_SELECTION}, open_world=True, write=True,
+)
 MEMORY_SAVE = app_tool(
     "save_worklog_memory_settings", "保存记忆设置", "保存当前用户的共享记忆设置。",
     {"settings": {"type": "object"}}, write=True,
@@ -100,7 +113,7 @@ MEMORY_GLOBAL = app_tool(
 MEMORY_PROJECT = app_tool(
     "read_worklog_project_overview", "读取项目概览", "读取当前视图已核实的项目概览。", {}, project=True,
 )
-MEMORY_TOOLS = {tool["name"]: tool for tool in (MEMORY_SETTINGS, MEMORY_SAVE, MEMORY_GLOBAL, MEMORY_PROJECT)}
+MEMORY_TOOLS = {tool["name"]: tool for tool in (MEMORY_SETTINGS, MEMORY_SAVE, MEMORY_TEST, MEMORY_GLOBAL, MEMORY_PROJECT)}
 MEMORY_FAILURE_CODES = {
     "memory_auth_failed", "memory_backend_timeout", "memory_context_too_large",
     "memory_backend_config", "memory_capacity_exceeded",
@@ -153,23 +166,46 @@ def memory_panel_readiness():
 def run_memory_tool(tool, arguments, source):
     from project_panel import panel_view_lock, panel_view_path, read_panel_view, task_view_target
     from worklog_memory import read_global_memory, read_project_memory
-    from worklog_memory_runtime import read_memory_settings, save_memory_settings
+    from worklog_memory_runtime import (
+        read_memory_backend_options, read_memory_settings, save_memory_settings, test_memory_backend,
+    )
     from worklog_store import project_db
 
     if not valid_arguments(tool, arguments):
         raise PanelError("记忆请求无效。", "invalid_input")
+    dashboard = source[0].endswith("-dashboard")
+    if not dashboard and (tool is MEMORY_TEST or (tool is MEMORY_SETTINGS and "backend" in arguments)
+                          or (tool is MEMORY_SAVE and arguments["settings"].keys() & MEMORY_SELECTION["properties"].keys())):
+        raise PanelError("请从 Dashboard 配置及测试记忆后台。", "dashboard_required")
+
+    @contextmanager
+    def live_view():
+        with panel_view_lock(panel_view_path(source[1]).parent):
+            read_panel_view(source)
+            yield
+
     project = None
     try:
+        if tool is MEMORY_TEST:
+            selection = arguments["selection"]
+            if not {"backend"} <= selection.keys() <= MEMORY_SELECTION["properties"].keys():
+                raise PanelError("测试只接受后台、模型和推理强度。", "invalid_input")
+            read_panel_view(source)
+            diagnosis = test_memory_backend(selection, submission_guard=live_view)
+            read_panel_view(source)
+            return {"state": "ready", "diagnosis": diagnosis}
         if tool is MEMORY_SAVE:
-            view_path = panel_view_path(source[1])
-            with panel_view_lock(view_path.parent):
-                read_panel_view(source)
+            with live_view():
                 settings = save_memory_settings(arguments["settings"])
         elif tool is MEMORY_SETTINGS:
+            if "backend" in arguments:
+                options = read_memory_backend_options(arguments["backend"])
+                read_panel_view(source)
+                return {"state": "ready", "options": options}
             settings = read_memory_settings()
         else:
             if tool is MEMORY_GLOBAL:
-                if not source[0].endswith("-dashboard"):
+                if not dashboard:
                     raise PanelError("请从 Dashboard 打开全局概览。", "dashboard_required")
                 memory = read_global_memory()
                 overview = memory.get("memory")
@@ -186,6 +222,8 @@ def run_memory_tool(tool, arguments, source):
     if tool in (MEMORY_SETTINGS, MEMORY_SAVE):
         fields = ("enabled", "confirmed", "interval_hours", "status", "reason", "backend",
                   "backend_available", "automatic_schedule", "next_check_at")
+        if dashboard:
+            fields += ("model", "reasoning", "backends")
         data = {"state": "ready", "settings": {key: settings.get(key) for key in fields}}
         if tool is MEMORY_SETTINGS:
             data["readiness"] = memory_panel_readiness()

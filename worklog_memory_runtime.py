@@ -1,6 +1,6 @@
 """Coordinate the workLog memory setting, model dispatch, and maintenance schedule."""
 
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import datetime, timedelta, timezone
 import math
 import os
@@ -11,7 +11,7 @@ import sys
 import time
 from uuid import uuid4
 
-from worklog_memory_backend import CodexMemoryAdapter, MODEL_TIMEOUT_SECONDS
+from worklog_memory_backend import BACKENDS, MODEL_TIMEOUT_SECONDS, memory_adapter
 from worklog_projects import registry_path
 from worklog_store import WorklogError
 from worklog_update_guard import business_write
@@ -19,7 +19,11 @@ from worklog_weekly import config_lock, read_json, save_json, timestamp
 
 LEASE_SECONDS = MODEL_TIMEOUT_SECONDS + 60
 DEFAULTS = {"enabled": True, "confirmed": False, "interval_hours": 4, "next_check_at": None}
-SETTINGS = {"enabled", "interval_hours", "confirm_backend"}
+SELECTION = {"backend": "codex", "model": None, "reasoning": None}
+SETTINGS = {"enabled", "interval_hours", "confirm_backend", *SELECTION}
+SYNTHETIC_PLAN = {"scope": "project", "mode": "first", "material": {
+    "titles": ["检查示例项目的测试用例", "核对示例项目的交付说明"],
+}}
 RUN_ERRORS = (OSError, sqlite3.Error, ValueError, WorklogError)
 STALE_CODE = "stale_memory_run"
 
@@ -37,7 +41,11 @@ def _state(path):
         saved = read_json(path, {})
         if not isinstance(saved, dict):
             raise ValueError("settings are not a JSON object")
-        state = {**DEFAULTS, **saved}
+        state = {**DEFAULTS, **SELECTION, **saved}
+        if state["backend"] not in BACKENDS or any(
+                state[key] is not None and (not isinstance(state[key], str) or not state[key].strip())
+                for key in ("model", "reasoning")):
+            raise ValueError("invalid backend selection")
         if any(type(state[key]) is not bool for key in ("enabled", "confirmed")):
             raise ValueError("invalid switch")
         interval = state["interval_hours"]
@@ -76,26 +84,80 @@ def _active(state):
     return lease
 
 
-def _gate(state, adapter, *, manual_retry=False):
+def _disabled(state):
     if not state["enabled"]:
         return "disabled", "记忆已关闭，仍可查询原始工作记录。"
     if not state["confirmed"]:
         return "not_confirmed", "请核对材料与后台配置来源，再确认首次启用。"
+    return None
+
+
+def _selection(state):
+    return {key: state[key] for key in SELECTION}
+
+
+def _auth_state(state, revision):
+    return {"selection_id": state.get("selection_id"), "backend": state["backend"], "revision": revision}
+
+
+def _gate(state, adapter, *, manual_retry=False):
     if problem := adapter.problem():
         return "unavailable", problem
-    if not manual_retry and state.get("auth_failed") and state["auth_failed"] == adapter.credential_revision():
-        return "unavailable", "请修复原 Codex CLI 的登录。修复后也可手动重试同一后台。"
+    failed = state.get("auth_failed")
+    if not manual_retry and failed and failed == _auth_state(state, adapter.credential_revision()):
+        return "unavailable", "请修复所选后台的原生登录。修复后也可手动重试同一后台。"
     return None
+
+
+def _options(backend, adapter):
+    reason = adapter.problem()
+    try:
+        return {"backend": backend, "available": reason is None, "reason": reason,
+                "backend_config": str(adapter.config_path), **adapter.options()}
+    except (OSError, ValueError, TypeError, AttributeError, WorklogError):
+        return {"backend": backend, "available": False, "reason": "无法读取所选后台的本机配置。",
+                "backend_config": str(adapter.config_path),
+                "models": [], "default_model": None, "default_reasoning": None}
+
+
+def read_memory_backend_options(backend, *, home=None):
+    return _options(backend, memory_adapter(backend, home))
+
+
+def _configure_selection(values, previous):
+    selected = _selection(previous)
+    if values.get("backend", selected["backend"]) != selected["backend"]:
+        selected.update(model=None, reasoning=None)
+    selected.update({key: values[key] for key in SELECTION if key in values})
+    if selected["backend"] not in BACKENDS or any(
+            selected[key] is not None and (not isinstance(selected[key], str) or not selected[key].strip())
+            for key in ("model", "reasoning")):
+        raise WorklogError("invalid_input", "请提供支持的后台、模型和推理强度，默认值使用 null。")
+    return selected
+
+
+def _validate_selection(selected, adapter):
+    if selected["model"] is None and selected["reasoning"] is None:
+        return
+    options = _options(selected["backend"], adapter)
+    model = selected["model"] or options["default_model"]
+    entry = next((row for row in options["models"] if row["id"] == model), None)
+    if not entry or selected["reasoning"] is not None and selected["reasoning"] not in entry["reasoning"]:
+        raise WorklogError("invalid_input", "所选模型或推理强度不在这个后台的本机配置中。")
 
 
 def read_memory_settings(*, home=None):
     state = _state(_state_path(home))
-    adapter = CodexMemoryAdapter(home)
-    gate = _gate(state, adapter)
-    active = _active(state)
+    adapters = {backend: memory_adapter(backend, home) for backend in BACKENDS}
+    adapter = adapters[state["backend"]]
+    backends = []
+    for backend, instance in adapters.items():
+        problem = instance.problem()
+        backends.append({"backend": backend, "available": problem is None, "reason": problem})
+    gate = _disabled(state) or _gate(state, adapter)
     if gate:
         status, reason = gate
-    elif active:
+    elif _active(state):
         status, reason = "running", None
     else:
         status, reason = "ready", None
@@ -106,12 +168,11 @@ def read_memory_settings(*, home=None):
     except RUN_ERRORS:
         scheduled = False
     return {
-        **{key: state[key] for key in DEFAULTS},
-        "status": status,
-        "reason": reason,
-        "backend": "codex",
-        "backend_config": str(adapter.profile / "config.toml"),
+        **{key: state[key] for key in DEFAULTS}, **_selection(state),
+        "status": status, "reason": reason,
+        "backend_config": str(adapter.config_path),
         "backend_available": adapter.problem() is None,
+        "backends": backends,
         "automatic_schedule": scheduled,
         "last_run": state.get("last_run"),
         "global_retry": state.get("global_retry") is True,
@@ -124,7 +185,7 @@ def save_memory_settings(values, *, home=None, now=None):
     if "enabled" in values and type(values["enabled"]) is not bool:
         raise WorklogError("invalid_input", "记忆开关必须为布尔值。")
     if "confirm_backend" in values and values["confirm_backend"] is not True:
-        raise WorklogError("invalid_input", "请明确确认启用 Codex 后台。")
+        raise WorklogError("invalid_input", "请明确确认启用所选记忆后台。")
     if "interval_hours" in values:
         interval = values["interval_hours"]
         if type(interval) is not int or not 1 <= interval <= 24:
@@ -133,6 +194,13 @@ def save_memory_settings(values, *, home=None, now=None):
     now = _now(now)
     with business_write(home), config_lock(path):
         state = _state(path)
+        if values.keys() & SELECTION.keys():
+            selected = _configure_selection(values, state)
+            adapter = memory_adapter(selected["backend"], home)
+            _validate_selection(selected, adapter)
+            if selected != _selection(state):
+                state.update(selected, selection_id=uuid4().hex)
+                state.pop("auth_failed", None)
         if values.get("enabled", state["enabled"]) != state["enabled"]:
             state["enabled"] = values["enabled"]
             state.pop("lease", None)
@@ -165,23 +233,31 @@ def _dispatch_first_memory_check(home, now):
 
 def _start_run(adapter, *, home, now, scheduled):
     path = _state_path(home)
-    state = _state(path)
-    if gate := _gate(state, adapter, manual_retry=not scheduled):
-        return None, {"status": gate[0], "reason": gate[1], "launches": 0}
     with business_write(home), config_lock(path):
         state = _state(path)
-        if gate := _gate(state, adapter, manual_retry=not scheduled):
-            return None, {"status": gate[0], "reason": gate[1], "launches": 0}
+        disabled = _disabled(state)
+        if disabled:
+            return None, {"status": disabled[0], "reason": disabled[1], "launches": 0}
         if _active(state):
             return None, {"status": "running", "launches": 0}
         if scheduled and not _due(state, now):
             return None, {"status": "waiting", "launches": 0}
+        selected = _selection(state)
+        instance = adapter if adapter is not None else memory_adapter(selected["backend"], home)
+        if gate := _gate(state, instance, manual_retry=not scheduled):
+            return None, {"status": gate[0], "reason": gate[1], "launches": 0}
+        if adapter is None:
+            try:
+                _validate_selection(selected, instance)
+                instance.select(selected["model"], selected["reasoning"])
+            except RUN_ERRORS as error:
+                return None, {"status": "unavailable", "reason": _reason(error)["message"], "launches": 0}
         run = uuid4().hex
         state["lease"] = {"id": run, "pid": os.getpid(), "expires_at": time.time() + LEASE_SECONDS}
         if scheduled:
             state["next_check_at"] = timestamp(now + timedelta(hours=state["interval_hours"]))
         save_json(path, state)
-        return run, None
+        return (run, selected, state.get("selection_id"), instance), None
 
 
 @contextmanager
@@ -208,14 +284,19 @@ def _process_plan(plan, adapter, run, result, *, home):
         publish_memory(plan, None, run=run, home=home)
         return "restored"
     credential_revision = adapter.credential_revision()
+
+    def submit(start):
+        with publication_guard(run, home=home):
+            child = start()
+            result["launches"] += 1
+            return child
+
     try:
         with adapter.prepare(plan, run=run) as execution:
-            with publication_guard(run, home=home):
-                # The already populated stdin is passed to the child during start.
-                # Waiting for the model never holds this lock.
-                child = execution.start()
-                result["launches"] += 1
-            draft = execution.finish(child)
+            draft = execution.finish(submit(execution.start), submit=submit)
+        evidence = getattr(execution, "evidence", None)
+        if evidence:
+            result.setdefault("backend_evidence", []).append({"scope": plan["scope"], **evidence})
     except WorklogError as error:
         if error.code == "memory_auth_failed":
             error.details["credential_revision"] = credential_revision
@@ -230,7 +311,7 @@ def _reason(error):
     return {"code": "memory_failed", "message": "读取或保存记忆失败，请核对项目状态后重试。"}
 
 
-def _finish_run(run, result, *, home, auth_revision):
+def _finish_run(run, result, *, home, selection_id, auth_revision):
     try:
         with publication_guard(run, home=home) as state:
             state.pop("lease", None)
@@ -240,11 +321,13 @@ def _finish_run(run, result, *, home, auth_revision):
                 state["global_retry"] = True
             elif global_outcome and global_outcome["status"] == "published":
                 state.pop("global_retry", None)
-            if auth_revision is not None:
-                state["auth_failed"] = auth_revision
-            elif ((global_outcome and global_outcome["status"] == "published")
-                  or any(row["status"] == "published" for row in result["projects"])):
-                state.pop("auth_failed", None)
+            if state.get("selection_id") == selection_id:
+                if auth_revision is not None:
+                    state["auth_failed"] = {"selection_id": selection_id, "backend": state["backend"],
+                                            "revision": auth_revision}
+                elif ((global_outcome and global_outcome["status"] == "published")
+                      or any(row["status"] == "published" for row in result["projects"])):
+                    state.pop("auth_failed", None)
             save_json(_state_path(home), state)
     except WorklogError as error:
         if error.code != STALE_CODE:
@@ -253,11 +336,12 @@ def _finish_run(run, result, *, home, auth_revision):
 
 def run_memory_check(*, home=None, now=None, adapter=None, scheduled=False):
     now = _now(now)
-    adapter = CodexMemoryAdapter(home) if adapter is None else adapter
-    run, skipped = _start_run(adapter, home=home, now=now, scheduled=scheduled)
+    claim, skipped = _start_run(adapter, home=home, now=now, scheduled=scheduled)
     if skipped is not None:
         return skipped
-    result = {"status": "completed", "started_at": timestamp(now), "launches": 0, "projects": [], "global": None}
+    run, selected, selection_id, adapter = claim
+    result = {"status": "completed", "started_at": timestamp(now), "launches": 0, "projects": [], "global": None,
+              **selected}
     auth_revision = None
     try:
         from worklog_memory import memory_projects, prepare_project
@@ -295,15 +379,16 @@ def run_memory_check(*, home=None, now=None, adapter=None, scheduled=False):
             auth_revision = error.details.get("credential_revision")
     finally:
         result["finished_at"] = timestamp(_now(None))
-        _finish_run(run, result, home=home, auth_revision=auth_revision)
+        result["effective_model"] = getattr(adapter, "model", None)
+        result["effective_reasoning"] = getattr(adapter, "reasoning", None)
+        _finish_run(run, result, home=home, selection_id=selection_id, auth_revision=auth_revision)
     return result
 
 
 def dispatch_scheduled_memory(*, home, now=None):
     now = _now(now)
     state = _state(_state_path(home))
-    adapter = CodexMemoryAdapter(home)
-    if gate := _gate(state, adapter):
+    if gate := _disabled(state) or _gate(state, memory_adapter(state["backend"], home)):
         return {"status": gate[0], "reason": gate[1], "launches": 0}
     if _active(state) or not _due(state, now):
         return {"status": "waiting", "launches": 0}
@@ -311,3 +396,27 @@ def dispatch_scheduled_memory(*, home, now=None):
     process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                stderr=subprocess.DEVNULL, start_new_session=True)
     return {"status": "dispatched", "pid": process.pid}
+
+
+def test_memory_backend(values, *, submission_guard=nullcontext, home=None):
+    """Exercise the real adapter and draft parser with a fixed, project-free sample."""
+    from worklog_memory import validated_draft
+
+    if not isinstance(values, dict) or "backend" not in values or values.keys() - SELECTION.keys():
+        raise WorklogError("invalid_input", "测试只接受后台、模型和推理强度。")
+    selected = _configure_selection(values, SELECTION)
+    adapter = memory_adapter(selected["backend"], home)
+    if problem := adapter.problem():
+        raise WorklogError("memory_backend_unavailable", problem)
+    _validate_selection(selected, adapter)
+    adapter.select(selected["model"], selected["reasoning"])
+
+    def submit(start):
+        with submission_guard():
+            return start()
+
+    with adapter.prepare(SYNTHETIC_PLAN, run="synthetic") as execution:
+        draft = execution.finish(submit(execution.start), submit=submit)
+    validated_draft("project", draft)
+    return {"status": "passed", **selected, "effective_model": adapter.model,
+            "effective_reasoning": adapter.reasoning, "evidence": getattr(execution, "evidence", {})}

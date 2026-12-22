@@ -106,6 +106,13 @@ test("DSH 固定面板目录，并为切换或关闭撤销原视图", async t =>
   assert.equal((await tool(a.binding, "save_worklog_report_settings")).structuredContent.code, "dashboard_required");
   assert.equal((await tool(dashboard.binding, "read_worklog_report_settings", { group: "dailySnapshot" }))
     .structuredContent.payload.panelViewId, dashboard.binding.viewId);
+  const memoryTest = "test_worklog_memory_backend";
+  const choices = { selection: { backend: "codex", model: null } };
+  assert.ok(dashboard.worklogTools.includes(memoryTest));
+  assert.ok(!a.worklogTools.includes(memoryTest));
+  assert.equal((await tool(a.binding, memoryTest, choices)).structuredContent.code, "dashboard_required");
+  assert.deepEqual((await tool(dashboard.binding, memoryTest, choices)).structuredContent.payload.arguments, choices);
+  assert.equal(processes.at(-1).timeout, 330_000);
   assert.equal((await tool({ ...a.binding, directory: sessions.get("b") }, "mutate_worklog_task", save))
     .structuredContent.code, "stale_view");
   await call("close", { binding: a.binding });

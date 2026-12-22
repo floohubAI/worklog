@@ -84,6 +84,7 @@ def assembled_payload(output_dir, *, candidate_version=None, candidate_cli_versi
         # Codex leaves the working directory at the active chat directory.
         "args": ["python3", "-I", "-B", "-c", launcher, plugin_manifest["version"]],
         "env_vars": ["CODEX_HOME"],
+        "tool_timeout_sec": 335,
     }}})
     if bundle_skill:
         # Full ZIP install.py can use the versioned top-level package path.
