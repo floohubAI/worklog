@@ -4,7 +4,11 @@
 
 workLog turns information scattered across your chats with an agent into tasks, to-dos, and progress records you can track. Discuss the work as usual, then ask workLog to pull the agreed action items from the current chat and save them. As work progresses, ask your agent to update the records. This saves time you would spend creating tasks one by one, tracking progress by hand, and repeating context.
 
-**Current stable release** [workLog v1.1.2](https://github.com/floohubAI/worklog/releases/tag/v1.1.2). The same package supports initial installation, full upgrades, and repair. [Installation and upgrade guide (Chinese)](UPGRADE.md)
+**Current stable release** [workLog v1.1.3](https://github.com/floohubAI/worklog/releases/tag/v1.1.3). The same package supports initial installation, full upgrades, and repair. [Installation and upgrade guide (Chinese)](UPGRADE.md)
+
+## What's new in v1.1.3
+
+- Fixed intermittent automatic project selection in the Antigravity (Agy) sidebar when SQLite auxiliary files are absent or the workspace is updated during lookup.
 
 ## What's new in v1.1.2
 
@@ -58,7 +62,7 @@ This patch restores the task title and project line on **Needs attention** cards
 
 ## Installation
 
-Download the [v1.1.2 unified release ZIP](https://github.com/floohubAI/worklog/releases/download/v1.1.2/worklog-v1.1.2.zip), verify it against [SHA256SUMS](https://github.com/floohubAI/worklog/releases/download/v1.1.2/SHA256SUMS), and follow the [installation, upgrade, and repair guide (Chinese)](UPGRADE.md). To install just the shared CLI and Skill, run `bash install-cli.sh` from the extracted directory. For a standalone Antigravity installation, download the [matching Agy ZIP](https://github.com/floohubAI/worklog/releases/download/v1.1.2/worklog-agy-1.1.2-local.zip).
+Download the [v1.1.3 unified release ZIP](https://github.com/floohubAI/worklog/releases/download/v1.1.3/worklog-v1.1.3.zip), verify it against [SHA256SUMS](https://github.com/floohubAI/worklog/releases/download/v1.1.3/SHA256SUMS), and follow the [installation, upgrade, and repair guide (Chinese)](UPGRADE.md). To install just the shared CLI and Skill, run `bash install-cli.sh` from the extracted directory. For a standalone Antigravity installation, download the [matching Agy ZIP](https://github.com/floohubAI/worklog/releases/download/v1.1.3/worklog-agy-1.1.3-local.zip).
 
 ### Legacy installation options
 
