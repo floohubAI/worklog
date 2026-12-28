@@ -51,28 +51,29 @@ REFERENCE_FIELDS = {
 }
 
 
-def invalid(message):
-    raise WorklogError("invalid_input", message)
+def invalid(message, *, path=None):
+    details = {} if path is None else {"path": path}
+    raise WorklogError("invalid_input", message, **details)
 
 
-def choice(obj, key, values):
+def choice(obj, key, values, *, path=None):
     if key not in obj:
-        invalid(f"{key} is required.")
-    value = string_field(obj, key)
+        invalid(f"{key} is required.", path=path)
+    value = string_field(obj, key, path=path)
     if value not in values:
-        invalid(f"{key} must be one of: {', '.join(values)}.")
+        invalid(f"{key} must be one of: {', '.join(values)}.", path=path)
     return value
 
 
-def object_value(value, label):
+def object_value(value, label, *, path=None):
     if not isinstance(value, dict):
-        invalid(f"{label} must be an object.")
+        invalid(f"{label} must be an object.", path=path)
     return value
 
 
-def array_value(value, label):
+def array_value(value, label, *, path=None):
     if not isinstance(value, list):
-        invalid(f"{label} must be an array.")
+        invalid(f"{label} must be an array.", path=path)
     return value
 
 
@@ -105,18 +106,18 @@ def goal_markdown(goal, *, paragraph_labels=False):
     return "\n\n".join(parts)
 
 
-def relative_path(obj, field):
-    value = string_field(obj, field)
-    path = PurePosixPath(value)
-    if path == PurePosixPath(".") or path.is_absolute() or ".." in path.parts or "\\" in value or "\x00" in value:
-        invalid(f"{field} must be a relative project path without '..'.")
+def relative_path(obj, field, *, path=None):
+    value = string_field(obj, field, path=path)
+    relative = PurePosixPath(value)
+    if relative == PurePosixPath(".") or relative.is_absolute() or ".." in relative.parts or "\\" in value or "\x00" in value:
+        invalid(f"{field} must be a relative project path without '..'.", path=path)
     return value
 
 
-def details_for(item, kind):
-    details = object_value(item["details"], "details")
+def details_for(item, kind, *, path=None):
+    details = object_value(item["details"], "details", path=path)
     required, optional = DETAILS[kind]
-    require_fields(details, required, optional)
+    require_fields(details, required, optional, path=path)
     for key in details:
         if key not in ("processed_scope", "impacts", "completion_criteria"):
             string_field(details, key)
@@ -128,13 +129,18 @@ def details_for(item, kind):
     if kind == "DOCUMENT":
         relative_path(details, "path")
     if kind == "PROGRESS":
-        for raw in array_value(details["impacts"], "impacts"):
-            impact = object_value(raw, "impact")
-            require_fields(impact, ("target_type", "target", "effect"), ("note",))
-            if choice(impact, "target_type", ("FILE", "SCOPE")) == "FILE":
-                relative_path(impact, "target")
+        impacts_path = f"{path}.impacts" if path is not None else None
+        for index, raw in enumerate(array_value(details["impacts"], "impacts", path=impacts_path)):
+            impact_path = f"{impacts_path}[{index}]" if impacts_path is not None else None
+            impact = object_value(raw, "impact", path=impact_path)
+            require_fields(impact, ("target_type", "target", "effect"), ("note",), path=impact_path)
+            type_path = f"{impact_path}.target_type" if impact_path is not None else None
+            if choice(impact, "target_type", ("FILE", "SCOPE"), path=type_path) == "FILE":
+                target_path = f"{impact_path}.target" if impact_path is not None else None
+                relative_path(impact, "target", path=target_path)
             for key in impact:
-                string_field(impact, key)
+                field_path = f"{impact_path}.{key}" if impact_path is not None else None
+                string_field(impact, key, path=field_path)
     if kind in ACTIONS:
         status = choice(details, "status", ACTION_STATES)
         if ("outcome_md" in details) != (status != "OPEN"):
@@ -303,7 +309,7 @@ def carry_forward_ref(db, task, kind, details, item):
 
 
 def add_record(db, scope, task, source, raw, saved, at, *, automatic=False, structured_goal=False,
-               convert_legacy=False):
+               convert_legacy=False, record_path=None):
     task_id = task["task_id"] if task is not None else None
     item = object_value(raw, "record")
     optional = ("refs", "replaces_id", "related_task_id") if scope == "PROJECT" else (
@@ -323,7 +329,8 @@ def add_record(db, scope, task, source, raw, saved, at, *, automatic=False, stru
     else:
         require_fields(item, ("kind", "summary", "body_md", "details"), optional)
         summary, body = (string_field(item, key) for key in ("summary", "body_md"))
-        details = details_for(item, kind)
+        details_path = f"{record_path}.details" if record_path is not None else None
+        details = details_for(item, kind, path=details_path)
         if task_goal:
             require_editable_task_definition(task)
             current = current_task_goal(db, task_id)
@@ -383,11 +390,11 @@ def chat_task_target(db, task_input, records, *, history=False):
     return task
 
 
-def chat_record(db, scope, task_id, raw, aliases, authorization):
+def chat_record(db, scope, task_id, raw, aliases, authorization, *, record_path=None):
     """Translate an approved business action into the existing record contract."""
-    item = object_value(raw, "record")
+    item = object_value(raw, "record", path=record_path)
     require_fields(item, ("type", "action"), ("content", "summary", "details", "target",
-                   "evidence", "outcome", "ref", "decision_basis", "related_task_id"))
+                   "evidence", "outcome", "ref", "decision_basis", "related_task_id"), path=record_path)
     kind = choice(item, "type", KINDS)
     action = choice(item, "action", ("add", "resolve", "cancel", "correct", "carry_forward"))
     if (action in ("resolve", "cancel") and kind not in ACTIONS
@@ -405,7 +412,8 @@ def chat_record(db, scope, task_id, raw, aliases, authorization):
              or scope == "PROJECT" else "automatic")
     if authorization == "automatic" and level != "automatic" or level == "confirmed" and authorization != "confirmed":
         raise WorklogError("confirmation_required", "This record needs the user's explicit instruction or confirmation.")
-    details = object_value(item.get("details", {}), "details").copy()
+    details_path = f"{record_path}.details" if record_path is not None else None
+    details = object_value(item.get("details", {}), "details", path=details_path).copy()
     record = {"kind": kind}
     if "related_task_id" in item:
         record["related_task_id"] = string_field(item, "related_task_id")

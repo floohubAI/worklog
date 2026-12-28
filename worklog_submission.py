@@ -583,7 +583,8 @@ def store_chat_result(db, project, scope, task, source, operation, request_diges
 
 def save_chat_records(db, project, scope, item, auth, source, operation, request_digest, delegation_digest,
                       index, total, path, work_dir, versions):
-    raw_records = array_value(item["records"], "records")
+    records_path = f"tasks[{index - 1}].records" if scope == "TASK" else "records"
+    raw_records = array_value(item["records"], "records", path=records_path)
     if not raw_records:
         raise WorklogError("invalid_input", "Provide at least one record for each item.")
     task = task_row(db, string_field(item, "task"), allow_number=True) if scope == "TASK" else None
@@ -594,8 +595,9 @@ def save_chat_records(db, project, scope, item, auth, source, operation, request
     before = {row["record_id"] for row in effective_blockers(db, task_id)} if task else set()
     aliases, saved, records, targets = {}, [], [], []
     at = timestamp()
-    for raw in raw_records:
-        normalized = chat_record(db, scope, task_id, raw, aliases, auth)
+    for record_index, raw in enumerate(raw_records):
+        record_path = f"{records_path}[{record_index}]"
+        normalized = chat_record(db, scope, task_id, raw, aliases, auth, record_path=record_path)
         check_external_record_evidence(path.parent.parent, work_dir, normalized, versions)
         records.append(normalized)
         if task:
@@ -610,7 +612,8 @@ def save_chat_records(db, project, scope, item, auth, source, operation, request
             if name in aliases:
                 raise WorklogError("invalid_input", "Local record references must be unique in each task.")
             aliases[name] = len(saved)
-        result = add_record(db, scope, task, (source["client"], source["session_id"], None), normalized, saved, at)
+        result = add_record(db, scope, task, (source["client"], source["session_id"], None), normalized, saved, at,
+                            record_path=record_path)
         saved.append(result)
         targets.append({"type": raw["type"], "action": raw["action"], "target": raw.get("target")})
     events = []
@@ -763,6 +766,8 @@ def submit_chat_records(project_path, work_dir, source, request):
                 else "storage_error")
             result = {"index": index, "task": item.get("task"), "status": "unknown" if phase == "commit" else "failed",
                       "reason": reason, "message": str(problem)}
+            if isinstance(problem, WorklogError) and problem.code == "invalid_input" and problem.details:
+                result["details"] = problem.details
             if phase != "commit":
                 result["committed"] = phase == "saved"
             results.append(result)

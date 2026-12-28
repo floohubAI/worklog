@@ -5,7 +5,7 @@ Use `python3 -B "<loaded Skill directory>/scripts/worklog.py" --chat [--project 
 | Command | Request |
 |---|---|
 | `project_create` | `name`, explicit `--project` directory and `authorization: "explicit_request"`. Initializes and registers. |
-| `project_list`, `project_get`, `followup_get` | Empty request. Report the available scope, identity and directory. |
+| `project_list`, `project_get`, `followup_get` | Empty request. Report the available scope, identity and directory. `project_get` also accepts an optional `files` array and returns `file_versions`. |
 | `memory_locate` | Optional `query` for a name, project ID or directory keyword. Returns the effective global overview and registration hints. `clarify` means confirm the target before reading. |
 | `memory_context` | Optional `topic`, `task`, `project_id` and `limit` (1–50, applied separately to each record scope). `project_id` checks the current binding. Returns effective original records and available memory. |
 | `entry_get` | `entry_id` of a historical entry in the current binding. |
@@ -13,21 +13,60 @@ Use `python3 -B "<loaded Skill directory>/scripts/worklog.py" --chat [--project 
 | `followup_configure` | `project_id`, `data_generation`, explicit management directory and `authorization: "confirmed"`. Show effects on the actual directory, AGENTS.md and permissions first. |
 | `followup_set` | `enabled` boolean and `authorization`. Confirmation required to enable. |
 | `task_list` | Empty for browse or filters `status`, `display_status`, `view`, `priority`, `tag`, `blocked`, `cursor`, `limit`. For attribution supply `purpose: "attribution"`. |
-| `task_get` | `task` display number or UUID. Returns definition, context and current guards. |
+| `task_get` | `task` display number or UUID. Returns definition, context and current guards. Supply `files` to request `file_versions`. |
 | `task_create` | `title`, structured `goal` including `objective`, complete `snapshot_digest`, `read_token`, `authorization: "confirmed"`; optional `priority`, `tags`, `records`. |
 | `task_define` | `task`, `expected_revision`, `expected_context_position`, `goal_record_id` (null for first definition), `goal_patch`, `definition_basis`, `read_token` and confirmation. Include related `decisions` in this request. |
 | `task_status` | `task`, `expected_revision`, `read_token`, `authorization` and `action` from start, pause, resume, complete, cancel, reopen. Complete requires `completed_scope`, saved `evidence` and applicable `todo_dispositions`. Cancel needs `reason` and confirmed effect on open blockers and TODOs. Reopen needs `reason` and `evidence`. |
 | `task_archive` | `task`, `expected_revision`, `read_token`, `authorization`, `archived` boolean. |
 | `task_classify` | `task`, `expected_revision`, `read_token`, `authorization`, `action` set_priority, add_tags, remove_tags. Supply the `priority` or `tags`. |
-| `record_write` | `scope`, `read_token`, `authorization` and either task items `tasks` or project `records`. See SKILL.md. Use `history: true` on the task item only for clearly requested historical additions. |
+| `record_write` | `scope`, `read_token`, `authorization` and either task items `tasks` or project `records`. See [Record writing](#record-writing). |
 | `record_list`, `record_get` | List supports task, kind, scope, status, cursor, limit and `recorded_from` inclusive / `recorded_before` exclusive with timezone. These refer to when the record was saved. For the original supply `record_id`. |
 | `work_overview` | Empty request for overview of the authorized project. |
 | `report_get`, `report_configure` | Use `type: "daily"/"weekly"` and optional `period` for existing snapshots. Settings access requires global configuration permission. |
 | `operation_get` | `operation_id`, or search by source, task, record type, time and request digest. Historical exact lookup uses `legacy_command` and `original_request`. |
 
-Set `action` on a record to add, resolve, cancel, correct or carry_forward. Use `target` for the actual original record ID. New blockers need `blocked_work` and `unblock_condition` in details. Closing an item requires an outcome and actual evidence. Evidence is a prior local alias in the same task item or an explicit reference object, for example `{"type":"RECORD","target_record_id":"<id>"}`. A decision uses `decision_basis: "explicit_decision"` only when the user actually made that decision. Save supporting project facts as evidence. Keep the confirmation reply text out of the request.
+## Record writing
 
-For file evidence, include `files` with an array of relative project paths in `task_get`. Read the referenced file, then include its returned `file_versions[path]` as `file_version` in the `FILE` reference. Reread and recheck an item if the file changed. Set `repeat_confirmed: true` only after showing the existing result and obtaining the user's explicit confirmation to save it again.
+For a task batch, read `task_get` first and use its `read_token`, `task.revision` and `task.context_position`.
+Use `history: true` on a task item only for clearly requested historical additions. For `scope: "PROJECT"`, put `records` at the top level instead of supplying `tasks`.
+
+Each record has `type` and `action`. Actions are `add`, `resolve`, `cancel`, `correct` and `carry_forward`, where supported by the record type. Use `target` with the actual original record ID when changing or carrying forward an item. New blockers need `blocked_work` and `unblock_condition` in `details`. Closing an item requires `outcome` and evidence. Use `decision_basis: "explicit_decision"` for a decision the user actually made. Keep the confirmation reply text out of the request.
+
+- `evidence` supplies supporting references on a chat write. Use an explicit object such as `{"type":"RECORD","target_record_id":"<id>"}` or the `ref` of an earlier record in the same task item.
+- `ref` gives a record a temporary name that only later records in the same item can reference.
+- `refs` is the field returned on a saved record. When using a reference from a read result as new `evidence`, copy the fields accepted by the write request. For example, keep `type` and `target_record_id` from a `RECORD` reference and omit its read-only `source`. For a `FILE` reference, keep `type`, `path` and any `locator`, omit `availability` and supply a fresh `file_version`.
+- A new `PROGRESS` record needs `content` and a non-empty `details.processed_scope` array of strings. Each `details.impacts` element has `target_type` (`FILE` or `SCOPE`), `target` and `effect`, with an optional `note`. A `FILE` target is a project-relative path. Omitted `impacts` defaults to `[]` on a new progress record.
+
+To attach a file, include its relative path in the `files` array of `task_get` for a task record or `project_get` for a project record, then read the file. Use the returned `file_versions[path]` as the `file_version` on the `FILE` evidence object. Reread and recheck the file if it changed. The example records both the file as evidence and what changed in it. Substitute values from the current read.
+
+```json
+{
+  "scope": "TASK",
+  "read_token": "<read_token>",
+  "authorization": "explicit_request",
+  "tasks": [
+    {
+      "task": "T008",
+      "expected_revision": 4,
+      "expected_context_position": 17,
+      "records": [
+        {
+          "type": "PROGRESS",
+          "action": "add",
+          "content": "Saved the integration test results",
+          "details": {
+            "processed_scope": ["Integration tests"],
+            "impacts": [{"target_type": "FILE", "target": "docs/check.md", "effect": "Added test results"}]
+          },
+          "evidence": [{"type": "FILE", "path": "docs/check.md", "file_version": "<file_version>"}]
+        }
+      ]
+    }
+  ]
+}
+```
+
+Check `result.items` for each item's status. A failed `invalid_input` item may include `details.path`, `details.unknown` and `details.missing`. For example, an extra `refs` field can be reported with `path: "tasks[0].records[0]"` and `unknown: ["refs"]`. Paths use zero-based array indexes. A failed item with `committed: false` did not commit. Other items in the batch may have been saved. Set `repeat_confirmed: true` only after showing the existing result and obtaining explicit confirmation to save it again.
 
 ## Memory outside chat
 

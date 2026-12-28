@@ -129,18 +129,21 @@ def metadata(db):
     return dict(project)
 
 
-def require_fields(request, required, optional=()):
+def require_fields(request, required, optional=(), *, path=None):
     missing = sorted(set(required) - request.keys())
     unknown = sorted(request.keys() - set(required) - set(optional))
     if missing or unknown:
-        raise WorklogError("invalid_input", "Unexpected or missing request fields.",
-                           missing=missing, unknown=unknown)
+        details = {"missing": missing, "unknown": unknown}
+        if path is not None:
+            details["path"] = path
+        raise WorklogError("invalid_input", "Unexpected or missing request fields.", **details)
 
 
-def string_field(request, key):
+def string_field(request, key, *, path=None):
     value = request[key]
     if not isinstance(value, str) or not value.strip():
-        raise WorklogError("invalid_input", f"{key} must be a non-empty string.")
+        details = {} if path is None else {"path": path}
+        raise WorklogError("invalid_input", f"{key} must be a non-empty string.", **details)
     return value
 
 
