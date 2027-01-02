@@ -34,7 +34,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@v6
         with:
-          python-version: '3.13'
+          python-version: '3.13.13'
           architecture: x64
       - name: Record sources and environment
         run: |
@@ -71,6 +71,33 @@ jobs:
           assert p.returncode == 1 and "Ran 2 tests" in p.stderr
           assert p.stderr.count("update_verification_pending") >= 2 and p.stderr.count("in setUp") >= 2
           PY
+      - name: Compare path and handle for unchanged AGENTS.md
+        if: always() && runner.os == 'Windows'
+        run: |
+          python - <<'PY'
+          import tempfile, os, sys, json, subprocess
+          from pathlib import Path
+          from worklog_followup import file_version
+          with tempfile.TemporaryDirectory() as tmp:
+              home=Path(tmp).resolve()
+              project=home / "project"
+              project.mkdir()
+              env=dict(os.environ,HOME=str(home),USERPROFILE=str(home))
+              command=[sys.executable, str(Path("worklog.py").resolve())]
+              subprocess.run(command+["init"],cwd=project,env=env,input=b'{"name":"test"}',check=True)
+              p=project/"AGENTS.md"
+              with p.open("rb") as f:
+                  a=p.lstat()
+                  b=os.fstat(f.fileno())
+                  c=p.lstat()
+                  for item in (a,b,c):
+                      print("dev, ino, size, mtime_ns, ctime_ns",file_version(item),"birthtime_ns",item.st_birthtime_ns)
+                  print("samefile", os.path.samestat(a,b), "path stable", file_version(a)==file_version(c))
+              subprocess.run(command+["followup","status","--work-dir",str(project)],cwd=project,env=env,check=True)
+          PY
+      - name: Fresh packaged Skill on Windows
+        if: always() && runner.os == 'Windows'
+        run: python -X utf8 .github/gh6_cli.py
       - name: Partial original project recovery and packaged Skill
         if: always() && runner.os == 'Windows'
         run: python -X utf8 .github/gh6_cli.py ../original
