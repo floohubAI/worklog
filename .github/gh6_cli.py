@@ -70,14 +70,18 @@ def run(root, baseline=None):
     def disabled(reply, ids):
         status = reply["result"]
         assert identity(reply) == identity(status["project"]) == ids
-        assert Path(status["project"]["path"]) == project and status["instructions_ready"]
-        assert status["reason"] == "disabled" and not status["enabled"] and not status["can_write"]
+        assert Path(status["project"]["path"]) == project
+        assert not status["enabled"] and not status["can_write"]
         with closing(sqlite3.connect(config.as_uri() + "?mode=ro", uri=True)) as conn:
             assert conn.execute("SELECT project_id,data_generation FROM directory_bindings").fetchall() == [tuple(ids.values())]
             assert not conn.execute("SELECT * FROM authorizations").fetchall()
         content = agents.read_bytes()
         for tag in (b"<!-- workLog:followup:start -->", b"<!-- workLog:followup:end -->"):
             assert content.count(tag) == 1
+        report("binding_readback", identity_unchanged=True, projects=1, bindings=1,
+               grants=0, enabled=False, can_write=False, blocks=1, reason=status["reason"],
+               instructions_ready=status["instructions_ready"])
+        assert status["reason"] == "disabled" and status["instructions_ready"]
 
     if baseline:
         cli("init", data={"name": NAME}, path=baseline / "worklog.py", pending=True)
@@ -108,8 +112,10 @@ def run(root, baseline=None):
             assert identity(result) == identity(cli("identity")) == ids
             registration(ids)
             status = cli("followup", "status", "--work-dir", project)
-            disabled(status, ids)
             assert os.path.samestat(initial, db.stat()) and (digest(db), digest(registry)) == before
+            report("recovery_receipt", **steps, db_sha256=digest(db), registry_sha256=digest(registry),
+                   identity_unchanged=True, same_file=True, projects=1)
+            disabled(status, ids)
             if attempt:
                 assert prior == (status, digest(agents))
             prior = status, digest(agents)
@@ -130,6 +136,9 @@ def run(root, baseline=None):
     snapshot = cli("snapshot")
     saved, = snapshot["result"]["tasks"]
     assert identity(snapshot) == ids and saved["task_id"] == task["task_id"] and saved["title"] == title
+    report("packaged_skill_read_write", init=True, projects=1, task_create=True, snapshot_tasks=1,
+           cli_sha256=digest(script), guard_sha256=digest(script.with_name("worklog_update_guard.py")),
+           zip_sha256=digest(archive))
     chat = cli("--chat", "followup_get")
     disabled(chat, ids)
     assert chat["result"]["source"]["client"] == "codex"

@@ -95,6 +95,43 @@ jobs:
                   print("samefile", os.path.samestat(a,b), "path stable", file_version(a)==file_version(c))
               subprocess.run(command+["followup","status","--work-dir",str(project)],cwd=project,env=env,check=True)
           PY
+      - name: Original and candidate lock interoperability across processes
+        if: always() && runner.os == 'Windows'
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import importlib.util, subprocess, sys, tempfile
+          import worklog_update_guard as candidate
+          old = Path("../original").resolve()
+          spec = importlib.util.spec_from_file_location("original", old / "worklog_update_guard.py")
+          original = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(original)
+          script = """
+          import sys
+          from worklog_store import WorklogError
+          from worklog_update_guard import business_write, change_gate, directory
+          mode,home = sys.argv[1:]
+          try:
+              with business_write(home) if mode == "write" else change_gate(directory(home)):
+                  print("acquired")
+          except (BlockingIOError, PermissionError):
+              print("exclusive denied")
+          except WorklogError as exc:
+              print(exc.code)
+          """
+          with tempfile.TemporaryDirectory() as home:
+              for holder,peer in [(original,Path.cwd()),(candidate,old)]:
+                  for mode in ("write","update"):
+                      def probe(kind):
+                          return subprocess.check_output([sys.executable,"-c",script,kind,home],
+                                                         cwd=peer,text=True,timeout=10).strip()
+                      with holder.business_write(home) if mode=="write" else holder.change_gate(holder.directory(home)):
+                          blocked=[probe("write"),probe("update")]
+                      after=[probe("write"),probe("update")]
+                      print(holder.__name__,mode,peer.name,blocked,after)
+                      assert blocked==["update_verification_pending","exclusive denied"]
+                      assert after==["acquired","acquired"]
+          PY
       - name: Fresh packaged Skill on Windows
         if: always() && runner.os == 'Windows'
         run: python -X utf8 .github/gh6_cli.py
