@@ -1,0 +1,105 @@
+name: Issue 6 CLI validation
+on:
+  push:
+    branches: [codex/gh6-windows-init]
+permissions:
+  contents: read
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env:
+      BASE: 19cadac399ff5247b5837dbd9f96320fc67b66d7
+      PYTHONUTF8: "1"
+      PYTHONDONTWRITEBYTECODE: "1"
+    defaults:
+      run:
+        shell: bash
+        working-directory: candidate
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: candidate
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/checkout@v4
+        if: runner.os == 'Windows'
+        with:
+          ref: ${{ env.BASE }}
+          path: original
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          architecture: x64
+      - name: Record sources and environment
+        run: |
+          git rev-parse HEAD HEAD:worklog_update_guard.py
+          git log -2 --format="%H %s"
+          git diff --stat "$BASE" HEAD
+          python -c 'import sys,platform,tempfile; print(platform.platform(),platform.machine(),sys.version,tempfile.gettempdir()); assert sys.maxsize > 2**32'
+          if [ "$RUNNER_OS" = Linux ]; then df -T /tmp; fi
+      - name: Windows environment
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Get-CimInstance Win32_OperatingSystem | Format-List Caption,Version,OSArchitecture,BuildNumber
+          Get-Volume -DriveLetter ([System.IO.Path]::GetTempPath()[0]) | Format-List DriveLetter,FileSystem,FileSystemType
+      - name: Original nested lock and both failing setup paths
+        if: runner.os == 'Windows'
+        working-directory: original
+        run: |
+          test "$(git rev-parse HEAD)" = "$BASE"
+          git rev-parse HEAD HEAD:worklog_update_guard.py
+          python - <<'PY'
+          import subprocess, sys, tempfile
+          from worklog_update_guard import business_write, blocked, directory
+          with tempfile.TemporaryDirectory() as home:
+              root = directory(home)
+              values = [blocked(root)]
+              with business_write(home):
+                  values.append(blocked(root))
+              values.append(blocked(root))
+              print("original", values, flush=True)
+              assert values == [False, True, False]
+          p = subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "tests", "-p", "test_t043_records.py", "-k", "input_error", "-v"], capture_output=True, text=True)
+          print(p.stdout, p.stderr)
+          assert p.returncode == 1 and "Ran 2 tests" in p.stderr
+          assert p.stderr.count("update_verification_pending") >= 2 and p.stderr.count("in setUp") >= 2
+          PY
+      - name: Partial original project recovery and packaged Skill
+        if: always() && runner.os == 'Windows'
+        run: python -X utf8 .github/gh6_cli.py ../original
+      - name: Packaged Skill on Linux
+        if: runner.os == 'Linux'
+        run: python -X utf8 .github/gh6_cli.py
+      - name: Candidate nested, interprocess, legacy, error release and CLI guards
+        if: always()
+        run: |
+          python - <<'PY'
+          import tempfile
+          from worklog_update_guard import business_write, blocked, directory
+          with tempfile.TemporaryDirectory() as home:
+              root = directory(home)
+              values = [blocked(root)]
+              with business_write(home):
+                  values.append(blocked(root))
+              values.append(blocked(root))
+              print("candidate", values)
+              assert values == [False, False, False]
+          PY
+          python -m unittest discover -s tests -p test_update_write_guard.py -v
+      - name: Candidate record validation
+        if: always()
+        run: python -m unittest discover -s tests -p test_t043_records.py -k input_error -v
+      - name: Additional init and followup
+        if: always()
+        run: python -m unittest discover -s tests -p test_followup.py -v -k test_empty_and_existing -k test_init_that_cannot -k test_failed_binding_setup
+      - name: Linux CLI regression
+        if: always() && runner.os == 'Linux'
+        run: |
+          python -m unittest discover -s tests -p test_t043_records.py -v
