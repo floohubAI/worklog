@@ -6,6 +6,7 @@ import stat
 import subprocess
 import sys
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from test_context import CLI, ContextCase, invoke, progress
@@ -38,6 +39,67 @@ class FollowupTest(ContextCase):
     def disable(self, project, identity, **kwargs):
         return self.call("--project", str(project), "followup", "disable", "--project-id", identity["project_id"],
                          "--data-generation", identity["data_generation"], **kwargs)
+
+    def test_instruction_open_checks_each_file_attribute(self):
+        path = self.project / "AGENTS.md"
+        path.write_bytes(INSTRUCTIONS)
+        info = path.lstat()
+        fields = {key: getattr(info, key) for key in (
+            "st_mode", "st_dev", "st_ino", "st_size", "st_mtime_ns", "st_ctime_ns")}
+        windows_birth = os.name == "nt" and hasattr(info, "st_birthtime_ns")
+        if windows_birth:
+            fields["st_birthtime_ns"] = info.st_birthtime_ns
+            with patch.object(followup.os, "fstat", return_value=SimpleNamespace(
+                    **{**fields, "st_ctime_ns": info.st_ctime_ns + 100})):
+                self.assertEqual(followup.instruction_state(path), (INSTRUCTIONS, info, True))
+        for key in fields:
+            if windows_birth and key == "st_ctime_ns":
+                continue
+            changed = dict(fields)
+            changed[key] = stat.S_IFDIR if key == "st_mode" else fields[key] + 1
+            with self.subTest(key=key), patch.object(followup.os, "fstat", return_value=SimpleNamespace(**changed)):
+                with self.assertRaises(WorklogError) as caught:
+                    followup.instruction_state(path)
+                self.assertEqual(caught.exception.code, "invalid_followup_instructions")
+
+    def test_instruction_open_rejects_replaced_or_edited_file(self):
+        path = self.project / "AGENTS.md"
+        original_open = os.open
+        for change in ("replace", "edit"):
+            path.write_bytes(b"# Original")
+            before = path.stat()
+
+            def change_before_open(*args):
+                if change == "replace":
+                    other = self.project / "other"
+                    other.write_bytes(path.read_bytes())
+                    os.utime(other, ns=(before.st_atime_ns, before.st_mtime_ns))
+                    os.replace(other, path)
+                else:
+                    path.write_bytes(b"# Modified")
+                    os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns + 2_000_000_000))
+                return original_open(*args)
+
+            with self.subTest(change=change), patch.object(followup.os, "open", side_effect=change_before_open):
+                with self.assertRaises(WorklogError) as caught:
+                    followup.instruction_state(path)
+                self.assertEqual(caught.exception.code, "invalid_followup_instructions")
+                self.assertEqual(before.st_size, path.stat().st_size)
+                self.assertEqual(os.path.samestat(before, path.stat()), change == "edit")
+                self.assertEqual(before.st_mtime_ns == path.stat().st_mtime_ns, change == "replace")
+
+    def test_instruction_write_preserves_concurrent_edit(self):
+        path = self.project / "AGENTS.md"
+        path.write_bytes(b"# Original")
+        root, expected = followup.work_root(self.project)
+        with followup.locked_work_dir(root, expected) as fd:
+            content, info, ready = followup.instruction_state(path)
+            self.assertFalse(ready)
+            path.write_bytes(b"# Concurrent edit")
+            with self.assertRaises(WorklogError) as caught:
+                followup.write_instruction_file(path, content, info, fd, expected)
+        self.assertEqual(caught.exception.code, "followup_instructions_changed")
+        self.assertEqual(path.read_bytes(), b"# Concurrent edit")
 
     def test_empty_and_existing_projects_keep_init_receipt_and_one_block(self):
         self.assertEqual(self.status()["result"]["reason"], "binding_missing")

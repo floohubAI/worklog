@@ -451,7 +451,15 @@ def instruction_state(path):
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
     with os.fdopen(os.open(path, flags), "rb") as source:
         opened = os.fstat(source.fileno())
-        if not stat.S_ISREG(opened.st_mode) or file_version(opened) != file_version(info):
+        if os.name == "nt" and hasattr(info, "st_birthtime_ns") and hasattr(opened, "st_birthtime_ns"):
+            # Windows lstat and fstat can report creation and change time respectively
+            # as ctime. Compare explicit creation times only across these two sources.
+            same_version = (os.path.samestat(info, opened) and info.st_size == opened.st_size
+                            and info.st_mtime_ns == opened.st_mtime_ns
+                            and info.st_birthtime_ns == opened.st_birthtime_ns)
+        else:
+            same_version = file_version(opened) == file_version(info)
+        if not stat.S_ISREG(opened.st_mode) or not same_version:
             raise WorklogError("invalid_followup_instructions", "AGENTS.md changed before it could be read.",
                                path=str(path))
         content = source.read()
