@@ -16,10 +16,39 @@ def directory(home=None):
     return (Path.home() if home is None else Path(home)).resolve() / ".local/share/worklog"
 
 
+if os.name == "nt":
+    import ctypes
+    from ctypes import wintypes
+    import errno
+    import msvcrt
+
+    class OVERLAPPED(ctypes.Structure):
+        _fields_ = [("Internal", ctypes.c_size_t), ("InternalHigh", ctypes.c_size_t),
+                    ("Offset", wintypes.DWORD), ("OffsetHigh", wintypes.DWORD),
+                    ("hEvent", wintypes.HANDLE)]
+
+    LOCKFILE_FAIL_IMMEDIATELY = 1
+    LOCKFILE_EXCLUSIVE_LOCK = 2
+    ERROR_LOCK_VIOLATION = 33
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.LockFileEx.argtypes = (wintypes.HANDLE, wintypes.DWORD, wintypes.DWORD,
+                                   wintypes.DWORD, wintypes.DWORD, ctypes.POINTER(OVERLAPPED))
+    kernel32.LockFileEx.restype = wintypes.BOOL
+    kernel32.UnlockFileEx.argtypes = (wintypes.HANDLE, wintypes.DWORD, wintypes.DWORD,
+                                     wintypes.DWORD, ctypes.POINTER(OVERLAPPED))
+    kernel32.UnlockFileEx.restype = wintypes.BOOL
+
+
 def lock_file(fd, *, exclusive):
     if os.name == "nt":
-        import msvcrt
-        msvcrt.locking(fd, msvcrt.LK_NBLCK if exclusive else msvcrt.LK_NBRLCK, 1)
+        # Both nonblocking CRT modes are exclusive. Keep the same first byte
+        # so older runtimes still exclude updates during the transition.
+        flags = LOCKFILE_FAIL_IMMEDIATELY | (LOCKFILE_EXCLUSIVE_LOCK if exclusive else 0)
+        if not kernel32.LockFileEx(msvcrt.get_osfhandle(fd), flags, 0, 1, 0, ctypes.byref(OVERLAPPED())):
+            error = ctypes.get_last_error()
+            if error == ERROR_LOCK_VIOLATION:
+                raise BlockingIOError(errno.EAGAIN, ctypes.FormatError(error))
+            raise ctypes.WinError(error)
     else:
         import fcntl
         fcntl.flock(fd, (fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH) | fcntl.LOCK_NB)
@@ -39,7 +68,13 @@ def file_gate(root, name, *, exclusive, create=True):
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             raise OSError(f"workLog lock must be a regular file: {root / name}")
         lock_file(fd, exclusive=exclusive)
-        yield fd
+        try:
+            yield fd
+        finally:
+            if os.name == "nt":
+                # Closing this private handle also releases the lock. A failed
+                # unlock must not mask a business error or an already committed write.
+                kernel32.UnlockFileEx(msvcrt.get_osfhandle(fd), 0, 1, 0, ctypes.byref(OVERLAPPED()))
     finally:
         os.close(fd)
 
