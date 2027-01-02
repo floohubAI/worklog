@@ -440,11 +440,7 @@ def unfinished_markdown_block(lines):
     return bool(fence or html_end)
 
 
-def instruction_state(path):
-    try:
-        info = path.lstat()
-    except FileNotFoundError:
-        return b"", None, False
+def read_instruction_bytes(path, info):
     if not stat.S_ISREG(info.st_mode):
         raise WorklogError("invalid_followup_instructions", "AGENTS.md must be a regular file.", path=str(path))
     # A workspace file can be replaced while the config writer is locked.
@@ -463,6 +459,19 @@ def instruction_state(path):
             raise WorklogError("invalid_followup_instructions", "AGENTS.md changed before it could be read.",
                                path=str(path))
         content = source.read()
+        if os.name == "nt" and file_version(os.fstat(source.fileno())) != file_version(opened):
+            raise WorklogError("invalid_followup_instructions", "AGENTS.md changed while reading.", path=str(path))
+    if os.name == "nt" and file_version(path.lstat()) != file_version(info):
+        raise WorklogError("invalid_followup_instructions", "AGENTS.md changed while reading.", path=str(path))
+    return content
+
+
+def instruction_state(path):
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return b"", None, False
+    content = read_instruction_bytes(path, info)
     try:
         markdown = content.decode("utf-8-sig").replace("\r\n", "\n")
     except UnicodeDecodeError as exc:
@@ -550,7 +559,7 @@ def copy_instruction_permissions(path, output, info):
         os.close(source)
 
 
-def write_instruction_file(path, content, info, work_fd, expected, *, replace=False, instructions=INSTRUCTIONS):
+def write_instruction_file(path, content, info, work_fd, expected, *, replacement=None, instructions=INSTRUCTIONS):
     newline = b"\r\n" if b"\r\n" in content else b"\n"
     separator = b""
     if content and not content.endswith(newline * 2):
@@ -559,7 +568,8 @@ def write_instruction_file(path, content, info, work_fd, expected, *, replace=Fa
     with TemporaryDirectory(prefix=".worklog-agents-", dir=path.parent) as staging:
         temporary = Path(staging) / path.name
         with temporary.open("xb") as output:
-            output.write(content if replace else content + separator + instructions.replace(b"\n", newline))
+            output.write(replacement if replacement is not None
+                         else content + separator + instructions.replace(b"\n", newline))
             output.flush()
             if info is not None:
                 copy_instruction_permissions(path, output, info)
@@ -575,9 +585,13 @@ def write_instruction_file(path, content, info, work_fd, expected, *, replace=Fa
             return
         try:
             current = path.lstat()
-        except FileNotFoundError:
-            current = None
-        if file_version(current) != file_version(info):
+            unchanged = file_version(current) == file_version(info)
+            if unchanged and os.name == "nt":
+                # Equal-length edits can preserve every path timestamp on Windows.
+                unchanged = read_instruction_bytes(path, current) == content
+        except (FileNotFoundError, WorklogError):
+            unchanged = False
+        if not unchanged:
             raise WorklogError("followup_instructions_changed", "AGENTS.md changed during setup. Retry after reviewing it.",
                                path=str(path))
         os.replace(temporary, destination, dst_dir_fd=work_fd)
@@ -929,7 +943,7 @@ def apply(project_path, work_dir, project_id, data_generation, *, write_instruct
                         old = previous.rstrip(b"\n").replace(b"\n", newline)
                         current = INSTRUCTIONS.rstrip(b"\n").replace(b"\n", newline)
                         replacement = content.replace(old, current, 1)
-                        write_instruction_file(path, replacement, info, work_fd, expected, replace=True)
+                        write_instruction_file(path, content, info, work_fd, expected, replacement=replacement)
                         ready = False
                 else:
                     write_instruction_file(path, content, info, work_fd, expected)

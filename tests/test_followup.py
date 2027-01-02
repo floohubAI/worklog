@@ -101,6 +101,115 @@ class FollowupTest(ContextCase):
         self.assertEqual(caught.exception.code, "followup_instructions_changed")
         self.assertEqual(path.read_bytes(), b"# Concurrent edit")
 
+    def test_instruction_write_rejects_restored_mtime_and_identical_replacement(self):
+        path = self.project / "AGENTS.md"
+        root, expected = followup.work_root(self.project)
+        for change in ("edit", "replace"):
+            with self.subTest(change=change), followup.locked_work_dir(root, expected) as fd:
+                path.write_bytes(b"# Original")
+                content, info, _ = followup.instruction_state(path)
+                target = path if change == "edit" else self.project / "other"
+                saved = b"# Modified" if change == "edit" else content
+                target.write_bytes(saved)
+                os.utime(target, ns=(info.st_atime_ns, info.st_mtime_ns))
+                if change == "replace":
+                    os.replace(target, path)
+                current = path.stat()
+                self.assertEqual((info.st_size, info.st_mtime_ns), (current.st_size, current.st_mtime_ns))
+                self.assertEqual(os.path.samestat(info, current), change == "edit")
+                with self.assertRaises(WorklogError) as caught:
+                    followup.write_instruction_file(path, content, info, fd, expected)
+                self.assertEqual(caught.exception.code, "followup_instructions_changed")
+                self.assertTrue(os.path.samestat(current, path.stat()))
+                self.assertEqual(path.read_bytes(), saved)
+                self.assertFalse(list(self.project.glob(".worklog-agents-*")))
+
+    @unittest.skipUnless(os.name == "nt", "Windows handle recheck")
+    def test_instruction_read_rejects_handle_change_during_read(self):
+        path = self.project / "AGENTS.md"
+        path.write_bytes(INSTRUCTIONS)
+        with path.open("rb") as stream:
+            opened = os.fstat(stream.fileno())
+        changed = SimpleNamespace(**{key: getattr(opened, key) for key in (
+            "st_dev", "st_ino", "st_size", "st_mtime_ns")}, st_ctime_ns=opened.st_ctime_ns + 100)
+        with patch.object(followup.os, "fstat", side_effect=[opened, changed]):
+            with self.assertRaises(WorklogError) as caught:
+                followup.instruction_state(path)
+        self.assertEqual(caught.exception.code, "invalid_followup_instructions")
+
+    @unittest.skipUnless(os.name == "nt", "Windows path recheck")
+    def test_instruction_read_rejects_replacement_when_handle_closes(self):
+        path = self.project / "AGENTS.md"
+        other = self.project / "other"
+        path.write_bytes(INSTRUCTIONS)
+        other.write_bytes(INSTRUCTIONS)
+        before = path.stat()
+        os.utime(other, ns=(before.st_atime_ns, before.st_mtime_ns))
+        fdopen = os.fdopen
+
+        @contextmanager
+        def replace_after_read(*args):
+            with fdopen(*args) as stream:
+                yield stream
+            os.replace(other, path)
+
+        with patch.object(followup.os, "fdopen", replace_after_read):
+            with self.assertRaises(WorklogError) as caught:
+                followup.instruction_state(path)
+        self.assertEqual(caught.exception.code, "invalid_followup_instructions")
+        self.assertFalse(os.path.samestat(before, path.stat()))
+
+        root, expected = followup.work_root(self.project)
+        with followup.locked_work_dir(root, expected) as fd:
+            content, info, _ = followup.instruction_state(path)
+            other.write_bytes(content)
+            replacement = other.stat()
+            with patch.object(followup.os, "fdopen", replace_after_read):
+                with self.assertRaises(WorklogError) as caught:
+                    followup.write_instruction_file(path, content, info, fd, expected)
+            self.assertEqual(caught.exception.code, "followup_instructions_changed")
+            self.assertTrue(os.path.samestat(replacement, path.stat()))
+            self.assertEqual(path.read_bytes(), content)
+
+    def test_instruction_legacy_upgrade_preserves_user_bytes_after_conflict(self):
+        identity = self.call("init", data={"name": "Test"})
+        path = self.project / "AGENTS.md"
+        prefix = b"\xef\xbb\xbf# Original\r\n\r\n"
+        suffix = b"\r\n# Notes\r\n"
+        legacy = b"""<!-- workLog:followup:start -->
+## workLog follow-up
+
+Load the installed workLog Skill and follow its project follow-up instructions.
+Use `followup status --work-dir <session work root>` to check this directory's
+binding and local permission. Use the returned management project path and
+identity when the Skill permits automatic follow-up. Verify the task and
+source session before saving. Task completion requires explicit confirmation.
+<!-- workLog:followup:end -->
+"""
+        original = prefix + legacy.replace(b"\n", b"\r\n") + suffix
+        path.write_bytes(original)
+        before = path.stat()
+        saved = original.replace(b"Original", b"Modified")
+        sync = os.fsync
+
+        def edit_after_staging(fd):
+            sync(fd)
+            path.write_bytes(saved)
+            os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+
+        with patch.dict(os.environ, HOME=str(self.home), USERPROFILE=str(self.home)):
+            with patch.object(followup.os, "fsync", edit_after_staging), self.assertRaises(WorklogError) as caught:
+                followup.apply(self.project, self.project, identity["project_id"], identity["data_generation"],
+                               write_instructions=True, enable=True)
+        self.assertEqual(caught.exception.details["reason_code"], "followup_instructions_changed")
+        self.assertEqual(path.read_bytes(), saved)
+        self.assertFalse(self.status()["result"]["enabled"])
+        result = self.apply(self.project, self.project, identity, "--write-instructions")["result"]
+        self.assertEqual(result["steps"]["instructions"], "written")
+        self.assertEqual(path.read_bytes(), prefix.replace(b"Original", b"Modified")
+                         + INSTRUCTIONS.replace(b"\n", b"\r\n") + suffix)
+        self.assertEqual(self.status()["result"]["reason"], "disabled")
+
     def test_empty_and_existing_projects_keep_init_receipt_and_one_block(self):
         self.assertEqual(self.status()["result"]["reason"], "binding_missing")
         self.assertFalse(self.home.exists())
