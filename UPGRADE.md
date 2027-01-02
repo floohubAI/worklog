@@ -1,8 +1,14 @@
 # workLog 安装、升级和重装
 
-从 [workLog v1.1.4 正式发布页](https://github.com/floohubAI/worklog/releases/tag/v1.1.4)取得[统一交付 ZIP](https://github.com/floohubAI/worklog/releases/download/v1.1.4/worklog-v1.1.4.zip)和 [SHA-256 校验文件](https://github.com/floohubAI/worklog/releases/download/v1.1.4/SHA256SUMS)，校验后解压。本指南也适用于包含 `delivery.json` 和 `install-worklog.pyz` 的开发候选包。维护 CLI／Skill v0.10.3 请使用[旧版安装指南](https://github.com/floohubAI/worklog/blob/v0.10.3/docs/user-guide.md#1-安装)。
+从 [workLog v1.1.5 正式发布页](https://github.com/floohubAI/worklog/releases/tag/v1.1.5)取得[统一交付 ZIP](https://github.com/floohubAI/worklog/releases/download/v1.1.5/worklog-v1.1.5.zip)和 [SHA-256 校验文件](https://github.com/floohubAI/worklog/releases/download/v1.1.5/SHA256SUMS)，校验后解压。本指南也适用于包含 `delivery.json` 和 `install-worklog.pyz` 的开发候选包。维护 CLI／Skill v0.10.3 请使用[旧版安装指南](https://github.com/floohubAI/worklog/blob/v0.10.3/docs/user-guide.md#1-安装)。
 
 统一入口支持初次安装、全量升级和故障重装。Codex 和 OpenCode 使用公共 CLI／Skill 目录，DeepSeek Harness（DSH）保留随包副本，统一入口按同一交付清单管理 Agy，同时提供配套独立 ZIP。
+
+## Windows CLI 使用范围
+
+Windows 用户请下载[共享 CLI／Skill ZIP](https://github.com/floohubAI/worklog/releases/download/v1.1.5/worklog-v1.1.5-shared-skill.zip)，按上方 SHA-256 清单校验并解压到独立目录。使用 Python 3.13 运行其中的 `worklog/scripts/worklog.py`。以下统一安装器、桌面插件及后台服务步骤不适用于 Windows。
+
+如果旧版初始化中断，请先在原项目中运行 `identity`、`projects list`、`followup status --work-dir .` 和 `--project . followup preview --work-dir .`，核对项目标识、数据代次、登记路径、绑定、指令和授权。确认一致后仅通过已有的 `--project . followup apply` 补齐缺失步骤，保留原数据库。未授权时不要加 `--enable`。如有文件冲突，请检查当前内容后重新预览。
 
 ## 先核对目标与已装组件
 

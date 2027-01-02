@@ -4,7 +4,12 @@
 
 workLog 把和 Agent 聊天时确认的工作整理成任务、待办和进展。你可以让 Agent 保存已确认的事项，在有新结果时更新对应任务，再从另一个聊天读回进度和下一步。
 
-**当前正式版** [workLog v1.1.4](https://github.com/floohubAI/worklog/releases/tag/v1.1.4)。首次安装、全量升级和故障重装使用同一交付包。 [安装与升级说明](UPGRADE.md)
+**当前正式版** [workLog v1.1.5](https://github.com/floohubAI/worklog/releases/tag/v1.1.5)。首次安装、全量升级和故障重装使用同一交付包。 [安装与升级说明](UPGRADE.md)
+
+## v1.1.5 更新
+
+- 修复 Windows 下 `init` 误报 `update_verification_pending` 及正常的 `AGENTS.md` 被判为已变更的问题。补写指令前会核对原文件，发现冲突时保留用户修改并提示重试。
+- Windows 的验证范围为 Python 版 [CLI／Skill ZIP](https://github.com/floohubAI/worklog/releases/download/v1.1.5/worklog-v1.1.5-shared-skill.zip)。请先[核对摘要](https://github.com/floohubAI/worklog/releases/download/v1.1.5/SHA256SUMS)，解压后用 Python 运行 `worklog/scripts/worklog.py`。Windows 统一安装器、桌面插件和后台调度不在本次支持范围内。已有项目不需要重建数据库。
 
 ## v1.1.4 更新
 
@@ -66,7 +71,7 @@ workLog 把和 Agent 聊天时确认的工作整理成任务、待办和进展�
 
 ## 安装
 
-下载 [v1.1.4 统一交付 ZIP](https://github.com/floohubAI/worklog/releases/download/v1.1.4/worklog-v1.1.4.zip) 和 [SHA-256 校验文件](https://github.com/floohubAI/worklog/releases/download/v1.1.4/SHA256SUMS)，校验后按[安装、升级和重装指南](UPGRADE.md)操作。仅安装通用 CLI／Skill 时，在解压目录运行 `bash install-cli.sh`。独立安装 Agy 可下载[配套 ZIP](https://github.com/floohubAI/worklog/releases/download/v1.1.4/worklog-agy-1.1.4-local.zip)。
+下载 [v1.1.5 统一交付 ZIP](https://github.com/floohubAI/worklog/releases/download/v1.1.5/worklog-v1.1.5.zip) 和 [SHA-256 校验文件](https://github.com/floohubAI/worklog/releases/download/v1.1.5/SHA256SUMS)，校验后按[安装、升级和重装指南](UPGRADE.md)操作。仅安装通用 CLI／Skill 时，在解压目录运行 `bash install-cli.sh`。独立安装 Agy 可下载[配套 ZIP](https://github.com/floohubAI/worklog/releases/download/v1.1.5/worklog-agy-1.1.5-local.zip)。
 
 ### 旧版安装入口
 
